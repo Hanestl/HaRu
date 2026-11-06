@@ -309,15 +309,11 @@ void main() {
       isFalse,
     );
     expect(
-      videoControlsAnimateOpacityAfterEvent(
-        PlayerEventType.openFullscreen,
-      ),
+      videoControlsAnimateOpacityAfterEvent(PlayerEventType.openFullscreen),
       isFalse,
     );
     expect(
-      videoControlsAnimateOpacityAfterEvent(
-        PlayerEventType.hideFullscreen,
-      ),
+      videoControlsAnimateOpacityAfterEvent(PlayerEventType.hideFullscreen),
       isTrue,
     );
   });

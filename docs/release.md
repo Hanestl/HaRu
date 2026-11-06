@@ -21,10 +21,10 @@ keytool -genkeypair `
 构建前先执行与 CI 一致的质量门：
 
 ```powershell
-& 'D:\Programs\flutter\bin\dart.bat' format --output=none --set-exit-if-changed lib test tool
-& 'D:\Programs\flutter\bin\flutter.bat' analyze --no-pub
-& 'D:\Programs\flutter\bin\flutter.bat' test --no-pub
-& 'D:\Programs\flutter\bin\dart.bat' run tool\check_sensitive_files.dart
+& 'D:\Programs\sdks\flutter-3.47.9\bin\dart.bat' format --output=none --set-exit-if-changed lib test tool
+& 'D:\Programs\sdks\flutter-3.47.9\bin\flutter.bat' analyze --no-pub
+& 'D:\Programs\sdks\flutter-3.47.9\bin\flutter.bat' test --no-pub
+& 'D:\Programs\sdks\flutter-3.47.9\bin\dart.bat' run tool\check_sensitive_files.dart
 $cronetDefine = [Convert]::ToBase64String(
   [Text.Encoding]::UTF8.GetBytes('cronetHttpNoPlay=true')
 )
@@ -36,7 +36,7 @@ Set-Location ..
 以下示例以 2.6.2 / 构建号 51 为例；每次发布按 `pubspec.yaml` 的版本号与递增后的构建号替换（不要使用 ABI 偏移后的安装版本码）。
 
 ```powershell
-$flutter = 'D:\Programs\flutter\bin\flutter.bat'
+$flutter = 'D:\Programs\sdks\flutter-3.47.9\bin\flutter.bat'
 $version = '2.6.2'
 $buildNumber = '51'
 $commit = git rev-parse HEAD

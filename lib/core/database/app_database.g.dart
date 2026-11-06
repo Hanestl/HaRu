@@ -6203,7 +6203,7 @@ class $$UserAccountsTableTableManager
           withReferenceMapper: (p0) => p0
               .map(
                 (e) => (
-                  e.readTable(table),
+                  e.readTable<$UserAccountsTable, UserAccount>(table),
                   $$UserAccountsTableReferences(db, table, e),
                 ),
               )
@@ -6220,10 +6220,11 @@ class $$UserAccountsTableTableManager
                   getPrefetchedDataCallback: (items) async {
                     return [
                       if (downloadRecordsRefs)
-                        await $_getPrefetchedData<
+                        await $_getPrefetchedDataByColumns<
                           UserAccount,
                           $UserAccountsTable,
-                          DownloadRecord
+                          DownloadRecord,
+                          $DownloadRecordsTable
                         >(
                           currentTable: table,
                           referencedTable: $$UserAccountsTableReferences
@@ -6234,17 +6235,16 @@ class $$UserAccountsTableTableManager
                                 table,
                                 p0,
                               ).downloadRecordsRefs,
-                          referencedItemsForCurrentItem:
-                              (item, referencedItems) => referencedItems.where(
-                                (e) => e.userId == item.userId,
-                              ),
+                          currentColumn: 'user_id',
+                          referencedColumn: 'user_id',
                           typedResults: items,
                         ),
                       if (searchHistoriesRefs)
-                        await $_getPrefetchedData<
+                        await $_getPrefetchedDataByColumns<
                           UserAccount,
                           $UserAccountsTable,
-                          SearchHistory
+                          SearchHistory,
+                          $SearchHistoriesTable
                         >(
                           currentTable: table,
                           referencedTable: $$UserAccountsTableReferences
@@ -6255,10 +6255,8 @@ class $$UserAccountsTableTableManager
                                 table,
                                 p0,
                               ).searchHistoriesRefs,
-                          referencedItemsForCurrentItem:
-                              (item, referencedItems) => referencedItems.where(
-                                (e) => e.userId == item.userId,
-                              ),
+                          currentColumn: 'user_id',
+                          referencedColumn: 'user_id',
                           typedResults: items,
                         ),
                     ];
@@ -6536,7 +6534,16 @@ class $$PlaybackPositionsTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$PlaybackPositionsTable, PlaybackPosition>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $PlaybackPositionsTable,
+                    PlaybackPosition
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -7043,7 +7050,7 @@ class $$DownloadRecordsTableTableManager
           withReferenceMapper: (p0) => p0
               .map(
                 (e) => (
-                  e.readTable(table),
+                  e.readTable<$DownloadRecordsTable, DownloadRecord>(table),
                   $$DownloadRecordsTableReferences(db, table, e),
                 ),
               )
@@ -7356,7 +7363,7 @@ class $$SearchHistoriesTableTableManager
           withReferenceMapper: (p0) => p0
               .map(
                 (e) => (
-                  e.readTable(table),
+                  e.readTable<$SearchHistoriesTable, SearchHistory>(table),
                   $$SearchHistoriesTableReferences(db, table, e),
                 ),
               )
@@ -7695,7 +7702,7 @@ class $$LocalLibrariesTableTableManager
           withReferenceMapper: (p0) => p0
               .map(
                 (e) => (
-                  e.readTable(table),
+                  e.readTable<$LocalLibrariesTable, LocalLibrary>(table),
                   $$LocalLibrariesTableReferences(db, table, e),
                 ),
               )
@@ -7710,10 +7717,11 @@ class $$LocalLibrariesTableTableManager
               getPrefetchedDataCallback: (items) async {
                 return [
                   if (localLibraryVideosRefs)
-                    await $_getPrefetchedData<
+                    await $_getPrefetchedDataByColumns<
                       LocalLibrary,
                       $LocalLibrariesTable,
-                      LocalLibraryVideo
+                      LocalLibraryVideo,
+                      $LocalLibraryVideosTable
                     >(
                       currentTable: table,
                       referencedTable: $$LocalLibrariesTableReferences
@@ -7724,8 +7732,8 @@ class $$LocalLibrariesTableTableManager
                             table,
                             p0,
                           ).localLibraryVideosRefs,
-                      referencedItemsForCurrentItem: (item, referencedItems) =>
-                          referencedItems.where((e) => e.libraryId == item.id),
+                      currentColumn: 'id',
+                      referencedColumn: 'library_id',
                       typedResults: items,
                     ),
                 ];
@@ -7921,7 +7929,18 @@ class $$CuratedLibrarySeedsTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$CuratedLibrarySeedsTable, CuratedLibrarySeed>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $CuratedLibrarySeedsTable,
+                    CuratedLibrarySeed
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -8360,7 +8379,9 @@ class $$LocalLibraryVideosTableTableManager
           withReferenceMapper: (p0) => p0
               .map(
                 (e) => (
-                  e.readTable(table),
+                  e.readTable<$LocalLibraryVideosTable, LocalLibraryVideo>(
+                    table,
+                  ),
                   $$LocalLibraryVideosTableReferences(db, table, e),
                 ),
               )
@@ -8700,7 +8721,18 @@ class $$TranslationOverridesTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$TranslationOverridesTable, TranslationOverride>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $TranslationOverridesTable,
+                    TranslationOverride
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -9063,7 +9095,18 @@ class $$LearnedTranslationsTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$LearnedTranslationsTable, LearnedTranslation>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $LearnedTranslationsTable,
+                    LearnedTranslation
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -9349,7 +9392,19 @@ class $$BuiltInTranslationStatesTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<
+                    $BuiltInTranslationStatesTable,
+                    BuiltInTranslationState
+                  >(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $BuiltInTranslationStatesTable,
+                    BuiltInTranslationState
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -9532,7 +9587,19 @@ class $$TranslationCatalogPacksTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<
+                    $TranslationCatalogPacksTable,
+                    TranslationCatalogPack
+                  >(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $TranslationCatalogPacksTable,
+                    TranslationCatalogPack
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),

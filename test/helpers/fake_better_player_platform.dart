@@ -37,9 +37,7 @@ class FakeBetterPlayerPlatform extends BetterPlayerPlatform {
   final List<DataSource> dataSources = <DataSource>[];
 
   @override
-  Future<int?> create({
-    BufferingConfiguration? bufferingConfiguration,
-  }) async {
+  Future<int?> create({BufferingConfiguration? bufferingConfiguration}) async {
     return 1;
   }
 
@@ -167,7 +165,11 @@ class FakeBetterPlayerPlatform extends BetterPlayerPlatform {
       return;
     }
     _events.add(
-      VideoEvent(eventType: type, key: _key, position: position ?? this.position),
+      VideoEvent(
+        eventType: type,
+        key: _key,
+        position: position ?? this.position,
+      ),
     );
   }
 }
