@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:better_player_plus/better_player_plus.dart';
+import 'package:better_player/better_player.dart'
+    hide VideoEvent, VideoEventType;
 import 'package:flule34/app/providers.dart';
 import 'package:flule34/core/api/rule34video_api.dart';
 import 'package:flule34/core/models/video_models.dart';
@@ -281,41 +282,41 @@ void main() {
     expect(initialVideoControlsVisible(true), isFalse);
     expect(
       videoControlsVisibleAfterFullscreenEvent(
-        BetterPlayerEventType.openFullscreen,
+        PlayerEventType.openFullscreen,
         true,
       ),
       isFalse,
     );
     expect(
       videoControlsVisibleAfterFullscreenEvent(
-        BetterPlayerEventType.hideFullscreen,
+        PlayerEventType.hideFullscreen,
         false,
       ),
       isTrue,
     );
     expect(
       videoControlsUseFullscreenLayoutAfterEvent(
-        BetterPlayerEventType.openFullscreen,
+        PlayerEventType.openFullscreen,
         false,
       ),
       isFalse,
     );
     expect(
       videoControlsUseFullscreenLayoutAfterEvent(
-        BetterPlayerEventType.hideFullscreen,
+        PlayerEventType.hideFullscreen,
         true,
       ),
       isFalse,
     );
     expect(
       videoControlsAnimateOpacityAfterEvent(
-        BetterPlayerEventType.openFullscreen,
+        PlayerEventType.openFullscreen,
       ),
       isFalse,
     );
     expect(
       videoControlsAnimateOpacityAfterEvent(
-        BetterPlayerEventType.hideFullscreen,
+        PlayerEventType.hideFullscreen,
       ),
       isTrue,
     );

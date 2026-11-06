@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:better_player_plus/better_player_plus.dart';
+import 'package:better_player/better_player.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flule34/l10n/ui_localization.dart';
 import 'package:flutter/foundation.dart'
@@ -45,7 +45,7 @@ int playlistVideoPreCacheSizeForNetwork(NetworkClass network) {
   };
 }
 
-const videoBufferingConfiguration = BetterPlayerBufferingConfiguration(
+const videoBufferingConfiguration = BufferingConfiguration(
   minBufferMs: 45000,
   maxBufferMs: 180000,
   bufferForPlaybackMs: 1500,
@@ -143,10 +143,10 @@ Future<VerifiedSeekResult> verifyPlayerSeek({
   return VerifiedSeekResult(position: actual, matched: false);
 }
 
-BetterPlayerNotificationConfiguration playbackNotificationConfiguration({
+NotificationConfiguration playbackNotificationConfiguration({
   required bool showNotification,
 }) {
-  return BetterPlayerNotificationConfiguration(
+  return NotificationConfiguration(
     showNotification: showNotification,
     title: '正在播放媒体',
     author: '点击返回应用',
@@ -180,28 +180,28 @@ double videoFullScreenAspectRatio(
 bool initialVideoControlsVisible(bool isFullScreen) => !isFullScreen;
 
 bool videoControlsVisibleAfterFullscreenEvent(
-  BetterPlayerEventType event,
+  PlayerEventType event,
   bool current,
 ) {
   return switch (event) {
-    BetterPlayerEventType.openFullscreen => false,
-    BetterPlayerEventType.hideFullscreen => true,
+    PlayerEventType.openFullscreen => false,
+    PlayerEventType.hideFullscreen => true,
     _ => current,
   };
 }
 
 bool videoControlsUseFullscreenLayoutAfterEvent(
-  BetterPlayerEventType event,
+  PlayerEventType event,
   bool current,
 ) {
   return switch (event) {
-    BetterPlayerEventType.hideFullscreen => false,
+    PlayerEventType.hideFullscreen => false,
     _ => current,
   };
 }
 
-bool videoControlsAnimateOpacityAfterEvent(BetterPlayerEventType event) {
-  return event != BetterPlayerEventType.openFullscreen;
+bool videoControlsAnimateOpacityAfterEvent(PlayerEventType event) {
+  return event != PlayerEventType.openFullscreen;
 }
 
 enum PlayerGestureAxis { horizontal, vertical }
@@ -413,7 +413,7 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
 class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     with WidgetsBindingObserver {
   BetterPlayerController? _controller;
-  ValueNotifier<VideoPlayerValue>? _videoController;
+  BetterPlayerController? _videoController;
   late final PlaybackRepository _playback;
   late final ScreenWakeLockService _wakeLock;
   late final ScrollToTopController _scrollToTopController;
@@ -437,7 +437,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   var _finishedNotified = false;
   var _switchingVideo = false;
   final Completer<BetterPlayerController> _controllerReady = Completer();
-  BetterPlayerDataSource? _preCacheDataSource;
+  PlayerDataSource? _preCacheDataSource;
   String? _preCacheKey;
   var _preCacheOperation = 0;
   Stopwatch? _recoveryStopwatch;
@@ -482,7 +482,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       unawaited(_controller!.setLooping(_effectiveLooping));
     }
     if (oldWidget.video.id != widget.video.id) {
-      final previousValue = _videoController?.value;
+      final previousValue = _videoController?.playerValue;
       if (previousValue?.initialized == true) {
         unawaited(_persistForVideo(oldWidget.video, previousValue!));
       }
@@ -577,7 +577,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     if (preCacheDataSource != null && controller != null) {
       unawaited(controller.stopPreCache(preCacheDataSource));
     }
-    final value = _videoController?.value;
+    final value = _videoController?.playerValue;
     _unbindVideoController();
     if (value != null) {
       unawaited(_persist(value));
@@ -589,7 +589,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
 
   Future<void> _pauseForNavigation() async {
     final controller = _controller;
-    final value = _videoController?.value;
+    final value = _videoController?.playerValue;
     if (controller == null) {
       return;
     }
@@ -621,7 +621,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
         (state == AppLifecycleState.paused ||
             state == AppLifecycleState.hidden)) {
       final controller = _controller;
-      final value = _videoController?.value;
+      final value = _videoController?.playerValue;
       if (controller != null && value?.initialized == true) {
         unawaited(controller.pause());
         unawaited(_persist(value!));
@@ -641,7 +641,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
           ]
         : const <DeviceOrientation>[];
     return BetterPlayerController(
-      BetterPlayerConfiguration(
+      PlayerConfiguration(
         autoPlay: false,
         looping: _effectiveLooping,
         aspectRatio: 16 / 9,
@@ -658,10 +658,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
         deviceOrientationsOnFullScreen: orientations,
         deviceOrientationsAfterFullScreen: const [],
         systemOverlaysAfterFullScreen: SystemUiOverlay.values,
-        controlsConfiguration: BetterPlayerControlsConfiguration(
-          playerTheme: BetterPlayerTheme.custom,
+        controlsConfiguration: PlayerControlsConfiguration(
+          playerTheme: PlayerTheme.custom,
           controlsHideTime: const Duration(seconds: 3),
-          customControlsBuilder: (controller, onVisibilityChanged, _) {
+          customControlsBuilder: (controller, onVisibilityChanged) {
             return _FluleVideoControls(
               controller: controller,
               title: ref
@@ -700,7 +700,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     widget.handle?._setPlaying(false);
     widget.handle?._setBuffering(true);
     widget.handle?._setCanCollapseDetails(false);
-    final previousValue = _videoController?.value;
+    final previousValue = _videoController?.playerValue;
     final targetPosition = resumeAt ?? previousValue?.position ?? Duration.zero;
     final continuePlaying =
         shouldPlay ?? previousValue?.isPlaying ?? _lastKnownPlaying;
@@ -720,10 +720,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       if (!_controllerReady.isCompleted) {
         _controllerReady.complete(controller);
       }
-      final dataSource = BetterPlayerDataSource.network(
+      final dataSource = PlayerDataSource.network(
         source.url,
         headers: headers,
-        cacheConfiguration: BetterPlayerCacheConfiguration(
+        cacheConfiguration: CacheConfiguration(
           useCache: true,
           maxCacheSize: 1024 * 1024 * 1024,
           maxCacheFileSize: 512 * 1024 * 1024,
@@ -745,9 +745,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       }
       _bindVideoController();
       _hasPreparedSource = true;
-      final video = _videoController;
-      final duration = video?.value.duration;
-      if (video == null || duration == null) {
+      final duration = _videoController?.playerValue?.duration;
+      if (_videoController == null || duration == null) {
         throw StateError('播放器初始化后未提供视频时长。');
       }
       final safeTarget = targetPosition < duration
@@ -879,10 +878,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     final preCacheSize = aggressive
         ? playlistVideoPreCacheSizeForNetwork(network)
         : videoPreCacheSizeForNetwork(network);
-    final dataSource = BetterPlayerDataSource.network(
+    final dataSource = PlayerDataSource.network(
       source.url,
       headers: headers,
-      cacheConfiguration: BetterPlayerCacheConfiguration(
+      cacheConfiguration: CacheConfiguration(
         useCache: true,
         preCacheSize: preCacheSize,
         maxCacheSize: 1024 * 1024 * 1024,
@@ -916,50 +915,50 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   }
 
   void _bindVideoController() {
-    final next = _controller?.videoPlayerController;
+    final next = _controller;
     if (identical(next, _videoController)) {
       return;
     }
     _unbindVideoController();
     _videoController = next;
-    _videoController?.addListener(_onVideoValueChanged);
+    _videoController?.addVideoListener(_onVideoValueChanged);
   }
 
   void _unbindVideoController() {
-    _videoController?.removeListener(_onVideoValueChanged);
+    _videoController?.removeVideoListener(_onVideoValueChanged);
     _videoController = null;
   }
 
-  void _onBetterPlayerEvent(BetterPlayerEvent event) {
+  void _onBetterPlayerEvent(PlayerEvent event) {
     if (!mounted) {
       return;
     }
     switch (event.betterPlayerEventType) {
-      case BetterPlayerEventType.setupDataSource:
+      case PlayerEventType.setupDataSource:
         widget.handle?._setCanCollapseDetails(false);
         _bindVideoController();
-      case BetterPlayerEventType.initialized:
+      case PlayerEventType.initialized:
         _bindVideoController();
-      case BetterPlayerEventType.play:
+      case PlayerEventType.play:
         _explicitlyPaused = false;
         widget.handle?._setPlaying(true);
         widget.handle?._setCanCollapseDetails(false);
-      case BetterPlayerEventType.pause:
+      case PlayerEventType.pause:
         _explicitlyPaused = true;
         widget.handle?._setPlaying(false);
         widget.handle?._setBuffering(false);
         widget.handle?._setCanCollapseDetails(true);
-      case BetterPlayerEventType.bufferingStart:
+      case PlayerEventType.bufferingStart:
         widget.handle?._setBuffering(true);
         if (!_explicitlyPaused) {
           widget.handle?._setCanCollapseDetails(false);
         }
-      case BetterPlayerEventType.bufferingEnd:
+      case PlayerEventType.bufferingEnd:
         widget.handle?._setBuffering(false);
         widget.handle?._setCanCollapseDetails(
           _explicitlyPaused && !(widget.handle?.isPlaying ?? false),
         );
-      case BetterPlayerEventType.exception:
+      case PlayerEventType.exception:
         widget.handle?._setPlaying(false);
         widget.handle?._setBuffering(false);
         widget.handle?._setCanCollapseDetails(false);
@@ -972,7 +971,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                 component: 'video_player',
               ),
         );
-        final value = _videoController?.value;
+        final value = _videoController?.playerValue;
         if (!_refreshingSource && value != null) {
           unawaited(
             _refreshSources(
@@ -982,7 +981,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
             ),
           );
         }
-      case BetterPlayerEventType.finished:
+      case PlayerEventType.finished:
         widget.handle?._setPlaying(false);
         widget.handle?._setBuffering(false);
         widget.handle?._setCanCollapseDetails(false);
@@ -990,9 +989,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
           _finishedNotified = true;
           widget.onFinished?.call();
         }
-      case BetterPlayerEventType.openFullscreen:
+      case PlayerEventType.openFullscreen:
         _scrollToTopController.setSuppressed(true);
-      case BetterPlayerEventType.hideFullscreen:
+      case PlayerEventType.hideFullscreen:
         _scrollToTopController.setSuppressed(false);
       default:
         break;
@@ -1000,7 +999,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   }
 
   void _onVideoValueChanged() {
-    final value = _videoController?.value;
+    final value = _videoController?.playerValue;
     if (value == null || !mounted) {
       return;
     }
@@ -1205,7 +1204,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   Future<void> _manualRetry() async {
     _failedUrls.clear();
     _automaticSourceRefreshes = 0;
-    final value = _videoController?.value;
+    final value = _videoController?.playerValue;
     await _refreshSources(
       failedSource: _selectedSource,
       resumeAt: value?.position ?? Duration.zero,
@@ -1222,8 +1221,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
 
   Future<VerifiedSeekResult> _seekVerified(Duration target) async {
     final controller = _controller;
-    final video = controller?.videoPlayerController;
-    if (controller == null || video == null) {
+    final value = controller?.playerValue;
+    if (controller == null || value == null) {
       return const VerifiedSeekResult(position: Duration.zero, matched: false);
     }
     _seeking = true;
@@ -1231,11 +1230,14 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       final result = await verifyPlayerSeek(
         target: target,
         seek: controller.seekTo,
-        readActualPosition: () => video.position,
+        readActualPosition: () async => controller.playerValue?.position,
       );
       return result;
     } on Object {
-      return VerifiedSeekResult(position: video.value.position, matched: false);
+      return VerifiedSeekResult(
+        position: controller.playerValue?.position ?? value.position,
+        matched: false,
+      );
     } finally {
       _seeking = false;
     }
@@ -1376,7 +1378,7 @@ class _FluleVideoControls extends StatefulWidget {
 class _FluleVideoControlsState extends State<_FluleVideoControls>
     with SingleTickerProviderStateMixin {
   static const _speeds = [0.5, 1.0, 1.25, 1.5, 2.0];
-  ValueNotifier<VideoPlayerValue>? _videoController;
+  BetterPlayerController? _videoController;
   Timer? _hideTimer;
   Timer? _lockTimer;
   Timer? _gestureFeedbackTimer;
@@ -1452,20 +1454,20 @@ class _FluleVideoControlsState extends State<_FluleVideoControls>
       unawaited(widget.controller.setSpeed(_speedBeforeTemporaryBoost!));
     }
     widget.controller.removeEventsListener(_onPlayerEvent);
-    _videoController?.removeListener(_onValueChanged);
+    _videoController?.removeVideoListener(_onValueChanged);
     super.dispose();
   }
 
-  void _onPlayerEvent(BetterPlayerEvent event) {
+  void _onPlayerEvent(PlayerEvent event) {
     if (!mounted) {
       return;
     }
     switch (event.betterPlayerEventType) {
-      case BetterPlayerEventType.initialized:
-      case BetterPlayerEventType.changedResolution:
+      case PlayerEventType.initialized:
+      case PlayerEventType.changedResolution:
         _bindVideoController();
         setState(() {});
-      case BetterPlayerEventType.openFullscreen:
+      case PlayerEventType.openFullscreen:
         _hideTimer?.cancel();
         _bindVideoController();
         setState(() {
@@ -1482,7 +1484,7 @@ class _FluleVideoControlsState extends State<_FluleVideoControls>
           );
         });
         widget.onVisibilityChanged(false);
-      case BetterPlayerEventType.hideFullscreen:
+      case PlayerEventType.hideFullscreen:
         _bindVideoController();
         setState(() {
           _locked = false;
@@ -1506,7 +1508,7 @@ class _FluleVideoControlsState extends State<_FluleVideoControls>
             _scheduleHide();
           }
         });
-      case BetterPlayerEventType.setupDataSource:
+      case PlayerEventType.setupDataSource:
         _stableBuffered = const [];
         _bindVideoController();
         setState(() {});
@@ -1516,20 +1518,20 @@ class _FluleVideoControlsState extends State<_FluleVideoControls>
   }
 
   void _bindVideoController() {
-    final next = widget.controller.videoPlayerController;
+    final next = widget.controller;
     if (identical(next, _videoController)) {
       return;
     }
-    _videoController?.removeListener(_onValueChanged);
+    _videoController?.removeVideoListener(_onValueChanged);
     _videoController = next;
-    _videoController?.addListener(_onValueChanged);
+    _videoController?.addVideoListener(_onValueChanged);
   }
 
   void _onValueChanged() {
     if (!mounted) {
       return;
     }
-    final value = _videoController?.value;
+    final value = _videoController?.playerValue;
     final buffered = value?.buffered ?? const [];
     if (buffered.isNotEmpty) {
       _stableBuffered = mergeBufferedRanges(
@@ -1605,7 +1607,7 @@ class _FluleVideoControlsState extends State<_FluleVideoControls>
   }
 
   Future<void> _togglePlayback() async {
-    if (_videoController?.value.isPlaying == true) {
+    if (_videoController?.playerValue?.isPlaying == true) {
       await widget.controller.pause();
     } else {
       await widget.controller.play();
@@ -1624,7 +1626,7 @@ class _FluleVideoControlsState extends State<_FluleVideoControls>
   }
 
   Future<void> _togglePlaybackFromGesture() async {
-    if (_videoController?.value.isPlaying == true) {
+    if (_videoController?.playerValue?.isPlaying == true) {
       await widget.controller.pause();
       _hideTimer?.cancel();
     } else {
@@ -1636,12 +1638,12 @@ class _FluleVideoControlsState extends State<_FluleVideoControls>
       widget.onVisibilityChanged(false);
     }
     _showGestureFeedback(
-      _videoController?.value.isPlaying == true ? '播放' : '暂停',
+      _videoController?.playerValue?.isPlaying == true ? '播放' : '暂停',
     );
   }
 
   Future<void> _startTemporarySpeedBoost() async {
-    final value = _videoController?.value;
+    final value = _videoController?.playerValue;
     if (_locked ||
         _temporarySpeedActive ||
         value == null ||
@@ -1744,7 +1746,7 @@ class _FluleVideoControlsState extends State<_FluleVideoControls>
     if (_locked || _temporarySpeedActive) {
       return;
     }
-    final value = _videoController?.value;
+    final value = _videoController?.playerValue;
     if (value?.duration == null) {
       return;
     }
@@ -1766,7 +1768,7 @@ class _FluleVideoControlsState extends State<_FluleVideoControls>
 
   void _onPanUpdate(DragUpdateDetails details) {
     final start = _panStart;
-    final value = _videoController?.value;
+    final value = _videoController?.playerValue;
     final duration = value?.duration;
     if (start == null ||
         value == null ||
@@ -1882,7 +1884,7 @@ class _FluleVideoControlsState extends State<_FluleVideoControls>
 
   @override
   Widget build(BuildContext context) {
-    final value = _videoController?.value;
+    final value = _videoController?.playerValue;
     return GestureDetector(
       key: const ValueKey('video-controls-pan-area'),
       behavior: HitTestBehavior.opaque,
