@@ -11,6 +11,9 @@
         android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
     <!-- 应用内一键更新：下载 Release APK 后调起系统安装器。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -50,6 +53,11 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- 后台播放期间的常驻前台服务：better_player 1.33 只发媒体通知，不带前台服务。 -->
+        <service
+            android:name=".PlaybackForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
         <!-- 接收 PackageInstaller 会话的安装结果（取消、签名冲突等失败场景）。 -->
         <receiver
             android:name=".InstallResultReceiver"

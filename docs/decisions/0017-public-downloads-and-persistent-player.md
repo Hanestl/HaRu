@@ -32,3 +32,7 @@
 `better_player ^1.33.0`。播放页改用 `controller.playerValue` + `addVideoListener` 读取状态，
 仍以 `forceDispose: true` 释放播放器。上游 Android 侧尚未加入“释放后拒绝访问 ExoPlayer”的守卫，
 因此“退出播放页 / 切换清晰度时不再触发 JNI 致命闪退”仍需真机回归确认。
+
+上游 1.33 也不再自带前台服务（只保留 media3 的媒体通知），后台播放会失去常驻保障。方案是在应用侧补一个
+`PlaybackForegroundService`：沿用 `better_player_channel` 渠道与 `mediaPlayback` 类型，仅在“后台播放”开启且
+实际播放时持 WiFi/唤醒锁常驻，暂停、结束、异常或退出播放页立即停止。

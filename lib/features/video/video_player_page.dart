@@ -17,6 +17,7 @@ import '../../core/models/video_models.dart';
 import '../../core/security/error_redaction.dart';
 import '../../core/services/media_volume_service.dart';
 import '../../core/services/network_status_service.dart';
+import '../../core/services/playback_foreground_service.dart';
 import '../../core/services/screen_wake_lock_service.dart';
 import '../../core/services/translation_service.dart';
 import '../../shared/error_view.dart';
@@ -416,6 +417,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   BetterPlayerController? _videoController;
   late final PlaybackRepository _playback;
   late final ScreenWakeLockService _wakeLock;
+  final _playbackService = PlatformPlaybackForegroundService();
   late final ScrollToTopController _scrollToTopController;
   late List<VideoSource> _sources;
   late VideoSource _selectedSource;
@@ -584,6 +586,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     }
     _controller?.dispose(forceDispose: true);
     unawaited(_updateWakeLock(false));
+    unawaited(_playbackService.stop());
     super.dispose();
   }
 
@@ -943,11 +946,13 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
         _explicitlyPaused = false;
         widget.handle?._setPlaying(true);
         widget.handle?._setCanCollapseDetails(false);
+        _updatePlaybackService(true);
       case PlayerEventType.pause:
         _explicitlyPaused = true;
         widget.handle?._setPlaying(false);
         widget.handle?._setBuffering(false);
         widget.handle?._setCanCollapseDetails(true);
+        _updatePlaybackService(false);
       case PlayerEventType.bufferingStart:
         widget.handle?._setBuffering(true);
         if (!_explicitlyPaused) {
@@ -962,6 +967,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
         widget.handle?._setPlaying(false);
         widget.handle?._setBuffering(false);
         widget.handle?._setCanCollapseDetails(false);
+        unawaited(_playbackService.stop());
         unawaited(
           ref
               .read(appLogServiceProvider)
@@ -985,6 +991,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
         widget.handle?._setPlaying(false);
         widget.handle?._setBuffering(false);
         widget.handle?._setCanCollapseDetails(false);
+        unawaited(_playbackService.stop());
         if (!_finishedNotified) {
           _finishedNotified = true;
           widget.onFinished?.call();
@@ -1044,6 +1051,19 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
         (second - _lastSavedSecond).abs() >= 5) {
       _lastSavedSecond = second;
       unawaited(_persist(value));
+    }
+  }
+
+  /// 后台播放开启且确实在播放时维持前台服务；否则立即停掉，避免空转耗电。
+  void _updatePlaybackService(bool playing) {
+    final enabled = ref
+        .read(appSettingsRepositoryProvider)
+        .settings
+        .backgroundPlayback;
+    if (playing && enabled) {
+      unawaited(_playbackService.start(title: widget.video.title));
+    } else {
+      unawaited(_playbackService.stop());
     }
   }
 

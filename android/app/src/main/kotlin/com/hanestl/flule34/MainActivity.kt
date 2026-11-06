@@ -110,6 +110,25 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        MethodChannel(messenger, PLAYBACK_SERVICE_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "start" -> {
+                    PlaybackForegroundService.start(
+                        applicationContext,
+                        call.argument<String>("title"),
+                    )
+                    result.success(null)
+                }
+
+                "stop" -> {
+                    PlaybackForegroundService.stop(applicationContext)
+                    result.success(null)
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+
         val updaterChannel = MethodChannel(messenger, UPDATER_CHANNEL)
         updaterChannel.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -392,6 +411,7 @@ class MainActivity : FlutterActivity() {
         const val MEDIA_VOLUME_CHANNEL = "com.hanestl.flule34/media_volume"
         const val WEBVIEW_COOKIE_CHANNEL = "com.hanestl.flule34/webview_cookie"
         const val UPDATER_CHANNEL = "com.hanestl.flule34/updater"
+        const val PLAYBACK_SERVICE_CHANNEL = "com.hanestl.flule34/playback_service"
         const val DOWNLOAD_NOTIFICATION_CHANNEL = "background_downloader"
         const val MEDIA_NOTIFICATION_CHANNEL = "flule34_media_private"
         const val PLAYER_SERVICE_NOTIFICATION_CHANNEL = "better_player_channel"

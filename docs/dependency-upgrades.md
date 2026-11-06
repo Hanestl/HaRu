@@ -61,9 +61,25 @@
   否则 `BetterPlayerPlatform` 的占位实现会抛 `UnimplementedError: create() has not been implemented.`；
 - `analysis_options.yaml` 增加 `analyzer.exclude`（`build/**`、`android/**`），由 `flutter pub get` 自动注入后整理过位置。
 
+后台播放前台服务（应用侧补回）：
+
+better_player 1.33 只用 media3 `PlayerNotificationManager` 发媒体通知，包内不再有前台服务，也没有
+`FOREGROUND_SERVICE_MEDIA_PLAYBACK` 声明；直接升级会让后台播放失去进程常驻与 WiFi/唤醒锁保障。因此不 fork
+插件，而是在应用侧补回：
+
+- `android/app/src/main/kotlin/com/hanestl/flule34/PlaybackForegroundService.kt`：`startForeground` 复用
+  已创建的 `better_player_channel` 渠道，`foregroundServiceType=mediaPlayback`，只在未持有时获取
+  `PARTIAL_WAKE_LOCK`（20 分钟租约、每 10 分钟续租）与 `WIFI_MODE_FULL_HIGH_PERF`，`START_NOT_STICKY`，
+  `onDestroy` 释放；
+- `MainActivity` 新增 `com.hanestl.flule34/playback_service` 通道（`start` 带视频标题、`stop`），
+  `AndroidManifest.xml` 声明服务与 `FOREGROUND_SERVICE_MEDIA_PLAYBACK` / `WAKE_LOCK` / `ACCESS_WIFI_STATE`；
+- `lib/core/services/playback_foreground_service.dart` 封装通道调用，非 Android 与测试环境静默降级；
+- 播放页在 `play` 且设置项“后台播放”开启时启动，`pause` / `finished` / `exception` / `dispose` 时停止。
+
 验证结果（Flutter 3.47.9）：`flutter pub get` 通过；`flutter analyze` 0 issue；`dart format` 无变更；
 `flutter test` 603 通过 1 跳过；`build_runner build` 生成物与提交一致；`tool/generate_ui_localizations.dart --check`
-通过（989 条文案）；`flutter test` 中的 drift 迁移测试通过；`flutter build apk --debug` 成功。
+通过（989 条文案）；`flutter build apk --debug` 与 `--release --split-per-abi --target-platform android-arm64`
+均成功；`gradlew lintDebug` 通过。
 
 ## 2. 仍受限的项
 
