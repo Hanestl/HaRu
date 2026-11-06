@@ -8,10 +8,10 @@ import 'package:flule34/features/settings/data/app_settings_store.dart';
 import 'package:flule34/features/settings/domain/app_settings.dart';
 import 'package:flule34/shared/video_feed.dart';
 import 'package:flule34/shared/video_list_filters.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   testWidgets('频道隐藏后在途首屏返回不再自动连拉后续页', (tester) async {

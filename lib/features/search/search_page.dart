@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:flule34/l10n/ui_localization.dart';
-import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../app/router/route_names.dart';
 import '../../core/api/hanime1_search_options.g.dart';

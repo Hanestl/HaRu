@@ -1,9 +1,10 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/api/http_adapter_factory.dart';
 import '../features/settings/domain/app_settings.dart';
 import '../l10n/generated/app_localizations.dart';
+import '../l10n/ui_localization.dart';
 import '../shared/hanime_cloudflare_gate.dart';
 import '../shared/video_preview_overlay.dart';
 import 'providers.dart';
@@ -47,7 +48,7 @@ class _Flule34AppState extends ConsumerState<Flule34App> {
           locale: language.languageCode == null
               ? null
               : Locale(language.languageCode!),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           routerConfig: router,
           builder: (context, child) => HanimeCloudflareGate(

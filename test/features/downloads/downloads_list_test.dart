@@ -8,8 +8,8 @@ import 'package:flule34/features/downloads/domain/download_models.dart';
 import 'package:flule34/features/downloads/presentation/downloads_list.dart';
 import 'package:flule34/features/settings/data/app_settings_repository.dart';
 import 'package:flule34/features/settings/data/app_settings_store.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/test_session_harness.dart';
 

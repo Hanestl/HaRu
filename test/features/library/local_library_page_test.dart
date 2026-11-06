@@ -6,9 +6,9 @@ import 'package:flule34/core/models/video_models.dart';
 import 'package:flule34/features/library/data/local_library_repository.dart';
 import 'package:flule34/features/library/local_library_page.dart';
 import 'package:flule34/shared/error_view.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   testWidgets('新增本地库后弹窗可完整退出且列表刷新', (tester) async {
