@@ -1485,7 +1485,7 @@ final class Hanime1Api {
           allowForegroundVerification: allowForegroundVerification,
         );
         if (browserBody != null) {
-          return _retryAfterBrowser(
+          return await _retryAfterBrowser(
             path,
             query: query,
             cancelToken: cancelToken,

@@ -53,7 +53,7 @@ $buildTime = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
   --build-number=$buildNumber `
   --dart-define=FLULE34_UPDATE_API_URL=https://api.github.com/repos/Hanestl/HaRu/releases `
   --dart-define=FLULE34_REPOSITORY_URL=https://github.com/Hanestl/HaRu `
-  --dart-define=FLULE34_FLUTTER_VERSION=3.44.8 `
+  --dart-define=FLULE34_FLUTTER_VERSION=3.47.9 `
   --dart-define=GIT_COMMIT=$commit `
   --dart-define=BUILD_TIME=$buildTime
 ```
