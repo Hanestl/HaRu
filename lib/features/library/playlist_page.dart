@@ -349,9 +349,8 @@ class _PlaylistPageState extends ConsumerState<PlaylistPage> {
         return;
       }
       setState(() => _videos.removeWhere((item) => item.id == video.id));
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: AppText('已从播放列表移出。')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: AppText('已从播放列表移出。')));
     } catch (error) {
       unawaited(
         AppLogService.instance.warning(

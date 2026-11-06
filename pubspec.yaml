@@ -19,7 +19,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 version: 2.6.2+51
 
 environment:
-  sdk: ^3.12.2
+  sdk: ^3.13.0
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -65,7 +65,7 @@ dependencies:
   path_provider: ^2.1.6
   wakelock_plus: ^1.7.0
   webview_flutter: ^4.14.1
-  native_dio_adapter: 1.8.0
+  native_dio_adapter: ^1.8.0
   material_ui: ^1.10.0
   cupertino_ui: ^1.1.6
 

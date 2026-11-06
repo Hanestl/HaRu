@@ -463,9 +463,8 @@ class _HanimeSubscriptionDetailPageState
         current: previous,
       );
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: AppText(next ? '已订阅。' : '已取消订阅。')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: AppText(next ? '已订阅。' : '已取消订阅。')));
       }
     } catch (error) {
       unawaited(

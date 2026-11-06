@@ -268,8 +268,7 @@ void main() {
             baseUrl: 'https://provider.test/v1',
             model: 'response-model',
             path: '/v1/responses',
-            response:
-                '{"output":[{"content":[{"type":"output_text","text":"响应译文"}]}]}',
+            response: '{"output":[{"content":[{"type":"output_text","text":"响应译文"}]}]}',
             translation: '响应译文',
           ),
           (
@@ -605,8 +604,7 @@ void main() {
         'choices': [
           {
             'message': {
-              'content':
-                  'I will translate the title into English. No translation is needed.\n\nSleepy Opportunity',
+              'content': 'I will translate the title into English. No translation is needed.\n\nSleepy Opportunity',
             },
           },
         ],

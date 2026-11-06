@@ -1826,9 +1826,9 @@ class _VideoDetailsBodyState extends State<_VideoDetailsBody>
                                             details.video.title,
                                             siteId: details.video.siteId,
                                           ),
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.headlineSmall,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .headlineSmall,
                                     ),
                                   ),
                                 ),
@@ -2070,9 +2070,9 @@ class _VideoDetailsBodyState extends State<_VideoDetailsBody>
                                         Icon(
                                           Icons.verified,
                                           size: 18,
-                                          color: Theme.of(
-                                            context,
-                                          ).colorScheme.primary,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .primary,
                                         ),
                                       ],
                                     ],

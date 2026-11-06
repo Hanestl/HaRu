@@ -7076,19 +7076,15 @@ class $$DownloadRecordsTableTableManager
                     >
                   >(state) {
                     if (userId) {
-                      state =
-                          state.withJoin(
-                                currentTable: table,
-                                currentColumn: table.userId,
-                                referencedTable:
-                                    $$DownloadRecordsTableReferences
-                                        ._userIdTable(db),
-                                referencedColumn:
-                                    $$DownloadRecordsTableReferences
-                                        ._userIdTable(db)
-                                        .userId,
-                              )
-                              as T;
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.userId,
+                        referencedTable: $$DownloadRecordsTableReferences
+                            ._userIdTable(db),
+                        referencedColumn: $$DownloadRecordsTableReferences
+                            ._userIdTable(db)
+                            .userId,
+                      ) as T;
                     }
 
                     return state;
@@ -7389,19 +7385,15 @@ class $$SearchHistoriesTableTableManager
                     >
                   >(state) {
                     if (userId) {
-                      state =
-                          state.withJoin(
-                                currentTable: table,
-                                currentColumn: table.userId,
-                                referencedTable:
-                                    $$SearchHistoriesTableReferences
-                                        ._userIdTable(db),
-                                referencedColumn:
-                                    $$SearchHistoriesTableReferences
-                                        ._userIdTable(db)
-                                        .userId,
-                              )
-                              as T;
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.userId,
+                        referencedTable: $$SearchHistoriesTableReferences
+                            ._userIdTable(db),
+                        referencedColumn: $$SearchHistoriesTableReferences
+                            ._userIdTable(db)
+                            .userId,
+                      ) as T;
                     }
 
                     return state;
@@ -8407,19 +8399,15 @@ class $$LocalLibraryVideosTableTableManager
                     >
                   >(state) {
                     if (libraryId) {
-                      state =
-                          state.withJoin(
-                                currentTable: table,
-                                currentColumn: table.libraryId,
-                                referencedTable:
-                                    $$LocalLibraryVideosTableReferences
-                                        ._libraryIdTable(db),
-                                referencedColumn:
-                                    $$LocalLibraryVideosTableReferences
-                                        ._libraryIdTable(db)
-                                        .id,
-                              )
-                              as T;
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.libraryId,
+                        referencedTable: $$LocalLibraryVideosTableReferences
+                            ._libraryIdTable(db),
+                        referencedColumn: $$LocalLibraryVideosTableReferences
+                            ._libraryIdTable(db)
+                            .id,
+                      ) as T;
                     }
 
                     return state;

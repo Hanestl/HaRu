@@ -55,8 +55,7 @@ final class Hanime1Api {
         followRedirects: true,
         headers: const {
           'User-Agent': browserUserAgent,
-          'Accept':
-              'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+          'Accept': 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
           'Accept-Language': 'en-US,en;q=0.9',
         },
         validateStatus: (status) => status != null && status < 600,

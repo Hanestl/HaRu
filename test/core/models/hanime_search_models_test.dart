@@ -73,9 +73,8 @@ void main() {
     test('有查询或筛选时有内容', () {
       expect(const HanimeSearchLaunch(query: '無碼').hasContent, isTrue);
       expect(
-        const HanimeSearchLaunch(
-          filters: HanimeSearchFilters(genre: '裏番'),
-        ).hasContent,
+        const HanimeSearchLaunch(filters: HanimeSearchFilters(genre: '裏番'))
+            .hasContent,
         isTrue,
       );
     });

@@ -3,8 +3,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/settings/domain/app_settings.dart';
 
-typedef VideoCollectionItemBuilder =
-    Widget Function(BuildContext context, int index, bool compact);
+typedef VideoCollectionItemBuilder = Widget Function(
+  BuildContext context,
+  int index,
+  bool compact,
+);
 
 class VideoCollectionSliver extends StatelessWidget {
   const VideoCollectionSliver({

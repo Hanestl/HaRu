@@ -539,7 +539,6 @@ class _EmptyLibraries extends StatelessWidget {
 }
 
 void _message(BuildContext context, String message) {
-  ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: AppText(message)));
+  ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: AppText(message)));
 }

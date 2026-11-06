@@ -34,13 +34,11 @@ void main() {
           'assets': [
             {
               'name': 'flule34-armeabi-v7a.apk',
-              'browser_download_url':
-                  'https://github.com/example/releases/download/v1.0.1/arm32.apk',
+              'browser_download_url': 'https://github.com/example/releases/download/v1.0.1/arm32.apk',
             },
             {
               'name': 'flule34-arm64-v8a.apk',
-              'browser_download_url':
-                  'https://github.com/example/releases/download/v1.0.1/arm64.apk',
+              'browser_download_url': 'https://github.com/example/releases/download/v1.0.1/arm64.apk',
             },
           ],
         },
@@ -114,31 +112,30 @@ void main() {
 
   test('解析 APK 校验用的 digest 与大小字段', () async {
     final digest = 'sha256:${'ab' * 32}';
-    final dio = Dio()
-      ..httpClientAdapter = _JsonAdapter([
-        {
-          'tag_name': 'v1.1.0',
-          'name': 'HaRu 1.1.0',
-          'html_url': 'https://github.com/example/releases/tag/v1.1.0',
-          'prerelease': false,
-          'draft': false,
-          'assets': [
+    final dio =
+        Dio()
+          ..httpClientAdapter = _JsonAdapter([
             {
-              'name': 'HaRu-1.1.0-arm64-v8a.apk',
-              'browser_download_url':
-                  'https://github.com/example/releases/download/v1.1.0/arm64.apk',
-              'size': 123456,
-              'digest': digest,
+              'tag_name': 'v1.1.0',
+              'name': 'HaRu 1.1.0',
+              'html_url': 'https://github.com/example/releases/tag/v1.1.0',
+              'prerelease': false,
+              'draft': false,
+              'assets': [
+                {
+                  'name': 'HaRu-1.1.0-arm64-v8a.apk',
+                  'browser_download_url': 'https://github.com/example/releases/download/v1.1.0/arm64.apk',
+                  'size': 123456,
+                  'digest': digest,
+                },
+                {
+                  'name': 'HaRu-1.1.0-armeabi-v7a.apk',
+                  'browser_download_url': 'https://github.com/example/releases/download/v1.1.0/arm32.apk',
+                  'size': 100,
+                },
+              ],
             },
-            {
-              'name': 'HaRu-1.1.0-armeabi-v7a.apk',
-              'browser_download_url':
-                  'https://github.com/example/releases/download/v1.1.0/arm32.apk',
-              'size': 100,
-            },
-          ],
-        },
-      ]);
+          ]);
     final service = AppUpdateService(
       client: dio,
       updateApiUri: Uri.parse('https://api.github.com/repos/example/releases'),

@@ -427,9 +427,8 @@ int? publishedAgeSeconds(String? label, {DateTime? now}) {
     };
     return amount * unitSeconds;
   }
-  final chineseRelative = RegExp(
-    r'(\d+)\s*(秒|分钟|分鐘|小时|小時|天|周|週|个月|個月|月|年)\s*前',
-  ).firstMatch(normalized);
+  final chineseRelative = RegExp(r'(\d+)\s*(秒|分钟|分鐘|小时|小時|天|周|週|个月|個月|月|年)\s*前')
+      .firstMatch(normalized);
   if (chineseRelative != null) {
     final amount = int.parse(chineseRelative.group(1)!);
     final unitSeconds = switch (chineseRelative.group(2)) {

@@ -243,9 +243,8 @@ class _TranslationCatalogPageState
             .error(error, stackTrace, component: 'translation_export'),
       );
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: AppText('导出翻译库失败。')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: AppText('导出翻译库失败。')));
       }
     } finally {
       if (mounted) setState(() => _transferBusy = false);

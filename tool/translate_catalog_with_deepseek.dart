@@ -16,9 +16,9 @@ Future<void> main(List<String> arguments) async {
   if (!sourceFile.existsSync()) {
     throw StateError('找不到网站差集文件，请先运行 snapshot_site_metadata.dart。');
   }
-  final source =
-      jsonDecode(await sourceFile.readAsString(encoding: utf8))
-          as Map<String, dynamic>;
+  final source = jsonDecode(
+    await sourceFile.readAsString(encoding: utf8),
+  ) as Map<String, dynamic>;
   final rawEntries =
       source[options.kind == 'tag' ? 'missingTags' : 'missingCategories'];
   if (rawEntries is! List) {

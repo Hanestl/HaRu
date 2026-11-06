@@ -573,9 +573,10 @@ Future<void> _writeArbFiles(List<Map<String, Object?>> catalog) async {
       final source = item['source']! as String;
       final value = language == 'zh' ? source : item[language]! as String;
       arb[key] = value.replaceAll("'", "''");
-      final placeholders = RegExp(
-        r'\{(p\d+)\}',
-      ).allMatches(source).map((match) => match.group(1)!).toSet();
+      final placeholders = RegExp(r'\{(p\d+)\}')
+          .allMatches(source)
+          .map((match) => match.group(1)!)
+          .toSet();
       arb['@$key'] = <String, Object?>{
         'description': 'HaRu UI: $source',
         if (placeholders.isNotEmpty)
@@ -645,9 +646,10 @@ Future<bool> _checkArbSync(List<Map<String, Object?>> catalog) async {
       final source = item['source']! as String;
       final value = language == 'zh' ? source : item[language]! as String;
       arb[key] = value.replaceAll("'", "''");
-      final placeholders = RegExp(
-        r'\{(p\d+)\}',
-      ).allMatches(source).map((match) => match.group(1)!).toSet();
+      final placeholders = RegExp(r'\{(p\d+)\}')
+          .allMatches(source)
+          .map((match) => match.group(1)!)
+          .toSet();
       arb['@$key'] = <String, Object?>{
         'description': 'HaRu UI: $source',
         if (placeholders.isNotEmpty)

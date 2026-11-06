@@ -300,9 +300,8 @@ class _SearchPageState extends State<SearchPage> {
       await widget.historyRepository.record(text);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: AppText('搜索成功，但历史记录保存失败。')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: AppText('搜索成功，但历史记录保存失败。')));
       }
     }
   }
@@ -1185,9 +1184,8 @@ class _SearchPageState extends State<SearchPage> {
       await widget.historyRepository.delete(item);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: AppText('搜索记录删除失败，请稍后重试。')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: AppText('搜索记录删除失败，请稍后重试。')));
       }
     }
   }

@@ -1545,9 +1545,8 @@ final class TranslationService extends ChangeNotifier {
 
   static bool _isLanguageNeutral(String text) {
     if (text.isEmpty || text.length > 16) return false;
-    return RegExp(
-      r'^(?:\d+[A-Z]|[A-Z]{2,6}|[A-Z0-9][A-Z0-9._+\-/#]{1,15})$',
-    ).hasMatch(text);
+    return RegExp(r'^(?:\d+[A-Z]|[A-Z]{2,6}|[A-Z0-9][A-Z0-9._+\-/#]{1,15})$')
+        .hasMatch(text);
   }
 }
 

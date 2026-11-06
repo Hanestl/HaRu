@@ -11,9 +11,8 @@ Future<void> main() async {
       .cast<File>()
       .where(
         (file) =>
-            RegExp(
-              r'^deepseek_trial_(tag|category)_\d+_\d+\.json$',
-            ).hasMatch(file.uri.pathSegments.last) &&
+            RegExp(r'^deepseek_trial_(tag|category)_\d+_\d+\.json$')
+                .hasMatch(file.uri.pathSegments.last) &&
             !file.uri.pathSegments.last.endsWith('_0_20.json'),
       )
       .toList();

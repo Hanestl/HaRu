@@ -1,5 +1,6 @@
 package com.hanestl.flule34
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -25,6 +26,8 @@ import java.io.File
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
+    private var notificationPermissionResult: MethodChannel.Result? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         createPrivateNotificationChannels()
@@ -129,6 +132,13 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        MethodChannel(messenger, NOTIFICATIONS_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "requestPermission" -> requestNotificationPermission(result)
+                else -> result.notImplemented()
+            }
+        }
+
         val updaterChannel = MethodChannel(messenger, UPDATER_CHANNEL)
         updaterChannel.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -151,6 +161,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        // Activity 销毁时系统不会再回调权限结果，先结束挂起的请求。
+        notificationPermissionResult?.success(false)
+        notificationPermissionResult = null
         InstallResultReceiver.listener = null
         super.onDestroy()
     }
@@ -367,6 +380,44 @@ class MainActivity : FlutterActivity() {
         return audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toDouble() / maximum
     }
 
+    private fun requestNotificationPermission(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            result.success(true)
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            result.success(true)
+            return
+        }
+        if (notificationPermissionResult != null) {
+            // 已有一次请求在等待系统回调，直接返回避免覆盖挂起的结果。
+            result.success(false)
+            return
+        }
+        notificationPermissionResult = result
+        requestPermissions(
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            POST_NOTIFICATIONS_REQUEST_CODE,
+        )
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != POST_NOTIFICATIONS_REQUEST_CODE) {
+            return
+        }
+        val granted =
+            grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        notificationPermissionResult?.success(granted)
+        notificationPermissionResult = null
+    }
+
     private fun createPrivateNotificationChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             return
@@ -412,6 +463,8 @@ class MainActivity : FlutterActivity() {
         const val WEBVIEW_COOKIE_CHANNEL = "com.hanestl.flule34/webview_cookie"
         const val UPDATER_CHANNEL = "com.hanestl.flule34/updater"
         const val PLAYBACK_SERVICE_CHANNEL = "com.hanestl.flule34/playback_service"
+        const val NOTIFICATIONS_CHANNEL = "com.hanestl.flule34/notifications"
+        private const val POST_NOTIFICATIONS_REQUEST_CODE = 4101
         const val DOWNLOAD_NOTIFICATION_CHANNEL = "background_downloader"
         const val MEDIA_NOTIFICATION_CHANNEL = "flule34_media_private"
         const val PLAYER_SERVICE_NOTIFICATION_CHANNEL = "better_player_channel"

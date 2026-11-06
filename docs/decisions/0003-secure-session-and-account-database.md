@@ -52,6 +52,9 @@ Flutter 3.44.8 的 `flutter_test` 固定了部分 Analyzer 依赖：
 - `drift_dev 2.34.1+` 需要 Analyzer 13；精确使用 `2.34.0`。
 - `drift_dev 2.34.0` 的迁移 CLI 与 `drift 2.34.2` 存在内部 API 不兼容；运行时也精确使用 `drift 2.34.0`。
 
+> 历史说明（2026-11-06）：以上精确锁定是 Flutter 3.44.8 时代的约束。升级到 Flutter 3.47.9 后已取消精确锁，
+> 现用 `drift 2.35.3` / `drift_dev 2.35.2` / `build_runner 2.17.1`，见 `docs/dependency-upgrades.md`。
+
 `drift_flutter 0.3.1` 声明的 `sqlite3_flutter_libs` 与 `sqlcipher_flutter_libs` EOL 包是无功能占位依赖，用于阻止旧版 Flutter 构建脚本被解析；实际 SQLite 由 `sqlite3` Hooks/Native Assets 提供。
 
 ## 测试要求

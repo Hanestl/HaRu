@@ -451,9 +451,8 @@ class _SubscriptionsListState extends ConsumerState<SubscriptionsList>
         return;
       }
       _removeSubscription(subscription);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: AppText('已取消订阅。')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: AppText('已取消订阅。')));
     } catch (error) {
       unawaited(
         AppLogService.instance.warning(

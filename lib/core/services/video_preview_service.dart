@@ -5,11 +5,10 @@ import 'package:flutter/foundation.dart';
 import '../models/video_models.dart';
 
 typedef VideoPreviewSearch = Future<List<VideoItem>> Function(String query);
-typedef VideoPreviewPersist =
-    Future<void> Function({
-      required String videoId,
-      required String? previewUrl,
-    });
+typedef VideoPreviewPersist = Future<void> Function({
+  required String videoId,
+  required String? previewUrl,
+});
 
 final class VideoPreviewResolver {
   VideoPreviewResolver({required this.search, required this.persist});

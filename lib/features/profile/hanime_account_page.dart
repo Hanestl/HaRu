@@ -221,9 +221,8 @@ class _HanimeAccountPageState extends State<HanimeAccountPage> {
   }
 
   void _message(String value) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: AppText(value)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: AppText(value)));
   }
 
   @override

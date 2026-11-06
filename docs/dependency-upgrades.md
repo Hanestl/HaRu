@@ -23,7 +23,14 @@
 ## 1. 2026-11-06 已完成（分支 chore/flutter-3.47）
 
 工具链：Flutter 3.44.8 / Dart 3.12.2 → **Flutter 3.47.9 / Dart 3.13.7**（CI 与 release workflow 的
-`FLUTTER_VERSION` 同步改为 3.47.9）。AGP 9.0.1 / Gradle 9.1.0 / KGP 2.3.20 / JDK 25 保持不变，实测可构建。
+`FLUTTER_VERSION` 同步改为 3.47.9）。Android 工具链同批跟到 Flutter 3.47 官方矩阵：AGP 9.0.1 →
+**9.1.0**、Gradle 9.1.0 → **9.3.1**（wrapper 的 `distributionSha256Sum` 同步更新）、KGP 2.3.20 →
+**2.4.0**；JDK 保持 25，CI 保持 17。
+
+`pubspec.yaml` 的 `environment.sdk` 从 `^3.12.2` 收紧到 `^3.13.0`（material_ui 1.x 的实际要求）。
+包语言版本随之变为 3.13，`dart format` 的输出与 3.12 不同，本次一次性重排了 69 个文件（含生成物；
+是 formatter 随语言版本变化的机械结果，不是手改）。`native_dio_adapter` 的精确锁改为 `^1.8.0`，
+共享池约束见第 2 节。
 
 设计库拆包（3.47 的强制迁移，无兼容桥）：
 
@@ -76,17 +83,36 @@ better_player 1.33 只用 media3 `PlayerNotificationManager` 发媒体通知，�
 - `lib/core/services/playback_foreground_service.dart` 封装通道调用，非 Android 与测试环境静默降级；
 - 播放页在 `play` 且设置项“后台播放”开启时启动，`pause` / `finished` / `exception` / `dispose` 时停止。
 
-验证结果（Flutter 3.47.9）：`flutter pub get` 通过；`flutter analyze` 0 issue；`dart format` 无变更；
-`flutter test` 603 通过 1 跳过；`build_runner build` 生成物与提交一致；`tool/generate_ui_localizations.dart --check`
-通过（989 条文案）；`flutter build apk --debug` 与 `--release --split-per-abi --target-platform android-arm64`
-均成功；`gradlew lintDebug` 通过。
+通知权限（应用侧补回）：
+
+Android 13（API 33）起发送通知需要运行时授权。targetSdk 36 下未授权时，下载进度通知与后台播放前台服务的
+通知都会被系统隐藏；应用此前只在清单里声明了 `POST_NOTIFICATIONS`，从未申请。现在补上：
+
+- `MainActivity` 新增 `com.hanestl.flule34/notifications` 通道（`requestPermission`），用 `requestPermissions`
+  弹系统授权框，`onRequestPermissionsResult` 把结果回传 Dart；已有请求挂起时直接返回 `false`，
+  `onDestroy` 会结束挂起请求，避免 Dart 侧 Future 永远不完成；
+- `lib/core/services/notification_permission_service.dart`：仅 Android 调用，按
+  `flule34.notifications.permission_prompted` 标记保证每个安装只询问一次，异常静默降级；
+- `lib/app/app.dart` 在首帧后触发一次。媒体会话通知本身豁免该权限，但前台服务通知需要它。
+
+验证结果（Flutter 3.47.9 / AGP 9.1.0 / Gradle 9.3.1）：`flutter pub get` 通过；`flutter analyze` 0 issue；
+`dart format --set-exit-if-changed lib test tool` 无变更；`flutter test` 611 通过 1 跳过；
+`build_runner build` 生成物与提交一致；`tool/generate_ui_localizations.dart --check` 通过（989 条文案）；
+`flutter gen-l10n` 无额外变更；`flutter build apk --debug` 与
+`--release --split-per-abi --target-platform android-arm64` 均成功（release 38,082,844 字节）；
+`gradlew :app:lintDebug` 通过。
+
+注意：在 `android/` 下直接跑 `gradlew lintDebug` 会 lint 所有插件模块，`flutter_secure_storage` 的
+Java 源会因 `MissingPermission USE_BIOMETRIC` 失败，必须只跑 `:app:lintDebug`。若 release 构建在
+`:better_player_android:lintVitalAnalyzeRelease` 报 lint-cache jar 被占用，是升级前遗留的 Gradle 9.1.0
+daemon 仍持有句柄，结束该 daemon 后重试即可。
 
 ## 2. 仍受限的项
 
 | 包 | 现状 | 原因 |
 | --- | --- | --- |
 | cronet_http | 1.10.1（已最新） | 仍以插件方式应用 KGP，构建时出现 `WARNING: ... plugins that apply Kotlin Gradle Plugin (KGP): cronet_http`。只能等上游迁移到 Built-in Kotlin |
-| native_dio_adapter | 1.8.0（精确锁） | 与 Cronet 引擎共享池绑定（`lib/core/api/http_adapter_factory.dart`），升级需回归“共享适配器不重复创建/不互相 close” |
+| native_dio_adapter | 1.8.0（`^1.8.0`） | 与 Cronet 引擎共享池绑定（`lib/core/api/http_adapter_factory.dart`），升级需回归“共享适配器不重复创建/不互相 close” |
 | intl | 0.20.3 | 被 `flutter_localizations`（SDK）精确约束，只能随 Flutter 一起升 |
 | video_player_platform_interface | 6.9.0（dev 精确锁） | widget 测试用它实现平台替身（见 `docs/decisions/0012-fullscreen-player-lifecycle.md`），必须与 video_player 匹配 |
 

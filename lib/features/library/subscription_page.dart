@@ -83,9 +83,8 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
         return;
       }
       setState(() => _subscribed = next);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: AppText(next ? '已订阅。' : '已取消订阅。')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: AppText(next ? '已订阅。' : '已取消订阅。')));
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(

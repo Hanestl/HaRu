@@ -309,9 +309,8 @@ void main() {
   });
 
   test('解析脱敏后的 2026-08 Hanime 真实 DOM 结构快照', () {
-    final html = File(
-      'test/fixtures/hanime_watch_202608_fragment.html',
-    ).readAsStringSync();
+    final html = File('test/fixtures/hanime_watch_202608_fragment.html')
+        .readAsStringSync();
     const fallback = VideoItem(
       id: 'fixture',
       title: 'Fallback',

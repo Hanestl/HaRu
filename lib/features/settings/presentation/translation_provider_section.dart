@@ -74,9 +74,9 @@ class TranslationProviderSection extends ConsumerWidget {
                         hoverColor: Colors.transparent,
                       ),
                       child: Card(
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.surfaceContainerLow,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerLow,
                         surfaceTintColor: Colors.transparent,
                         child: ListTile(
                           tileColor: Colors.transparent,

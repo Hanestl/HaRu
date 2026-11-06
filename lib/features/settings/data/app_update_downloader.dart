@@ -8,8 +8,10 @@ import 'package:path_provider/path_provider.dart';
 import 'app_update_service.dart';
 
 typedef UpdatesDirectoryProvider = Future<Directory> Function();
-typedef AppUpdateProgressCallback =
-    void Function(int receivedBytes, int? totalBytes);
+typedef AppUpdateProgressCallback = void Function(
+  int receivedBytes,
+  int? totalBytes,
+);
 
 final class AppUpdateDownloadException implements Exception {
   const AppUpdateDownloadException(this.message);

@@ -136,9 +136,8 @@ class _Rule34CommentsSectionState extends State<Rule34CommentsSection> {
       _commentController.clear();
       _composerFocus.unfocus();
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: AppText('评论已提交，审核通过后展示。')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: AppText('评论已提交，审核通过后展示。')));
       }
       await _refresh();
     } catch (error) {

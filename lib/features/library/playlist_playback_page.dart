@@ -281,9 +281,8 @@ class _PlaylistPlaybackPageState extends State<PlaylistPlaybackPage> {
       return;
     }
     if (!automatic && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: AppText('已经是播放列表最后一个视频。')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: AppText('已经是播放列表最后一个视频。')));
     }
   }
 
@@ -502,9 +501,9 @@ class _PlaylistPlaybackPageState extends State<PlaylistPlaybackPage> {
                           details.description!.trim(),
                           style: Theme.of(context).textTheme.bodyMedium
                               ?.copyWith(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurfaceVariant,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
                               ),
                         ),
                       ],
@@ -569,9 +568,9 @@ class _PlaylistPlaybackPageState extends State<PlaylistPlaybackPage> {
                                   Icon(
                                     Icons.verified,
                                     size: 18,
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.primary,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .primary,
                                   ),
                                 ],
                               ],

@@ -234,9 +234,9 @@ class _TranslationEditDialogState extends State<_TranslationEditDialog> {
         ),
         if (widget.hasOverride)
           TextButton(
-            onPressed: () => Navigator.of(
-              context,
-            ).pop(const _TranslationEditResult.restore()),
+            onPressed: () =>
+                Navigator.of(context)
+                    .pop(const _TranslationEditResult.restore()),
             child: AppText(
               widget.hasBuiltIn
                   ? '恢复内置翻译'

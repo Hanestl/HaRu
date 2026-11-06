@@ -347,9 +347,8 @@ class _PlaylistsListState extends State<PlaylistsList>
   }
 
   void _message(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: AppText(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: AppText(message)));
   }
 
   @override

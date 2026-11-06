@@ -13,9 +13,8 @@ void main() {
     });
     final logs = Directory('${root.path}${Platform.pathSeparator}flule34_logs');
     await logs.create(recursive: true);
-    await File(
-      '${logs.path}${Platform.pathSeparator}legacy.log',
-    ).writeAsString('legacy');
+    await File('${logs.path}${Platform.pathSeparator}legacy.log')
+        .writeAsString('legacy');
     var preferencesCleared = false;
 
     await clearLegacyDebugLoggingData(

@@ -704,9 +704,8 @@ class _PrivacySettingsPageState extends ConsumerState<PrivacySettingsPage> {
             .error(error, stackTrace, component: 'log_export'),
       );
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: AppText('导出日志失败，请稍后重试。')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: AppText('导出日志失败，请稍后重试。')));
       }
     } finally {
       if (mounted) {
@@ -743,9 +742,8 @@ class _PrivacySettingsPageState extends ConsumerState<PrivacySettingsPage> {
         return;
       }
       setState(_reloadLogInfo);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: AppText('应用日志已清除。')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: AppText('应用日志已清除。')));
     } catch (error, stackTrace) {
       unawaited(
         ref
@@ -753,9 +751,8 @@ class _PrivacySettingsPageState extends ConsumerState<PrivacySettingsPage> {
             .error(error, stackTrace, component: 'log_clear'),
       );
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: AppText('清除日志失败，请稍后重试。')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: AppText('清除日志失败，请稍后重试。')));
       }
     } finally {
       if (mounted) {
@@ -771,9 +768,8 @@ class _PrivacySettingsPageState extends ConsumerState<PrivacySettingsPage> {
       PaintingBinding.instance.imageCache.clearLiveImages();
       await DefaultCacheManager().emptyCache();
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: AppText('图片缓存已清除。')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: AppText('图片缓存已清除。')));
       }
     } catch (error) {
       if (mounted) {
@@ -815,9 +811,8 @@ class _PrivacySettingsPageState extends ConsumerState<PrivacySettingsPage> {
     try {
       await searchHistory.clear();
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: AppText('搜索历史已清除。')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: AppText('搜索历史已清除。')));
       }
     } catch (error) {
       if (mounted) {

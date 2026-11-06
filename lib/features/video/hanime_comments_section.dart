@@ -326,9 +326,8 @@ class _HanimeCommentsSectionState extends State<HanimeCommentsSection> {
         reportableType: comment.reportableType,
       );
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: AppText('举报已提交。')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: AppText('举报已提交。')));
       }
     } catch (error) {
       if (mounted) {

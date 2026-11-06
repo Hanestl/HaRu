@@ -11,9 +11,8 @@ import 'package:flutter_test/flutter_test.dart';
 /// 防止这类「测试与线上标记漂移」的回归。
 void main() {
   test('真实列表页每张卡片都能解析出封面地址', () {
-    final source = File(
-      'test/fixtures/rule34_latest_snapshot.html',
-    ).readAsStringSync();
+    final source = File('test/fixtures/rule34_latest_snapshot.html')
+        .readAsStringSync();
     final videos = SiteParser.videoList(source);
 
     expect(videos, isNotEmpty);

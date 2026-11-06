@@ -100,9 +100,9 @@ VideoSource? selectRecoveryVideoSource(
             })
             .toList(growable: false)
           ..sort(
-            (left, right) => _sourceQuality(
-              right.label,
-            )!.compareTo(_sourceQuality(left.label)!),
+            (left, right) =>
+                _sourceQuality(right.label)!
+                    .compareTo(_sourceQuality(left.label)!),
           );
     if (lower.isNotEmpty) return lower.first;
   }

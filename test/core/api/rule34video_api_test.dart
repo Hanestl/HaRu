@@ -1042,8 +1042,7 @@ void main() {
       httpClientAdapter: _TestAdapter((options) {
         throw DioException(
           requestOptions: options,
-          message:
-              'failed https://rule34video.com/get_file/video.mp4?v-acctoken=secret-token Cookie: PHPSESSID=secret-cookie',
+          message: 'failed https://rule34video.com/get_file/video.mp4?v-acctoken=secret-token Cookie: PHPSESSID=secret-cookie',
         );
       }),
     );

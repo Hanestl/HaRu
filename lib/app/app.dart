@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api/http_adapter_factory.dart';
+import '../core/services/notification_permission_service.dart';
 import '../features/settings/domain/app_settings.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../l10n/ui_localization.dart';
@@ -19,6 +22,17 @@ class Flule34App extends ConsumerStatefulWidget {
 }
 
 class _Flule34AppState extends ConsumerState<Flule34App> {
+  final _notificationPermission = PlatformNotificationPermissionService();
+
+  @override
+  void initState() {
+    super.initState();
+    // 首帧之后再询问通知权限，避免打断启动动画。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_notificationPermission.requestOnceIfNeeded());
+    });
+  }
+
   @override
   void dispose() {
     closeSharedHttpAdapters(force: true);
