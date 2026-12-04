@@ -34,6 +34,7 @@ Set-Location ..
 ```
 
 以下示例使用 2.7.0 和构建号 52。每次发布时，从 `pubspec.yaml` 读取版本号和递增后的原始构建号。
+更新版本号时同步 `lib/core/config/app_build_config.dart` 中的 `AppBuildConfig.appUserAgent`。
 
 ```powershell
 $flutter = 'D:\Programs\sdks\flutter-3.50.1\bin\flutter.bat'
