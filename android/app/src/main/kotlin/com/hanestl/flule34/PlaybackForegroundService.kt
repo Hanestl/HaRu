@@ -28,35 +28,35 @@ class PlaybackForegroundService : Service() {
     companion object {
         private const val TAG = "PlaybackService"
         private const val NOTIFICATION_ID = 20772078
-        private const val EXTRA_TITLE = "title"
         private const val WIFI_LOCK_TAG = "flule34:playback:wifi"
         private const val WAKE_LOCK_TAG = "flule34:playback:wake"
-        private const val FALLBACK_TITLE = "HaRu"
 
         /** 单次锁的租约；到期由续租任务重新获取，避免异常情况下永久唤醒。 */
         private const val LOCK_TIMEOUT_MS = 20 * 60 * 1000L
         private const val LOCK_RENEW_INTERVAL_MS = 10 * 60 * 1000L
 
-        fun start(context: Context, title: String?) {
+        fun start(context: Context): Boolean {
             val intent = Intent(context, PlaybackForegroundService::class.java)
-                .putExtra(EXTRA_TITLE, title)
-            try {
+            return try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
+                    context.startForegroundService(intent) != null
                 } else {
-                    context.startService(intent)
+                    context.startService(intent) != null
                 }
             } catch (error: Exception) {
                 // Android 12+ 从后台启动前台服务会被系统拒绝；播放继续，只是失去常驻保障。
                 Log.w(TAG, "Failed to start playback foreground service", error)
+                false
             }
         }
 
-        fun stop(context: Context) {
-            try {
+        fun stop(context: Context): Boolean {
+            return try {
                 context.stopService(Intent(context, PlaybackForegroundService::class.java))
+                true
             } catch (error: Exception) {
                 Log.w(TAG, "Failed to stop playback foreground service", error)
+                false
             }
         }
     }
@@ -75,9 +75,8 @@ class PlaybackForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: FALLBACK_TITLE
         createNotificationChannel()
-        val notification = buildNotification(title)
+        val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
@@ -127,7 +126,7 @@ class PlaybackForegroundService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(title: String): Notification {
+    private fun buildNotification(): Notification {
         val contentIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
@@ -138,7 +137,7 @@ class PlaybackForegroundService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         return NotificationCompat.Builder(this, MainActivity.PLAYER_SERVICE_NOTIFICATION_CHANNEL)
-            .setContentTitle(title)
+            .setContentTitle("HaRu")
             .setContentText("正在后台播放")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setPriority(NotificationCompat.PRIORITY_LOW)

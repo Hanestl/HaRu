@@ -38,7 +38,7 @@ Website account data remains under the control of each website. See [PRIVACY.md]
 
 ## Local build
 
-Verified toolchain: Flutter 3.47.9, Dart 3.13.7, JDK 25, and Android SDK 36.
+Build with Flutter 3.50.1, Dart 3.14.0, Temurin JDK 21, and Android SDK 36.
 
 ```powershell
 flutter pub get

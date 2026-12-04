@@ -116,16 +116,11 @@ class MainActivity : FlutterActivity() {
         MethodChannel(messenger, PLAYBACK_SERVICE_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "start" -> {
-                    PlaybackForegroundService.start(
-                        applicationContext,
-                        call.argument<String>("title"),
-                    )
-                    result.success(null)
+                    result.success(PlaybackForegroundService.start(applicationContext))
                 }
 
                 "stop" -> {
-                    PlaybackForegroundService.stop(applicationContext)
-                    result.success(null)
+                    result.success(PlaybackForegroundService.stop(applicationContext))
                 }
 
                 else -> result.notImplemented()
@@ -135,6 +130,10 @@ class MainActivity : FlutterActivity() {
         MethodChannel(messenger, NOTIFICATIONS_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "requestPermission" -> requestNotificationPermission(result)
+                "openSettings" -> {
+                    openNotificationSettings()
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -162,7 +161,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         // Activity 销毁时系统不会再回调权限结果，先结束挂起的请求。
-        notificationPermissionResult?.success(false)
+        notificationPermissionResult?.success(null)
         notificationPermissionResult = null
         InstallResultReceiver.listener = null
         super.onDestroy()
@@ -393,7 +392,7 @@ class MainActivity : FlutterActivity() {
         }
         if (notificationPermissionResult != null) {
             // 已有一次请求在等待系统回调，直接返回避免覆盖挂起的结果。
-            result.success(false)
+            result.success(null)
             return
         }
         notificationPermissionResult = result
@@ -412,10 +411,20 @@ class MainActivity : FlutterActivity() {
         if (requestCode != POST_NOTIFICATIONS_REQUEST_CODE) {
             return
         }
-        val granted =
-            grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        val granted = grantResults.firstOrNull()?.let { it == PackageManager.PERMISSION_GRANTED }
         notificationPermissionResult?.success(granted)
         notificationPermissionResult = null
+    }
+
+    private fun openNotificationSettings() {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                .setData(Uri.fromParts("package", packageName, null))
+        }
+        startActivity(intent)
     }
 
     private fun createPrivateNotificationChannels() {

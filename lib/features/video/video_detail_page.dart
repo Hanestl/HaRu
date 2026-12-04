@@ -22,6 +22,7 @@ import '../../core/models/hanime_playlist_models.dart';
 import '../../core/models/hanime_search_models.dart';
 import '../../core/models/video_models.dart';
 import '../../core/services/network_status_service.dart';
+import '../../core/services/notification_permission_service.dart';
 import '../../core/services/predictive_prefetch_service.dart';
 import '../../core/services/share_service.dart';
 import '../../core/services/translation_service.dart';
@@ -1433,6 +1434,10 @@ class _VideoDetailsBodyState extends State<_VideoDetailsBody>
 
     setState(() => _addingDownload = true);
     try {
+      await notificationPermissionService.requestOnceIfNeeded();
+      if (!mounted) {
+        return;
+      }
       await widget.downloads.enqueueVideo(details: _details, source: source);
       if (mounted) {
         _showMessage('${source.label} 已加入下载队列。');

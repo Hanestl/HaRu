@@ -873,6 +873,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get ui796e3b4c => '在本机保存，与登录账号无关';
 
   @override
+  String get ui2089f481 => '在系统设置中管理下载和后台播放通知。';
+
+  @override
   String get ui164112a2 => '在线观看历史暂时为空。';
 
   @override
@@ -3128,6 +3131,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get ui2bbcf0c4 => '选择模型';
+
+  @override
+  String get ui0bac35af => '通知权限';
 
   @override
   String get ui5b975d06 => '通过配置的 GitHub Releases 源检查';

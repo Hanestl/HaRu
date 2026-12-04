@@ -45,66 +45,66 @@ packages:
     dependency: "direct main"
     description:
       name: better_player
-      sha256: fc16e4e5bbf6054b5d7f6800a9bc2a6dc0f08eddb2b9c584ffc00ad5ee6dc5d5
+      sha256: a63556e62d64705433c3d056514ccdcbaf6a5d55adc065608848ab5c689b3fd6
       url: "https://pub.dev"
     source: hosted
-    version: "1.33.0"
+    version: "1.39.0"
   better_player_android:
     dependency: transitive
     description:
       name: better_player_android
-      sha256: "15e8d4b1110c9a5698c86ee2739bf3ddd11d664a95cc9b508a6f40486f45e669"
+      sha256: "9e074251038a087c31683d371ee573c39f200d3e6f85454ea612320dba65688f"
       url: "https://pub.dev"
     source: hosted
-    version: "1.11.0"
+    version: "1.14.0"
   better_player_ios:
     dependency: transitive
     description:
       name: better_player_ios
-      sha256: "62ce0e84ceb5ecf5eb2769b56d1b5ed78a8cf013dce906d98019ba176d838edd"
+      sha256: "03186ef3ecdeb37a120486cf988b005e0b46cdc52308037e7f4aee36bfee6f8d"
       url: "https://pub.dev"
     source: hosted
-    version: "1.11.1"
+    version: "1.16.0"
   better_player_linux:
     dependency: transitive
     description:
       name: better_player_linux
-      sha256: "9ae04211ec973a26df67baef4737a4827bb74b70c7b16b995d961402f8b18c56"
+      sha256: "97d9eb16a587df4d714c1906ef2c49b825c1483e7d4c9050d63e696e26998f6e"
       url: "https://pub.dev"
     source: hosted
-    version: "1.0.2"
+    version: "1.1.1"
   better_player_macos:
     dependency: transitive
     description:
       name: better_player_macos
-      sha256: "75d60dab69bb31f22b0ab83afbfa19229bb5f437122e1008512c6d79a992a845"
+      sha256: "90f6fc0e354b034043850661a7c4e39ac34261ff7cc21c2895ea7bded126d15c"
       url: "https://pub.dev"
     source: hosted
-    version: "1.6.1"
+    version: "1.10.0"
   better_player_platform_interface:
     dependency: transitive
     description:
       name: better_player_platform_interface
-      sha256: "470cc8ff4082d3273bb5fb167c19d0bf4dbdfd90562e9f644703c7dc3adc2786"
+      sha256: "9ee3301e17e3a2a937760bfdd8c4b70800cd01bcc636c85c45a4be71bbaa1a45"
       url: "https://pub.dev"
     source: hosted
-    version: "1.7.1"
+    version: "1.8.1"
   better_player_web:
     dependency: transitive
     description:
       name: better_player_web
-      sha256: "57ad884b8673e836fb98e76d0110d3a887eeb6786853cdda00815dd43d00dc6c"
+      sha256: e365a08e8041d56980fb87e577274e255543fcf377124c40880f189f00b6cf4b
       url: "https://pub.dev"
     source: hosted
-    version: "1.4.1"
+    version: "1.7.0"
   better_player_windows:
     dependency: transitive
     description:
       name: better_player_windows
-      sha256: "654581b95a743ca790833a4e211e1ff754678d79fecb944267fe3541c6e3627e"
+      sha256: eddc817dce6af08e74de456ad711ffd987a641c45f73998cbe9ccbf6ab5ebf22
       url: "https://pub.dev"
     source: hosted
-    version: "1.4.2"
+    version: "1.5.1"
   boolean_selector:
     dependency: transitive
     description:
@@ -277,10 +277,10 @@ packages:
     dependency: transitive
     description:
       name: cronet_http
-      sha256: "7f8976ce1531399e42b4c5ad0937bd57bd93fbcff564f7d51c695be19850e977"
+      sha256: "9af7a54ce87cdcdf801cefac73e159862d355a256ea6c21a4f9597a16dd0ff86"
       url: "https://pub.dev"
     source: hosted
-    version: "1.10.1"
+    version: "1.10.2"
   cross_file:
     dependency: transitive
     description:
@@ -713,18 +713,18 @@ packages:
     dependency: transitive
     description:
       name: jni
-      sha256: "2e91e6087291affd10b31b6c872f3e3ac7dc5d93b51b5ba485d930c8f08bde6c"
+      sha256: "19764f78f6b9e0d40f6395b04649d1046eb57f5ccf05afce50cc63e5a82777b0"
       url: "https://pub.dev"
     source: hosted
-    version: "1.1.2"
+    version: "1.2.1"
   jni_flutter:
     dependency: transitive
     description:
       name: jni_flutter
-      sha256: "0dd33d67797560f66e961a6053882d4df54bd345bf063b8fe7ea133f7ad8b191"
+      sha256: "586594ad345b403bda8a794b0b8a9e34298238b86c2a7d7f15160b092fe9ef3d"
       url: "https://pub.dev"
     source: hosted
-    version: "1.0.4+1"
+    version: "1.1.0"
   jni_util:
     dependency: transitive
     description:
@@ -1278,10 +1278,10 @@ packages:
     dependency: transitive
     description:
       name: test_api
-      sha256: "2a122cbe059f8b610d3a5415f42e255b6c17b1f21eee1d960f31080237fb4f11"
+      sha256: "0a10344e901e5b2e63819567951cb6a06673ed6b84f40462188ff5a0c41f371f"
       url: "https://pub.dev"
     source: hosted
-    version: "0.7.12"
+    version: "0.7.14"
   typed_data:
     dependency: transitive
     description:

@@ -38,7 +38,7 @@ Android 7.0（API 24）以降の ARM64 スマートフォンとタブレット�
 
 ## ローカルビルド
 
-確認済み環境：Flutter 3.47.9、Dart 3.13.7、JDK 25、Android SDK 36。
+ビルドには Flutter 3.50.1、Dart 3.14.0、Temurin JDK 21、Android SDK 36 を使用します。
 
 ```powershell
 flutter pub get

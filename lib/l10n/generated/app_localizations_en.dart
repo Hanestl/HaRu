@@ -907,6 +907,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Stored on this device, independent of the signed-in account';
 
   @override
+  String get ui2089f481 =>
+      'Manage download and background playback notifications in system settings.';
+
+  @override
   String get ui164112a2 => 'Online viewing history is temporarily empty.';
 
   @override
@@ -3277,6 +3281,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get ui2bbcf0c4 => 'Select model';
+
+  @override
+  String get ui0bac35af => 'Notification permissions';
 
   @override
   String get ui5b975d06 => 'Check using the configured GitHub Releases source';

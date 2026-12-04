@@ -19,7 +19,7 @@
 | sqlite3 | 3.9.0 | MIT |
 | html | 0.15.7 | BSD-3-Clause |
 | cached_network_image | 4.0.6 | MIT |
-| better_player | 1.33.0 | Apache-2.0 |
+| better_player | 1.39.0 | Apache-2.0 |
 | video_player | 2.14.1 | BSD-3-Clause |
 | flutter_secure_storage | 11.2.0 | BSD-3-Clause |
 | shared_preferences | 2.5.6 | BSD-3-Clause |
@@ -40,7 +40,7 @@
 
 本摘要不替代各依赖的完整许可证条款。更新依赖后必须同步更新此表，并重新检查 App 内许可证页。
 
-播放器使用上游官方的 `better_player`（Apache-2.0），不再维护仓库内的本地修改版；原先为规避 ExoPlayer 释放竞态而做的三个补丁已随迁移移除，播放器生命周期守卫改由应用侧 `playerValue` + `addVideoListener` 承担。
+播放器使用上游官方的 `better_player`（Apache-2.0）。Android 实现 `better_player_android 1.14.0` 包含播放器释放顺序、JNI 回调关闭和 R8 保留规则的修复。
 
 ## 中文标签词表
 

@@ -160,6 +160,9 @@ class FakeBetterPlayerPlatform extends BetterPlayerPlatform {
 
   void emitCompleted() => _emit(VideoEventType.completed);
 
+  void emitSystemPlayback({required bool playing}) =>
+      _emit(playing ? VideoEventType.play : VideoEventType.pause);
+
   void _emit(VideoEventType type, {Duration? position}) {
     if (_events.isClosed) {
       return;

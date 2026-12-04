@@ -11,12 +11,14 @@ import 'package:flule34/core/session/session_store.dart';
 import 'package:flule34/features/settings/data/app_settings_store.dart';
 import 'package:flule34/features/settings/domain/app_settings.dart';
 import 'package:flule34/features/video/video_player_page.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
+import '../../helpers/fake_better_player_platform.dart';
 import '../../helpers/test_session_harness.dart';
 
 void main() {
@@ -334,6 +336,26 @@ void main() {
   });
 
   testWidgets('播放器保持 16:9 且不再暴露冗余控制按钮', (tester) async {
+    installFakeBetterPlayerPlatform();
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const foregroundChannel = MethodChannel(
+      'com.hanestl.flule34/playback_service',
+    );
+    final foregroundCalls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      foregroundChannel,
+      (call) async {
+        foregroundCalls.add(call.method);
+        return true;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        foregroundChannel,
+        null,
+      ),
+    );
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,
       (_) async => null,
@@ -399,7 +421,7 @@ void main() {
             video: _video,
             sources: [_source],
             handle: handle,
-            autoplay: true,
+            autoplay: false,
             resumePlayback: false,
           ),
         ),
@@ -407,6 +429,31 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+
+    expect(
+      container.read(appSettingsRepositoryProvider).settings.backgroundPlayback,
+      isTrue,
+    );
+    expect(defaultTargetPlatform, TargetPlatform.android);
+    expect(fakeBetterPlayerPlatform!.dataSources, hasLength(1));
+    expect(handle.isPlaying, isFalse);
+    expect(foregroundCalls, isEmpty);
+    fakeBetterPlayerPlatform!.emitSystemPlayback(playing: true);
+    await tester.pump();
+    expect(handle.isPlaying, isTrue);
+    expect(foregroundCalls, ['start']);
+    fakeBetterPlayerPlatform!.emitSystemPlayback(playing: false);
+    fakeBetterPlayerPlatform!.emitSystemPlayback(playing: false);
+    await tester.pump();
+    expect(handle.isPlaying, isFalse);
+    expect(foregroundCalls, ['start', 'stop']);
+    fakeBetterPlayerPlatform!.emitSystemPlayback(playing: true);
+    fakeBetterPlayerPlatform!.emitSystemPlayback(playing: true);
+    await tester.pump();
+    expect(handle.isPlaying, isTrue);
+    expect(foregroundCalls, ['start', 'stop', 'start']);
 
     final playerFinder = find.byKey(const ValueKey('inline-video-player'));
     expect(playerFinder, findsOneWidget);
@@ -508,6 +555,12 @@ const _nextSource = VideoSource(
 class _FakeRule34VideoApi extends Rule34VideoApi {
   _FakeRule34VideoApi(SessionStore sessionStore)
     : super(sessionStore: sessionStore);
+
+  @override
+  Future<Map<String, String>> mediaHeadersFor(VideoItem video) async => {};
+
+  @override
+  Future<void> reportWatchHistory(VideoItem video) async {}
 
   @override
   void close() {}

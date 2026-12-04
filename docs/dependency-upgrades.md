@@ -107,19 +107,25 @@ Java 源会因 `MissingPermission USE_BIOMETRIC` 失败，必须只跑 `:app:lin
 `:better_player_android:lintVitalAnalyzeRelease` 报 lint-cache jar 被占用，是升级前遗留的 Gradle 9.1.0
 daemon 仍持有句柄，结束该 daemon 后重试即可。
 
-## 2. 仍受限的项
+## 2. 2026-12-04 跟进 #20
+
+- Flutter 3.50.1 / Dart 3.14.0，Android 使用 Flutter 模板的 AGP 9.3.1 / Gradle 9.5.0 / Kotlin 2.4.20，CI 与发行构建统一使用 Temurin JDK 21。
+- `better_player` 1.39.0 / `better_player_android` 1.14.0 修复释放顺序、JNI 回调和 R8 保留规则，并转发系统媒体操作触发的播放状态变化。
+- 应用的前台服务通知不接收视频元数据。播放器按播放状态去重并串行启停服务。首次下载或启用后台播放时请求通知授权，划走系统弹窗后可再次请求，播放和下载设置均提供系统通知设置入口。
+- `cronet_http` 1.10.2 已切换至内置 Kotlin，同时更新 `jni` 1.2.1 和 `jni_flutter` 1.1.0。
+
+## 3. 仍受限的项
 
 | 包 | 现状 | 原因 |
 | --- | --- | --- |
-| cronet_http | 1.10.1（已最新） | 仍以插件方式应用 KGP，构建时出现 `WARNING: ... plugins that apply Kotlin Gradle Plugin (KGP): cronet_http`。只能等上游迁移到 Built-in Kotlin |
 | native_dio_adapter | 1.8.0（`^1.8.0`） | 与 Cronet 引擎共享池绑定（`lib/core/api/http_adapter_factory.dart`），升级需回归“共享适配器不重复创建/不互相 close” |
 | intl | 0.20.3 | 被 `flutter_localizations`（SDK）精确约束，只能随 Flutter 一起升 |
 | video_player_platform_interface | 6.9.0（dev 精确锁） | widget 测试用它实现平台替身（见 `docs/decisions/0012-fullscreen-player-lifecycle.md`），必须与 video_player 匹配 |
 
-## 3. 发布前必须做的真机回归
+## 4. 发布前必须做的真机回归
 
 1. 登录 → 会话保持（覆盖 flutter_secure_storage 11 的 Keystore 读取）；
-2. 播放：普通 MP4 与 HLS，播放中切换清晰度/切集，退出再进，重点观察退出播放页/切清晰度时是否出现 JNI 致命闪退（覆盖 better_player 1.33 的 Media3 与生命周期；上游仍未加释放守卫，旧补丁 P-1/P-3 的防护不在新包里）；
+2. 播放：用签名 arm64 Release APK 验证 MP4、HLS 切清晰度、切集、退出重进、系统媒体面板暂停和恢复。检查前台服务随播放启停，且通知不显示视频标题、作者或封面；
 3. 下载：后台下载、杀进程后恢复、下载完成通知（覆盖 background_downloader 9.6）；
 4. WebView 挑战页与 Cookie 传递（覆盖 webview_flutter / cronet_http）；
 5. 语言识别（覆盖 google_mlkit_language_id 1.0.0 的模型下载）；

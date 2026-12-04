@@ -38,7 +38,7 @@ HaRu 支持 Android 7.0（API 24）及以上的 ARM64 手机和平板。侧载 A
 
 ## 本地构建
 
-已验证环境：Flutter 3.47.9、Dart 3.13.7、JDK 25、Android SDK 36。
+构建环境为 Flutter 3.50.1、Dart 3.14.0、Temurin JDK 21 和 Android SDK 36。
 
 ```powershell
 flutter pub get

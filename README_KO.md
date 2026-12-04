@@ -38,7 +38,7 @@ Android 7.0(API 24) 이상 ARM64 스마트폰과 태블릿을 지원합니다. A
 
 ## 로컬 빌드
 
-검증된 도구: Flutter 3.47.9, Dart 3.13.7, JDK 25, Android SDK 36.
+빌드에는 Flutter 3.50.1, Dart 3.14.0, Temurin JDK 21, Android SDK 36을 사용합니다.
 
 ```powershell
 flutter pub get

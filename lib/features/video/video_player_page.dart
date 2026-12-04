@@ -586,7 +586,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     }
     _controller?.dispose(forceDispose: true);
     unawaited(_updateWakeLock(false));
-    unawaited(_playbackService.stop());
+    unawaited(_playbackService.setActive(false));
     super.dispose();
   }
 
@@ -612,6 +612,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _updatePlaybackService(!_explicitlyPaused && _lastKnownPlaying);
+    }
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
       return;
@@ -967,7 +970,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
         widget.handle?._setPlaying(false);
         widget.handle?._setBuffering(false);
         widget.handle?._setCanCollapseDetails(false);
-        unawaited(_playbackService.stop());
+        unawaited(_playbackService.setActive(false));
         unawaited(
           ref
               .read(appLogServiceProvider)
@@ -991,7 +994,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
         widget.handle?._setPlaying(false);
         widget.handle?._setBuffering(false);
         widget.handle?._setCanCollapseDetails(false);
-        unawaited(_playbackService.stop());
+        unawaited(_playbackService.setActive(false));
         if (!_finishedNotified) {
           _finishedNotified = true;
           widget.onFinished?.call();
@@ -1060,11 +1063,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
         .read(appSettingsRepositoryProvider)
         .settings
         .backgroundPlayback;
-    if (playing && enabled) {
-      unawaited(_playbackService.start(title: widget.video.title));
-    } else {
-      unawaited(_playbackService.stop());
-    }
+    unawaited(_playbackService.setActive(playing && enabled));
   }
 
   Future<void> _updateWakeLock(bool enabled) async {

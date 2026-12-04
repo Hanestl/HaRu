@@ -13,6 +13,7 @@ import '../../../core/api/rule34video_api.dart';
 import '../../../core/logging/app_log_service.dart';
 import '../../../core/models/translation_models.dart';
 import '../../../core/models/video_models.dart';
+import '../../../core/services/notification_permission_service.dart';
 import '../../../shared/error_view.dart';
 import '../../../shared/settings_controls.dart';
 import '../../playback/data/playback_repository.dart';
@@ -276,8 +277,13 @@ class PlaybackSettingsPage extends ConsumerWidget {
           value: settings.backgroundPlayback,
           onChanged: (value) {
             unawaited(_save(context, repository.setBackgroundPlayback(value)));
+            if (value) {
+              unawaited(notificationPermissionService.requestOnceIfNeeded());
+            }
           },
         ),
+        if (notificationPermissionService.isSupported)
+          const _NotificationSettingsTile(),
         SettingsDropdownField<FullscreenOrientationPreference>(
           title: '全屏方向',
           value: settings.fullscreenOrientation,
@@ -540,7 +546,25 @@ class DownloadSettingsPage extends ConsumerWidget {
           icon: Icons.folder_outlined,
           text: '视频保存路径：Download/Flule34',
         ),
+        if (notificationPermissionService.isSupported)
+          const _NotificationSettingsTile(),
       ],
+    );
+  }
+}
+
+class _NotificationSettingsTile extends StatelessWidget {
+  const _NotificationSettingsTile();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.notifications_outlined),
+      title: const AppText('通知权限'),
+      subtitle: const AppText('在系统设置中管理下载和后台播放通知。'),
+      trailing: const Icon(Icons.open_in_new),
+      onTap: notificationPermissionService.openSettings,
     );
   }
 }

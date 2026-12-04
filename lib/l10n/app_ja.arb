@@ -1319,6 +1319,10 @@
   "@ui796e3b4c": {
     "description": "HaRu UI: 在本机保存，与登录账号无关"
   },
+  "ui2089f481": "システム設定でダウンロードとバックグラウンド再生の通知を管理できます。",
+  "@ui2089f481": {
+    "description": "HaRu UI: 在系统设置中管理下载和后台播放通知。"
+  },
   "ui164112a2": "オンライン視聴履歴は一時的に空になります。",
   "@ui164112a2": {
     "description": "HaRu UI: 在线观看历史暂时为空。"
@@ -4526,6 +4530,10 @@
   "ui2bbcf0c4": "モデルを選択",
   "@ui2bbcf0c4": {
     "description": "HaRu UI: 选择模型"
+  },
+  "ui0bac35af": "通知の許可",
+  "@ui0bac35af": {
+    "description": "HaRu UI: 通知权限"
   },
   "ui5b975d06": "設定済みのGitHub Releases更新元から確認",
   "@ui5b975d06": {

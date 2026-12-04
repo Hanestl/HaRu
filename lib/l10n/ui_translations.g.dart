@@ -1252,6 +1252,11 @@ const uiTranslations = <String, Map<String, String>>{
     'ja': "この端末に保存され、ログイン中のアカウントには依存しません",
     'ko': "로그인한 계정과 관계없이 이 기기에 저장됩니다",
   },
+  "在系统设置中管理下载和后台播放通知。": <String, String>{
+    'en': "Manage download and background playback notifications in system settings.",
+    'ja': "システム設定でダウンロードとバックグラウンド再生の通知を管理できます。",
+    'ko': "시스템 설정에서 다운로드 및 백그라운드 재생 알림을 관리할 수 있습니다.",
+  },
   "在线观看历史暂时为空。": <String, String>{
     'en': "Online viewing history is temporarily empty.",
     'ja': "オンライン視聴履歴は一時的に空になります。",
@@ -4736,6 +4741,11 @@ const uiTranslations = <String, Map<String, String>>{
     'en': "Select model",
     'ja': "モデルを選択",
     'ko': "모델 선택",
+  },
+  "通知权限": <String, String>{
+    'en': "Notification permissions",
+    'ja': "通知の許可",
+    'ko': "알림 권한",
   },
   "通过配置的 GitHub Releases 源检查": <String, String>{
     'en': "Check using the configured GitHub Releases source",
