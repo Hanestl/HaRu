@@ -526,9 +526,8 @@ void main() {
       details: _details,
       source: _details.sources.single,
     );
-    final originalTaskId = (await harness.database.findDownloadRecord(
-      id,
-    ))!.taskId!;
+    final originalTaskId = (await harness.database.findDownloadRecord(id))!
+        .taskId!;
 
     platform.emit(
       DownloadStatusEvent(

@@ -72,9 +72,10 @@ void main() {
     expect(received, isNotEmpty);
     expect(received.last, payload.length);
     expect(
-      await _updatesDirectory(
-        tempDir,
-      ).list().where((entity) => entity.path.endsWith('.part')).length,
+      await _updatesDirectory(tempDir)
+          .list()
+          .where((entity) => entity.path.endsWith('.part'))
+          .length,
       0,
     );
   });
@@ -102,9 +103,8 @@ void main() {
     final payload = Uint8List.fromList(List<int>.filled(32, 7));
 
     await expectLater(
-      downloaderFor(
-        payload,
-      ).download(release: release(sizeBytes: payload.length + 1)),
+      downloaderFor(payload)
+          .download(release: release(sizeBytes: payload.length + 1)),
       throwsA(
         isA<AppUpdateDownloadException>().having(
           (error) => error.message,
@@ -141,9 +141,8 @@ void main() {
     final payload = Uint8List.fromList(List<int>.filled(64, 1));
     final cancelToken = CancelToken();
 
-    final future = downloaderFor(
-      payload,
-    ).download(release: release(), cancelToken: cancelToken);
+    final future = downloaderFor(payload)
+        .download(release: release(), cancelToken: cancelToken);
     cancelToken.cancel('user_cancelled');
 
     await expectLater(

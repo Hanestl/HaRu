@@ -37,12 +37,8 @@ class ApiException implements Exception {
 }
 
 final class HttpStatusException extends ApiException {
-  const HttpStatusException(int statusCode, {Duration? retryAfter})
-    : super(
-        '服务器返回了 HTTP $statusCode。',
-        statusCode: statusCode,
-        retryAfter: retryAfter,
-      );
+  const HttpStatusException(int statusCode, {super.retryAfter})
+    : super('服务器返回了 HTTP $statusCode。', statusCode: statusCode);
 
   @override
   int get statusCode => super.statusCode!;

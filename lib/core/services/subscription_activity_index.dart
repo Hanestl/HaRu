@@ -22,18 +22,16 @@ final class SubscriptionActivityCancelledException
   const SubscriptionActivityCancelledException() : super('后台订阅整理已让位于当前操作。');
 }
 
-typedef SubscriptionListLoader =
-    Future<List<SubscriptionItem>> Function({
-      bool force,
-      CancelToken? cancelToken,
-    });
+typedef SubscriptionListLoader = Future<List<SubscriptionItem>> Function({
+  bool force,
+  CancelToken? cancelToken,
+});
 
-typedef SubscriptionVideoLoader =
-    Future<List<VideoItem>> Function(
-      SubscriptionItem subscription,
-      int page, {
-      CancelToken? cancelToken,
-    });
+typedef SubscriptionVideoLoader = Future<List<VideoItem>> Function(
+  SubscriptionItem subscription,
+  int page, {
+  CancelToken? cancelToken,
+});
 
 abstract interface class SubscriptionActivityStore {
   Future<String?> read(String userId);

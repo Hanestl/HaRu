@@ -1,7 +1,7 @@
 import 'package:flule34/core/models/content_source.dart';
 import 'package:flule34/shared/site_badge.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   group('SiteBadge', () {

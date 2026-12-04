@@ -486,9 +486,8 @@ class SiteParser {
       'a[href*="/playlists/"], a[href*="/my/playlists/"]',
     )) {
       final href = link.attributes['href'];
-      final match = RegExp(
-        r'/(?:my/)?playlists/(\d+)(?:/([^/]+))?/?',
-      ).firstMatch(href ?? '');
+      final match = RegExp(r'/(?:my/)?playlists/(\d+)(?:/([^/]+))?/?')
+          .firstMatch(href ?? '');
       if (match == null) {
         continue;
       }
@@ -979,9 +978,8 @@ class SiteParser {
     if (value == null) {
       return null;
     }
-    final match = RegExp(
-      r'^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$',
-    ).firstMatch(value);
+    final match = RegExp(r'^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$')
+        .firstMatch(value);
     if (match == null) {
       return null;
     }
@@ -1054,9 +1052,8 @@ class SiteParser {
       _ => null,
     };
     if (segment != null && thumbnailUrl != null) {
-      final match = RegExp(
-        '/contents/$segment/(\\d+)/',
-      ).firstMatch(thumbnailUrl);
+      final match = RegExp('/contents/$segment/(\\d+)/')
+          .firstMatch(thumbnailUrl);
       if (match != null) {
         return match.group(1)!;
       }

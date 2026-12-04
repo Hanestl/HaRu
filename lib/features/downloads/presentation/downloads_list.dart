@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flule34/l10n/ui_localization.dart';
-import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../app/router/route_names.dart';
 import '../../../core/database/app_database.dart';
@@ -153,9 +153,8 @@ class _DownloadManagementPageState extends State<DownloadManagementPage> {
           : result.failed > 0
           ? '已删除 ${result.deleted} 条，${result.failed} 条未能删除。'
           : '已删除 ${result.deleted} 条下载记录。';
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: AppText(message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: AppText(message)));
     } catch (error) {
       unawaited(
         AppLogService.instance.warning(
@@ -571,9 +570,8 @@ class _DownloadCardState extends State<_DownloadCard>
       }
       final message = success ? successMessage : '操作未能完成，请稍后重试。';
       if (message != null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: AppText(message)));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: AppText(message)));
       }
     } catch (error) {
       unawaited(

@@ -3,6 +3,8 @@
 - 状态：已接受，播放器组件待专项验证
 - 日期：2026-07-24
 - 适用基线：Flutter 3.44.8 / Dart 3.12.2 / Android SDK 36
+- 现行基线（2026-12-04 起）：Flutter 3.50.1 / Dart 3.14.0 / AGP 9.3.1 / Gradle 9.5.0 / Temurin JDK 21，见
+  `docs/dependency-upgrades.md`
 
 ## 背景
 

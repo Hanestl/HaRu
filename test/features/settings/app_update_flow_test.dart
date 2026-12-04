@@ -11,11 +11,11 @@ import 'package:flule34/features/settings/data/app_update_prompt_store.dart';
 import 'package:flule34/features/settings/data/app_update_service.dart';
 import 'package:flule34/features/settings/presentation/app_update_flow.dart';
 import 'package:flule34/features/settings/presentation/support_pages.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 void main() {

@@ -18,13 +18,13 @@ keytool -genkeypair `
 
 ## 2. 本地 Release 构建
 
-构建前先执行与 CI 一致的质量门：
+使用 Flutter 3.50.1 和 Temurin JDK 21。将 `JAVA_HOME` 指向 JDK 21，再执行与 CI 一致的检查。
 
 ```powershell
-& 'D:\Programs\flutter\bin\dart.bat' format --output=none --set-exit-if-changed lib test tool
-& 'D:\Programs\flutter\bin\flutter.bat' analyze --no-pub
-& 'D:\Programs\flutter\bin\flutter.bat' test --no-pub
-& 'D:\Programs\flutter\bin\dart.bat' run tool\check_sensitive_files.dart
+& 'D:\Programs\sdks\flutter-3.50.1\bin\dart.bat' format --output=none --set-exit-if-changed lib test tool
+& 'D:\Programs\sdks\flutter-3.50.1\bin\flutter.bat' analyze --no-pub
+& 'D:\Programs\sdks\flutter-3.50.1\bin\flutter.bat' test --no-pub
+& 'D:\Programs\sdks\flutter-3.50.1\bin\dart.bat' run tool\check_sensitive_files.dart
 $cronetDefine = [Convert]::ToBase64String(
   [Text.Encoding]::UTF8.GetBytes('cronetHttpNoPlay=true')
 )
@@ -33,12 +33,13 @@ Set-Location android
 Set-Location ..
 ```
 
-以下示例以 2.6.2 / 构建号 51 为例；每次发布按 `pubspec.yaml` 的版本号与递增后的构建号替换（不要使用 ABI 偏移后的安装版本码）。
+以下示例使用 2.7.0 和构建号 52。每次发布时，从 `pubspec.yaml` 读取版本号和递增后的原始构建号。
+更新版本号时同步 `lib/core/config/app_build_config.dart` 中的 `AppBuildConfig.appUserAgent`。
 
 ```powershell
-$flutter = 'D:\Programs\flutter\bin\flutter.bat'
-$version = '2.6.2'
-$buildNumber = '51'
+$flutter = 'D:\Programs\sdks\flutter-3.50.1\bin\flutter.bat'
+$version = '2.7.0'
+$buildNumber = '52'
 $commit = git rev-parse HEAD
 $buildTime = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 
@@ -53,7 +54,7 @@ $buildTime = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
   --build-number=$buildNumber `
   --dart-define=FLULE34_UPDATE_API_URL=https://api.github.com/repos/Hanestl/HaRu/releases `
   --dart-define=FLULE34_REPOSITORY_URL=https://github.com/Hanestl/HaRu `
-  --dart-define=FLULE34_FLUTTER_VERSION=3.44.8 `
+  --dart-define=FLULE34_FLUTTER_VERSION=3.50.1 `
   --dart-define=GIT_COMMIT=$commit `
   --dart-define=BUILD_TIME=$buildTime
 ```
@@ -98,7 +99,7 @@ Windows 生成单行 Base64：
 ) | Set-Clipboard
 ```
 
-推送形如 `v2.6.2` 的已审核标签后，工作流会先校验标签版本与 `pubspec.yaml` 一致，再使用其中显式维护的构建号运行测试、只构建 arm64 APK、生成 SHA256、生成公开仓库构建证明并创建 GitHub Release。每次发布必须递增构建号，确保已安装用户可以覆盖升级。若 `docs/releases/<标签>.md` 存在，工作流会把它作为逐条 Release 说明。符号文件只作为 Actions artifact 保存，不上传到公开 Release。
+推送形如 `v2.7.0` 的已审核标签后，工作流会先校验标签版本与 `pubspec.yaml` 一致，再使用其中显式维护的构建号运行测试、只构建 arm64 APK、生成 SHA256、生成公开仓库构建证明并创建 GitHub Release。每次发布必须递增构建号，确保已安装用户可以覆盖升级。若 `docs/releases/<标签>.md` 存在，工作流会把它作为逐条 Release 说明。符号文件只作为 Actions artifact 保存，不上传到公开 Release。
 
 ## 5. 发布前验收
 

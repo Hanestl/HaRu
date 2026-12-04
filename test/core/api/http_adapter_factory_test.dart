@@ -24,19 +24,15 @@ void main() {
   });
 
   test('getOrCreateSharedHttpAdapter 对相同配置复用底层适配器', () {
-    final adapter1 =
-        getOrCreateSharedHttpAdapter(
-              userAgent: 'HaRuTest/1.0',
-              component: 'auth_client',
-            )
-            as SharedHttpClientAdapter;
+    final adapter1 = getOrCreateSharedHttpAdapter(
+      userAgent: 'HaRuTest/1.0',
+      component: 'auth_client',
+    ) as SharedHttpClientAdapter;
 
-    final adapter2 =
-        getOrCreateSharedHttpAdapter(
-              userAgent: 'HaRuTest/1.0',
-              component: 'public_client',
-            )
-            as SharedHttpClientAdapter;
+    final adapter2 = getOrCreateSharedHttpAdapter(
+      userAgent: 'HaRuTest/1.0',
+      component: 'public_client',
+    ) as SharedHttpClientAdapter;
 
     expect(activeSharedAdaptersCount, equals(1));
     expect(identical(adapter1.delegate, adapter2.delegate), isTrue);
@@ -44,38 +40,30 @@ void main() {
   });
 
   test('getOrCreateSharedHttpAdapter 对不同配置创建不同底层实例', () {
-    final adapter1 =
-        getOrCreateSharedHttpAdapter(
-              userAgent: 'HaRuTest/1.0',
-              component: 'client1',
-            )
-            as SharedHttpClientAdapter;
+    final adapter1 = getOrCreateSharedHttpAdapter(
+      userAgent: 'HaRuTest/1.0',
+      component: 'client1',
+    ) as SharedHttpClientAdapter;
 
-    final adapter2 =
-        getOrCreateSharedHttpAdapter(
-              userAgent: 'HaRuTest/2.0',
-              component: 'client2',
-            )
-            as SharedHttpClientAdapter;
+    final adapter2 = getOrCreateSharedHttpAdapter(
+      userAgent: 'HaRuTest/2.0',
+      component: 'client2',
+    ) as SharedHttpClientAdapter;
 
     expect(activeSharedAdaptersCount, equals(2));
     expect(identical(adapter1.delegate, adapter2.delegate), isFalse);
   });
 
   test('SharedHttpClientAdapter 隔离单个客户端的 close 调用，不影响其他共享客户端', () {
-    final adapter1 =
-        getOrCreateSharedHttpAdapter(
-              userAgent: 'HaRuTest/1.0',
-              component: 'client1',
-            )
-            as SharedHttpClientAdapter;
+    final adapter1 = getOrCreateSharedHttpAdapter(
+      userAgent: 'HaRuTest/1.0',
+      component: 'client1',
+    ) as SharedHttpClientAdapter;
 
-    final adapter2 =
-        getOrCreateSharedHttpAdapter(
-              userAgent: 'HaRuTest/1.0',
-              component: 'client2',
-            )
-            as SharedHttpClientAdapter;
+    final adapter2 = getOrCreateSharedHttpAdapter(
+      userAgent: 'HaRuTest/1.0',
+      component: 'client2',
+    ) as SharedHttpClientAdapter;
 
     // 关闭 client1 的门面
     adapter1.close();
@@ -110,12 +98,10 @@ void main() {
   });
 
   test('closeSharedHttpAdapters 之后先前分发的门面标记为 shutdown 且请求失败不伪装成用户取消', () {
-    final adapter =
-        getOrCreateSharedHttpAdapter(
-              userAgent: 'HaRuTest/1.0',
-              component: 'client',
-            )
-            as SharedHttpClientAdapter;
+    final adapter = getOrCreateSharedHttpAdapter(
+      userAgent: 'HaRuTest/1.0',
+      component: 'client',
+    ) as SharedHttpClientAdapter;
 
     expect(adapter.isShutdown, isFalse);
 

@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flule34/l10n/ui_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/logging/app_log_service.dart';
 import '../core/models/translation_models.dart';
@@ -234,9 +234,9 @@ class _TranslationEditDialogState extends State<_TranslationEditDialog> {
         ),
         if (widget.hasOverride)
           TextButton(
-            onPressed: () => Navigator.of(
-              context,
-            ).pop(const _TranslationEditResult.restore()),
+            onPressed: () =>
+                Navigator.of(context)
+                    .pop(const _TranslationEditResult.restore()),
             child: AppText(
               widget.hasBuiltIn
                   ? '恢复内置翻译'

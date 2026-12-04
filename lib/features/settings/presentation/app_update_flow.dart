@@ -3,8 +3,8 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flule34/l10n/ui_localization.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/logging/app_log_service.dart';
@@ -291,9 +291,8 @@ void _showMessage(BuildContext context, String message) {
   if (!context.mounted) {
     return;
   }
-  ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: AppText(message)));
+  ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: AppText(message)));
 }
 
 enum _UpdateChoice { dismiss, install }
@@ -318,11 +317,10 @@ final class _DownloadCancelled extends _DownloadOutcome {
   const _DownloadCancelled();
 }
 
-typedef _DownloadCallback =
-    Future<File> Function(
-      AppUpdateProgressCallback onProgress,
-      CancelToken cancelToken,
-    );
+typedef _DownloadCallback = Future<File> Function(
+  AppUpdateProgressCallback onProgress,
+  CancelToken cancelToken,
+);
 
 class _DownloadProgressDialog extends StatefulWidget {
   const _DownloadProgressDialog({

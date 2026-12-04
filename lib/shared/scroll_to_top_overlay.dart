@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flule34/l10n/ui_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/logging/app_log_service.dart';
 

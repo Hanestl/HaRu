@@ -20,9 +20,9 @@ const _manualApproved = <String, Map<String, String>>{
 };
 
 Future<void> main() async {
-  final source =
-      jsonDecode(await File(_inputFile).readAsString(encoding: utf8))
-          as Map<String, dynamic>;
+  final source = jsonDecode(
+    await File(_inputFile).readAsString(encoding: utf8),
+  ) as Map<String, dynamic>;
   final rawReview = source['review'];
   if (rawReview is! List) {
     throw const FormatException('审计文件缺少 review 数组。');

@@ -1,6 +1,6 @@
 import 'package:flule34/l10n/ui_localization.dart';
-import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../app/router/route_names.dart';
 import '../../core/api/rule34video_api.dart';
@@ -347,9 +347,8 @@ class _PlaylistsListState extends State<PlaylistsList>
   }
 
   void _message(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: AppText(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: AppText(message)));
   }
 
   @override

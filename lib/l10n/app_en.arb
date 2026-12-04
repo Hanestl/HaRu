@@ -1319,6 +1319,10 @@
   "@ui796e3b4c": {
     "description": "HaRu UI: 在本机保存，与登录账号无关"
   },
+  "ui2089f481": "Manage download and background playback notifications in system settings.",
+  "@ui2089f481": {
+    "description": "HaRu UI: 在系统设置中管理下载和后台播放通知。"
+  },
   "ui164112a2": "Online viewing history is temporarily empty.",
   "@ui164112a2": {
     "description": "HaRu UI: 在线观看历史暂时为空。"
@@ -4526,6 +4530,10 @@
   "ui2bbcf0c4": "Select model",
   "@ui2bbcf0c4": {
     "description": "HaRu UI: 选择模型"
+  },
+  "ui0bac35af": "Notification permissions",
+  "@ui0bac35af": {
+    "description": "HaRu UI: 通知权限"
   },
   "ui5b975d06": "Check using the configured GitHub Releases source",
   "@ui5b975d06": {

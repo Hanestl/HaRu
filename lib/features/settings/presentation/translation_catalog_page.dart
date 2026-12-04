@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flule34/l10n/ui_localization.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -243,9 +243,8 @@ class _TranslationCatalogPageState
             .error(error, stackTrace, component: 'translation_export'),
       );
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: AppText('导出翻译库失败。')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: AppText('导出翻译库失败。')));
       }
     } finally {
       if (mounted) setState(() => _transferBusy = false);

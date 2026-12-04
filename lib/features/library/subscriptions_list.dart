@@ -1,9 +1,9 @@
 import 'dart:async';
 
 import 'package:flule34/l10n/ui_localization.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../app/router/route_names.dart';
@@ -451,9 +451,8 @@ class _SubscriptionsListState extends ConsumerState<SubscriptionsList>
         return;
       }
       _removeSubscription(subscription);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: AppText('已取消订阅。')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: AppText('已取消订阅。')));
     } catch (error) {
       unawaited(
         AppLogService.instance.warning(

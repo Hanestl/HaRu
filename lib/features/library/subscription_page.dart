@@ -1,5 +1,5 @@
 import 'package:flule34/l10n/ui_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/api/rule34video_api.dart';
 import '../../core/models/video_models.dart';
@@ -83,9 +83,8 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
         return;
       }
       setState(() => _subscribed = next);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: AppText(next ? '已订阅。' : '已取消订阅。')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: AppText(next ? '已订阅。' : '已取消订阅。')));
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(

@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -904,6 +905,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get ui796e3b4c =>
       'Stored on this device, independent of the signed-in account';
+
+  @override
+  String get ui2089f481 =>
+      'Manage download and background playback notifications in system settings.';
 
   @override
   String get ui164112a2 => 'Online viewing history is temporarily empty.';
@@ -3276,6 +3281,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get ui2bbcf0c4 => 'Select model';
+
+  @override
+  String get ui0bac35af => 'Notification permissions';
 
   @override
   String get ui5b975d06 => 'Check using the configured GitHub Releases source';

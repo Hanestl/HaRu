@@ -1,5 +1,5 @@
 import 'package:flule34/l10n/ui_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/video_models.dart';
 import '../../../core/services/translation_service.dart';
@@ -415,9 +415,9 @@ class _VideoDetailMetadataSectionState
                                 '（${item.count}）',
                                 style: Theme.of(context).textTheme.labelSmall
                                     ?.copyWith(
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.outline,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .outline,
                                     ),
                               ),
                             ],

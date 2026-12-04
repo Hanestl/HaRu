@@ -8,8 +8,8 @@ import 'package:flule34/features/downloads/data/download_repository.dart';
 import 'package:flule34/features/library/data/local_library_repository.dart';
 import 'package:flule34/l10n/ui_localization.dart';
 import 'package:flule34/shared/error_view.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   group('friendlyErrorMessage', () {

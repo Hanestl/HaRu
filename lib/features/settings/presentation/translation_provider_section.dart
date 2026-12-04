@@ -1,8 +1,8 @@
 import 'dart:math';
 
 import 'package:flule34/l10n/ui_localization.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/models/translation_provider_models.dart';
@@ -74,9 +74,9 @@ class TranslationProviderSection extends ConsumerWidget {
                         hoverColor: Colors.transparent,
                       ),
                       child: Card(
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.surfaceContainerLow,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerLow,
                         surfaceTintColor: Colors.transparent,
                         child: ListTile(
                           tileColor: Colors.transparent,

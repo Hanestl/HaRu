@@ -1,7 +1,24 @@
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter_localizations/flutter_localizations.dart'
+    hide GlobalCupertinoLocalizations, GlobalMaterialLocalizations;
+import 'package:material_ui/material_ui.dart';
 
 import 'generated/app_localizations.dart';
 import 'ui_translations.g.dart';
+
+/// 应用使用的本地化代理列表。
+///
+/// Flutter 3.47 起 Material/Cupertino 设计库拆分为独立的 `material_ui` /
+/// `cupertino_ui` 包，SDK 版 `GlobalMaterialLocalizations` 实现的是 SDK 的
+/// `MaterialLocalizations`，`material_ui` 的控件读不到，因此这里改用新包的代理。
+/// 生成文件里的 `AppLocalizations.localizationsDelegates` 仍引用 SDK 代理，不再使用。
+const List<LocalizationsDelegate<dynamic>> appLocalizationsDelegates =
+    <LocalizationsDelegate<dynamic>>[
+      AppLocalizations.delegate,
+      GlobalMaterialLocalizations.delegate,
+      GlobalCupertinoLocalizations.delegate,
+      GlobalWidgetsLocalizations.delegate,
+    ];
 
 extension UiLocalizationBuildContext on BuildContext {
   String uiText(String source) {

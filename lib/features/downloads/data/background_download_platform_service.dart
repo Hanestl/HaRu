@@ -496,9 +496,8 @@ final class BackgroundDownloadPlatformService
     // "Bad state: Cannot add new events after calling close"。
     if (_pendingWork.isNotEmpty) {
       try {
-        await Future.wait(
-          List<Future<void>>.of(_pendingWork),
-        ).timeout(const Duration(seconds: 10));
+        await Future.wait(List<Future<void>>.of(_pendingWork))
+            .timeout(const Duration(seconds: 10));
       } on Object {
         // 收尾超时或失败都不能阻止释放。
       }

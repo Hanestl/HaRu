@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flule34/l10n/ui_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/api/rule34video_api.dart';
 import '../../core/logging/app_log_service.dart';
@@ -221,9 +221,8 @@ class _HanimeAccountPageState extends State<HanimeAccountPage> {
   }
 
   void _message(String value) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: AppText(value)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: AppText(value)));
   }
 
   @override

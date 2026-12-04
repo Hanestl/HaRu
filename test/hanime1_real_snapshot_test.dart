@@ -12,9 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   group('真实搜索页快照', () {
     test('tags[]=中文字幕 结果可解析且标题完整', () {
-      final html = File(
-        'test/fixtures/hanime_search_snapshot.html',
-      ).readAsStringSync();
+      final html = File('test/fixtures/hanime_search_snapshot.html')
+          .readAsStringSync();
       final items = HanimePageParser.videoList(html);
 
       expect(items, isNotEmpty);
@@ -25,9 +24,8 @@ void main() {
     });
 
     test('genre=裏番 结果可解析且无未命名视频', () {
-      final html = File(
-        'test/fixtures/hanime_genre_snapshot.html',
-      ).readAsStringSync();
+      final html = File('test/fixtures/hanime_genre_snapshot.html')
+          .readAsStringSync();
       final items = HanimePageParser.videoList(html);
 
       expect(items, isNotEmpty);
@@ -39,9 +37,8 @@ void main() {
 
   group('真实详情页快照', () {
     test('标题、标签可解析', () {
-      final html = File(
-        'test/fixtures/hanime_watch_snapshot.html',
-      ).readAsStringSync();
+      final html = File('test/fixtures/hanime_watch_snapshot.html')
+          .readAsStringSync();
       const fallback = VideoItem(
         id: '404990',
         title: 'Fallback',

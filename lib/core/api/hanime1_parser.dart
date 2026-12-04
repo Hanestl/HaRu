@@ -1241,9 +1241,9 @@ final class HanimePageParser {
   static Map<String, int> _tagCounts(dom.Document document) {
     final result = <String, int>{};
     for (final link in document.querySelectorAll('a[href*="tags%5B"]')) {
-      final title = _clean(
-        link.text,
-      )?.replaceFirst(RegExp(r'\(\s*\d+\s*\)\s*$'), '').trim();
+      final title = _clean(link.text)
+          ?.replaceFirst(RegExp(r'\(\s*\d+\s*\)\s*$'), '')
+          .trim();
       if (title == null || title.isEmpty) continue;
       final countSpan = link.querySelector(
         'span[style*="color: #aaa"], span[style*="color:#aaa"]',

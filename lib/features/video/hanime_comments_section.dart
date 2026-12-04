@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flule34/l10n/ui_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/api/rule34video_api.dart';
 import '../../core/logging/app_log_service.dart';
@@ -326,9 +326,8 @@ class _HanimeCommentsSectionState extends State<HanimeCommentsSection> {
         reportableType: comment.reportableType,
       );
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: AppText('举报已提交。')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: AppText('举报已提交。')));
       }
     } catch (error) {
       if (mounted) {

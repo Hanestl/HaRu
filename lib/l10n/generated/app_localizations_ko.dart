@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -881,6 +882,9 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get ui796e3b4c => '로그인한 계정과 관계없이 이 기기에 저장됩니다';
+
+  @override
+  String get ui2089f481 => '시스템 설정에서 다운로드 및 백그라운드 재생 알림을 관리할 수 있습니다.';
 
   @override
   String get ui164112a2 => '온라인 시청 기록이 일시적으로 비어 있습니다.';
@@ -3150,6 +3154,9 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get ui2bbcf0c4 => '모델 선택';
+
+  @override
+  String get ui0bac35af => '알림 권한';
 
   @override
   String get ui5b975d06 => '설정된 GitHub Releases 소스에서 확인';

@@ -6,10 +6,10 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart' show DioException, DioExceptionType;
 import 'package:flule34/l10n/ui_localization.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../app/router/app_router.dart';
@@ -22,6 +22,7 @@ import '../../core/models/hanime_playlist_models.dart';
 import '../../core/models/hanime_search_models.dart';
 import '../../core/models/video_models.dart';
 import '../../core/services/network_status_service.dart';
+import '../../core/services/notification_permission_service.dart';
 import '../../core/services/predictive_prefetch_service.dart';
 import '../../core/services/share_service.dart';
 import '../../core/services/translation_service.dart';
@@ -1433,6 +1434,10 @@ class _VideoDetailsBodyState extends State<_VideoDetailsBody>
 
     setState(() => _addingDownload = true);
     try {
+      await notificationPermissionService.requestOnceIfNeeded();
+      if (!mounted) {
+        return;
+      }
       await widget.downloads.enqueueVideo(details: _details, source: source);
       if (mounted) {
         _showMessage('${source.label} 已加入下载队列。');
@@ -1826,9 +1831,9 @@ class _VideoDetailsBodyState extends State<_VideoDetailsBody>
                                             details.video.title,
                                             siteId: details.video.siteId,
                                           ),
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.headlineSmall,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .headlineSmall,
                                     ),
                                   ),
                                 ),
@@ -2070,9 +2075,9 @@ class _VideoDetailsBodyState extends State<_VideoDetailsBody>
                                         Icon(
                                           Icons.verified,
                                           size: 18,
-                                          color: Theme.of(
-                                            context,
-                                          ).colorScheme.primary,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .primary,
                                         ),
                                       ],
                                     ],

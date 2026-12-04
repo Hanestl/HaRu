@@ -8,16 +8,16 @@ const _manualReviewFile = 'tool/data/manual_translation_review.json';
 const _snapshotFile = 'tool/data/site_metadata_snapshot.json';
 
 Future<void> main() async {
-  final review =
-      jsonDecode(await File(_reviewFile).readAsString(encoding: utf8))
-          as Map<String, dynamic>;
+  final review = jsonDecode(
+    await File(_reviewFile).readAsString(encoding: utf8),
+  ) as Map<String, dynamic>;
   final approved = review['approved'];
   if (approved is! List) {
     throw const FormatException('审计文件缺少 approved 数组。');
   }
-  final manualReview =
-      jsonDecode(await File(_manualReviewFile).readAsString(encoding: utf8))
-          as Map<String, dynamic>;
+  final manualReview = jsonDecode(
+    await File(_manualReviewFile).readAsString(encoding: utf8),
+  ) as Map<String, dynamic>;
   final manualApproved = manualReview['approved'];
   if (manualApproved is! List) {
     throw const FormatException('人工复核文件缺少 approved 数组。');
@@ -27,9 +27,9 @@ Future<void> main() async {
     ..._readMap(await File(_tagAsset).readAsString(encoding: utf8)),
   };
   final categories = <String, String>{};
-  final snapshot =
-      jsonDecode(await File(_snapshotFile).readAsString(encoding: utf8))
-          as Map<String, dynamic>;
+  final snapshot = jsonDecode(
+    await File(_snapshotFile).readAsString(encoding: utf8),
+  ) as Map<String, dynamic>;
   final siteCategories = snapshot['categories'];
   if (siteCategories is! List) {
     throw const FormatException('网站快照缺少 categories 数组。');

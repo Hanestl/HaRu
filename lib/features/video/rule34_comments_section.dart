@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flule34/l10n/ui_localization.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/api/rule34video_api.dart';
 import '../../core/logging/app_log_service.dart';
@@ -136,9 +136,8 @@ class _Rule34CommentsSectionState extends State<Rule34CommentsSection> {
       _commentController.clear();
       _composerFocus.unfocus();
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: AppText('评论已提交，审核通过后展示。')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: AppText('评论已提交，审核通过后展示。')));
       }
       await _refresh();
     } catch (error) {

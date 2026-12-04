@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -880,6 +881,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get ui796e3b4c => 'この端末に保存され、ログイン中のアカウントには依存しません';
+
+  @override
+  String get ui2089f481 => 'システム設定でダウンロードとバックグラウンド再生の通知を管理できます。';
 
   @override
   String get ui164112a2 => 'オンライン視聴履歴は一時的に空になります。';
@@ -3147,6 +3151,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get ui2bbcf0c4 => 'モデルを選択';
+
+  @override
+  String get ui0bac35af => '通知の許可';
 
   @override
   String get ui5b975d06 => '設定済みのGitHub Releases更新元から確認';

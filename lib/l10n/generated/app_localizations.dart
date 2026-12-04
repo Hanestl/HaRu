@@ -1603,6 +1603,12 @@ abstract class AppLocalizations {
   /// **'在本机保存，与登录账号无关'**
   String get ui796e3b4c;
 
+  /// HaRu UI: 在系统设置中管理下载和后台播放通知。
+  ///
+  /// In zh, this message translates to:
+  /// **'在系统设置中管理下载和后台播放通知。'**
+  String get ui2089f481;
+
   /// HaRu UI: 在线观看历史暂时为空。
   ///
   /// In zh, this message translates to:
@@ -5787,6 +5793,12 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'选择模型'**
   String get ui2bbcf0c4;
+
+  /// HaRu UI: 通知权限
+  ///
+  /// In zh, this message translates to:
+  /// **'通知权限'**
+  String get ui0bac35af;
 
   /// HaRu UI: 通过配置的 GitHub Releases 源检查
   ///
