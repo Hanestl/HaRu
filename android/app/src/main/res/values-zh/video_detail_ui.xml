@@ -1,0 +1,26 @@
+<resources>
+    <string name="vdetail_intro">简介</string>
+    <string name="vdetail_series">系列视频</string>
+    <string name="vdetail_unnamed">未命名系列</string>
+    <plurals name="vdetail_count">
+        <item quantity="other">共%1$d集</item>
+    </plurals>
+    <string name="vdetail_expand">展开</string>
+    <string name="vdetail_collapse">收起</string>
+    <plurals name="vdetail_more">
+        <item quantity="other">展开（%1$d）</item>
+    </plurals>
+    <string name="vdetail_related">相关视频</string>
+    <string name="vdetail_uploader">上传者</string>
+    <string name="vdetail_open_artist">打开艺术家视频</string>
+    <string name="vdetail_open_collection">打开%1$s集合</string>
+    <string name="vdetail_uploader_name">上传者：%1$s</string>
+    <string name="vdetail_views">%1$s 次观看</string>
+    <plurals name="vdetail_votes">
+        <item quantity="other">%1$d 票</item>
+    </plurals>
+    <string name="vdetail_local">本地分类库</string>
+    <string name="uploader_verified">已认证</string>
+    <string name="uploader_subscribed">已订阅</string>
+    <string name="uploader_empty">这个上传者还没有公开视频。</string>
+</resources>

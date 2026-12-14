@@ -1,0 +1,29 @@
+<resources>
+    <string name="vdetail_intro">Overview</string>
+    <string name="vdetail_series">Series</string>
+    <string name="vdetail_unnamed">Untitled series</string>
+    <plurals name="vdetail_count">
+        <item quantity="one">%1$d episode</item>
+        <item quantity="other">%1$d episodes</item>
+    </plurals>
+    <string name="vdetail_expand">Show more</string>
+    <string name="vdetail_collapse">Show less</string>
+    <plurals name="vdetail_more">
+        <item quantity="one">Show %1$d more</item>
+        <item quantity="other">Show %1$d more</item>
+    </plurals>
+    <string name="vdetail_related">Related videos</string>
+    <string name="vdetail_uploader">Uploader</string>
+    <string name="vdetail_open_artist">Open artist video</string>
+    <string name="vdetail_open_collection">Open the %1$s collection</string>
+    <string name="vdetail_uploader_name">Uploader: %1$s</string>
+    <string name="vdetail_views">%1$s views</string>
+    <plurals name="vdetail_votes">
+        <item quantity="one">%1$d vote</item>
+        <item quantity="other">%1$d votes</item>
+    </plurals>
+    <string name="vdetail_local">Local library</string>
+    <string name="uploader_verified">Verified</string>
+    <string name="uploader_subscribed">Subscribed</string>
+    <string name="uploader_empty">This uploader has no public videos yet.</string>
+</resources>

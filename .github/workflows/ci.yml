@@ -13,13 +13,10 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  FLUTTER_VERSION: 3.50.1
-
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - name: 检出代码
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,62 +28,39 @@ jobs:
           java-version: '21'
           cache: gradle
 
-      - name: 安装固定版本 Flutter
-        shell: bash
-        run: |
-          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
-          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: 检查敏感文件
+        run: python3 tool/check_sensitive_files.py
 
-      - name: 输出工具版本
-        run: flutter --version
+      - name: 校验内置标签词表
+        run: python3 tool/build_translation_catalog.py
 
-      - name: 获取依赖
-        run: flutter pub get
+      - name: 验证升级兼容规则
+        run: pwsh -NoProfile -File tool/test_upgrade_policy.ps1
 
-      - name: 检查格式
-        run: dart format --output=none --set-exit-if-changed lib test tool
+      - name: 安装 Android SDK
+        run: sdkmanager "platforms;android-37.1"
 
-      - name: 校验生成代码
-        shell: bash
-        run: |
-          dart run build_runner build
-          git diff --exit-code -- lib/core/database/app_database.g.dart
-          dart run tool/generate_ui_localizations.dart --check
-          flutter gen-l10n
-          git diff --exit-code -- lib/l10n tool/data/ui_localization_catalog.json
-
-      - name: 静态分析
-        run: flutter analyze --no-pub
-
-      - name: Android Lint
+      - name: 验证原生工程
         working-directory: android
-        shell: bash
-        run: |
-          CRONET_DEFINE="$(printf 'cronetHttpNoPlay=true' | base64 -w0)"
-          ./gradlew :app:lintDebug --no-daemon "-Pdart-defines=$CRONET_DEFINE"
+        run: bash gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:lintRelease :app:assembleDebug :app:assembleDebugAndroidTest
 
-      - name: 扫描敏感文件
-        run: dart run tool/check_sensitive_files.dart
+      - name: 校验原生包内容及双架构
+        run: pwsh -NoProfile -File tool/verify_native_apk.ps1 -Apk android/app/build/outputs/apk/debug/app-debug.apk
 
-      - name: 全量测试
-        run: flutter test --no-pub
+      - name: 在 Android 10 模拟器上执行离线回归测试
+        timeout-minutes: 18
+        run: bash tool/run_device_ci.sh
 
-      - name: 构建 Debug APK
-        shell: bash
-        run: |
-          flutter build apk --debug --target-platform android-arm64 --no-pub \
-            --dart-define=cronetHttpNoPlay=true \
-            --dart-define=FLULE34_FLUTTER_VERSION="$FLUTTER_VERSION" \
-            --dart-define=GIT_COMMIT="$GITHUB_SHA" \
-            --dart-define=BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          sha256sum build/app/outputs/flutter-apk/app-debug.apk > build/app/outputs/flutter-apk/SHA256SUMS.txt
+      - name: 校验调试包
+        working-directory: android/app/build/outputs/apk/debug
+        run: sha256sum app-debug.apk > SHA256SUMS.txt
 
       - name: 上传 Debug 构建
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: haru-debug-${{ github.sha }}
           path: |
-            build/app/outputs/flutter-apk/app-debug.apk
-            build/app/outputs/flutter-apk/SHA256SUMS.txt
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/debug/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14

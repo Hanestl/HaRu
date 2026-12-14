@@ -1,0 +1,37 @@
+<resources>
+    <string name="feed_home_hint">搜索视频、标签、分类或艺术家</string>
+    <string name="feed_home_following">登录后查看订阅内容</string>
+    <string name="feed_home_following_detail">订阅频道会汇总你在网站订阅的分类、艺术家、用户和播放列表。</string>
+    <string name="feed_home_duration">视频时长</string>
+    <string name="feed_home_date">发布时间</string>
+    <string name="feed_home_custom">自定义…</string>
+    <string name="feed_home_seconds">秒</string>
+    <string name="feed_home_short">5 分钟以内</string>
+    <string name="feed_home_medium">5–20 分钟</string>
+    <string name="feed_home_long">20–60 分钟</string>
+    <string name="feed_home_extra_long">60 分钟以上</string>
+    <string name="feed_home_actions">视频操作</string>
+    <string name="feed_home_popular">热门标签</string>
+    <string name="feed_history_scope">只会清除当前账号在这台设备上的搜索记录。</string>
+    <string name="feed_history_clear_failed">搜索历史清空失败，请稍后重试。</string>
+    <string name="feed_history_delete_failed">搜索记录删除失败，请稍后重试。</string>
+    <string name="feed_popular_failed">热门标签暂时不可用。</string>
+    <string name="feed_popular_empty">暂时没有可展示的热门标签。</string>
+    <string name="feed_home_history_empty">还没有搜索记录。</string>
+    <string name="feed_home_history_login">登录后，搜索历史会按账号安全保存。</string>
+    <string name="feed_home_genre_hint">选择一个分类开始浏览，也可以直接在上方输入关键词搜索。</string>
+    <string name="feed_home_preview">预览</string>
+    <string name="card_unfavorite">取消收藏</string>
+    <string name="card_unlike">取消点赞</string>
+    <string name="card_unsave">移出稍后观看</string>
+    <string name="card_favorite_loading">正在读取收藏状态</string>
+    <string name="card_favorite_retry">收藏状态读取失败，点击重试</string>
+    <string name="card_like_loading">正在读取点赞状态</string>
+    <string name="card_like_retry">点赞状态读取失败，点击重试</string>
+    <string name="card_saved_loading">正在读取稍后观看状态</string>
+    <string name="card_saved_retry">稍后观看状态读取失败，点击重试</string>
+    <string name="feed_no_suggestions">没有找到对应的本地标签译文或已学习标题译文。</string>
+    <string name="feed_han_following_empty">订阅的艺术家暂时没有新视频。</string>
+    <string name="feed_rule_following_empty">订阅的分类、艺术家或用户暂时没有可展示的视频。</string>
+    <string name="feed_channel_empty">这个频道暂时没有视频。</string>
+</resources>

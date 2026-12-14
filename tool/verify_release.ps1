@@ -1,40 +1,25 @@
 param(
-    [string]$ApkDirectory = 'build\app\outputs\flutter-apk',
-    [string]$AndroidSdk = 'D:\Programs\Android\android-sdk'
+    [string]$ApkDirectory = 'android\app\build\outputs\apk\release',
+    [string]$AndroidSdk = $env:ANDROID_HOME
 )
 
 $ErrorActionPreference = 'Stop'
 $resolvedDirectory = (Resolve-Path -LiteralPath $ApkDirectory).Path
-$buildTools = Get-ChildItem -LiteralPath (Join-Path $AndroidSdk 'build-tools') -Directory |
-    Sort-Object { [version]$_.Name } -Descending |
-    Select-Object -First 1
-
-if (-not $buildTools) {
-    throw "未找到 Android build-tools：$AndroidSdk"
+$apks = @(Get-Item -LiteralPath (Join-Path $resolvedDirectory "app-release.apk") -ErrorAction SilentlyContinue)
+if ($apks.Count -ne 1) {
+    throw "未找到 app-release.apk，请先完成正式签名构建。未签名包不能发布。"
 }
 
-$apksigner = Join-Path $buildTools.FullName 'apksigner.bat'
-$aapt = Join-Path $buildTools.FullName 'aapt.exe'
-$readelf = Get-ChildItem -LiteralPath (Join-Path $AndroidSdk 'ndk') -Recurse -Filter 'llvm-readelf.exe' |
-    Sort-Object FullName -Descending |
-    Select-Object -First 1
-$apks = Get-ChildItem -LiteralPath $resolvedDirectory -Filter '*-release.apk'
-if (-not $apks) {
-    throw "未找到 Release APK：$resolvedDirectory"
+$ndk = Join-Path $AndroidSdk "ndk"
+$readelf = if (Test-Path -LiteralPath $ndk -PathType Container) {
+    $tool = if ($env:OS -eq "Windows_NT") { "llvm-readelf.exe" } else { "llvm-readelf" }
+    Get-ChildItem -LiteralPath $ndk -Recurse -File -Filter $tool | Sort-Object FullName -Descending | Select-Object -First 1
 }
+if (-not $readelf) { Write-Warning "未找到 llvm-readelf，跳过 ELF 调试符号检查。" }
 
 foreach ($apk in $apks) {
     Write-Host "正在验证 $($apk.Name)"
-    & $apksigner verify --verbose --print-certs $apk.FullName
-    if ($LASTEXITCODE -ne 0) {
-        throw "APK 签名校验失败：$($apk.Name)"
-    }
-
-    $badging = & $aapt dump badging $apk.FullName
-    if (-not $badging -or -not ($badging -match "package: name='com\.hanestl\.flule34'")) {
-        throw "APK 包名或 manifest 无法验证：$($apk.Name)"
-    }
-    $badging | Select-Object -First 1
+    & (Join-Path $PSScriptRoot "verify_upgrade.ps1") -Apk $apk.FullName -AndroidSdk $AndroidSdk -CheckBuildOutput
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::OpenRead($apk.FullName)
@@ -44,15 +29,6 @@ foreach ($apk in $apks) {
         if (-not $nativeEntries) {
             throw "APK 中未找到原生库：$($apk.Name)"
         }
-        $abis = @($nativeEntries | ForEach-Object {
-            [regex]::Match($_.FullName, '^lib/([^/]+)/').Groups[1].Value
-        } | Sort-Object -Unique)
-        $expectedAbi = if ($apk.Name -match '(arm64-v8a|armeabi-v7a|x86_64)') { $Matches[1] } else { $null }
-        if ($expectedAbi -and ($abis.Count -ne 1 -or $abis[0] -ne $expectedAbi)) {
-            throw "APK ABI 与文件名不一致：$($apk.Name) 包含 $($abis -join ', ')"
-        }
-        Write-Host "ABI：$($abis -join ', ')"
-
         if ($readelf) {
             New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
             $index = 0

@@ -1,0 +1,123 @@
+package com.hanestl.flule34.network
+
+import com.hanestl.flule34.Site
+import com.hanestl.flule34.Video
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
+
+class SiteApiTest {
+    @Test fun transportFailuresDoNotRequestSiteVerification() {
+        assertEquals(LoadIssue.SECURE, javax.net.ssl.SSLHandshakeException("interrupted").loadIssue())
+        assertEquals(LoadIssue.SECURE, javax.net.ssl.SSLPeerUnverifiedException("invalid").loadIssue())
+        assertEquals(LoadIssue.TIMEOUT, java.net.SocketTimeoutException().loadIssue())
+        assertEquals(LoadIssue.UNREACHABLE, java.net.UnknownHostException().loadIssue())
+        assertEquals(LoadIssue.UNREACHABLE, java.net.ConnectException().loadIssue())
+        assertEquals(LoadIssue.VERIFY, VerificationRequired("https://example.invalid").loadIssue())
+        assertEquals(LoadIssue.GENERIC, HttpFailure(503).loadIssue())
+    }
+
+    @Test fun rulePagePathsAndAsyncSearch() {
+        assertEquals("/latest-updates/", feedUrl(Site.R34, "", 1, emptyMap()).encodedPath)
+        val home = feedUrl(Site.R34, "", 2, mapOf("path" to "/top-rated/", "duration_from" to "120"))
+        assertEquals("/top-rated/2/", home.encodedPath)
+        assertEquals("120", home.queryParameter("duration_from"))
+        val query = "中文/abc &x"
+        assertEquals(query, feedUrl(Site.R34, query, 1, emptyMap()).pathSegments[1])
+        val search = feedUrl(Site.R34, query, 3, mapOf("tag_ids" to "all,1,2", "minRating" to "80"))
+        assertEquals("/search/", search.encodedPath)
+        assertEquals(query, search.queryParameter("q"))
+        assertEquals("custom_list_videos_videos_list_search", search.queryParameter("block_id"))
+        assertEquals("3", search.queryParameter("from_videos"))
+        assertEquals("all,1,2", search.queryParameter("tag_ids"))
+        assertNull(search.queryParameter("minRating"))
+        assertEquals("/models/2/", directoryUrl("model", 2, "").encodedPath)
+        assertEquals("list_tags_tags_list", directoryUrl("tag", 2, "").queryParameter("block_id"))
+    }
+
+    @Test fun hanimeRepeatedValuesStayDistinct() {
+        val request = feedUrl(Site.HANIME, "", 2, mapOf("tags[]" to "A+B|C&D", "brands[]" to "A|B", "broad" to "on"))
+        assertEquals("/search", request.encodedPath)
+        assertEquals(listOf("A+B", "C&D"), request.queryParameterValues("tags[]"))
+        assertEquals(listOf("A", "B"), request.queryParameterValues("brands[]"))
+        assertEquals("on", request.queryParameter("broad"))
+        assertEquals("", request.queryParameter("query"))
+        assertEquals("2", request.queryParameter("page"))
+    }
+
+    @Test(expected = IllegalArgumentException::class) fun foreignPageRejected() {
+        feedUrl(Site.R34, "", 1, mapOf("path" to "//example.org/"))
+    }
+
+    @Test fun challengeIsNotAnEmptyResult() {
+        assertTrue(isChallenge("<title>Just a moment...</title>"))
+        assertFalse(isChallenge("<script>var s = 'Cloudflare';</script><div>Search</div>"))
+        assertEquals(2000L, retryAfterMs("2"))
+        assertEquals(3000L, retryAfterMs("Thu, 01 Jan 1970 00:00:03 GMT", 0))
+        assertNull(retryAfterMs("bad"))
+    }
+
+    private fun mock(handler: () -> Pair<Int, String>): SiteApi = SiteApi(OkHttpClient.Builder()
+        .addInterceptor { chain ->
+            val (code, body) = handler()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(code).message("test").header("Retry-After", "0").body(body.toResponseBody()).build()
+        }.build())
+
+    @Test fun retryAndEndOfPagination() = runBlocking {
+        var attempts = 0
+        val api = mock { if (++attempts == 1) 502 to "" else 404 to "" }
+        assertTrue(api.feed(Site.R34, page = 2).isEmpty())
+        assertEquals(2, attempts)
+        assertTrue(runCatching { api.feed(Site.R34) }.exceptionOrNull() is HttpFailure)
+        val verify = mock { 200 to "<title>Just a moment...</title>" }
+        assertTrue(runCatching { verify.feed(Site.HANIME) }.exceptionOrNull() is VerificationRequired)
+    }
+
+    @Test fun clearingOneSiteKeepsOtherSiteCached() = runBlocking {
+        val count = AtomicInteger()
+        val api = mock { 200 to """<video src="/clip-${count.incrementAndGet()}.mp4" height="720"></video>""" }
+        val video = Video(Site.HANIME, "100", "test", "")
+        val cached = api.detail(video)
+        api.clearCache(Site.R34)
+        assertSame(cached, api.detail(video))
+        assertEquals(1, count.get())
+        api.clearCache(Site.HANIME)
+        assertNotEquals(cached.streams, api.detail(video).streams)
+        assertEquals(2, count.get())
+    }
+
+    @Test fun staleResponseCannotRefillClearedSiteCache() = runBlocking {
+        val count = AtomicInteger()
+        lateinit var api: SiteApi
+        api = mock {
+            val index = count.incrementAndGet()
+            if (index == 1) api.clearCache(Site.HANIME)
+            200 to """<video src="/clip-$index.mp4" height="720"></video>"""
+        }
+        val video = Video(Site.HANIME, "100", "test", "")
+        api.detail(video)
+        api.detail(video)
+        assertEquals(2, count.get())
+    }
+
+    @Test fun detailDeduplicatesAndInvalidates() = runBlocking {
+        val count = AtomicInteger()
+        val api = mock { 200 to """<video src="/clip-${count.incrementAndGet()}.mp4" height="720"></video>""" }
+        val video = Video(Site.HANIME, "100", "test", "")
+        val results = List(4) { async { api.detail(video) } }.awaitAll()
+        assertEquals(1, results.distinct().size)
+        assertEquals(1, count.get())
+        api.refreshDetail(video)
+        api.clearCache()
+        api.detail(video)
+        assertEquals(3, count.get())
+    }
+}

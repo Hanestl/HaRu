@@ -1,0 +1,388 @@
+package com.hanestl.flule34
+
+import androidx.core.content.edit
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import android.content.SharedPreferences
+import android.os.Build
+import androidx.activity.compose.LocalActivity
+import androidx.compose.ui.graphics.Color
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.compose.*
+import com.hanestl.flule34.account.AccountScreen
+import com.hanestl.flule34.account.LibraryScopes
+import com.hanestl.flule34.downloads.DownloadsScreen
+import com.hanestl.flule34.downloads.DownloadSettings
+import com.hanestl.flule34.feed.FeedScreen
+import com.hanestl.flule34.network.DiscoveryItem
+import androidx.compose.material.icons.outlined.*
+import com.hanestl.flule34.translate.TranslationScreen
+import android.net.Uri
+
+internal val LocalHideBottomBar = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
+// Navigation preferences use "hanime"; the database and API use Site.HANIME.id ("hanime1").
+private val homeRoutes = mapOf("rule34video" to Site.R34, "hanime" to Site.HANIME)
+internal val tabs = homeRoutes.keys.toList() + listOf("library", "profile")
+internal val scopes = listOf("local", "rule34video", "hanime")
+
+internal const val videoDetailRoute = "detail/{data}"
+
+internal fun androidx.navigation.NavBackStackEntry.detailVideo(): Video =
+    decodeVideo(requireNotNull(arguments?.getString("data")))
+
+internal fun androidx.navigation.NavController.openVideoDetail(video: Video) {
+    // Keep distinct episodes on the stack, but ignore a second tap on the same episode.
+    val entry = currentBackStackEntry
+    if (entry?.destination?.route == videoDetailRoute && video.id.isNotBlank()) {
+        val active = entry.detailVideo()
+        if (active.site == video.site && active.id == video.id) return
+    }
+    navigate("detail/" + Uri.encode(video.encode()))
+}
+
+internal const val collectionRoute = "collection/{kind}/{id}/{name}/{path}"
+private const val collectionThumbnail = "collectionThumbnail"
+
+internal fun androidx.navigation.NavController.openCollection(item: DiscoveryItem) {
+    navigate("collection/${item.kind}/${Uri.encode(item.id)}/${Uri.encode(item.title)}/${Uri.encode(item.path)}")
+    // Keep image URLs out of the route and scoped to this destination.
+    if (item.thumbnail.isNotBlank()) {
+        currentBackStackEntry?.savedStateHandle?.set(collectionThumbnail, item.thumbnail)
+    }
+}
+
+internal fun androidx.navigation.NavBackStackEntry.collectionItem(): DiscoveryItem {
+    val args = requireNotNull(arguments)
+    return DiscoveryItem(args.getString("id").orEmpty(), args.getString("name").orEmpty(),
+        args.getString("path").orEmpty(), args.getString("kind").orEmpty(),
+        thumbnail = savedStateHandle.get<String>(collectionThumbnail).orEmpty())
+}
+
+internal fun ordered(defaults: List<String>, order: String?): List<String> =
+    (order.orEmpty().split(",").map { it.trim() }.filter { it in defaults } + defaults).distinct()
+
+internal fun initialTab(order: String?) = ordered(tabs, order).first()
+
+@Composable
+internal fun app() = LocalContext.current.applicationContext as HaruApp
+
+@Composable
+internal fun HaruBottomBar(current: String?, order: List<String>, select: (String) -> Unit) {
+    val labels = tabNames()
+    val surface = MaterialTheme.colorScheme.surface
+    NavigationBar(
+        modifier = Modifier.background(surface).windowInsetsPadding(NavigationBarDefaults.windowInsets)
+            .height(68.dp).testTag("main-navigation"),
+        windowInsets = WindowInsets(0, 0, 0, 0), containerColor = surface, tonalElevation = 0.dp,
+    ) {
+        for (tab in order) {
+            val selected = current == tab
+            NavigationBarItem(selected = selected, onClick = { if (!selected) select(tab) }, icon = {
+                when (tab) {
+                    "rule34video" -> BrandMark(Site.R34, selected, 22)
+                    "hanime" -> BrandMark(Site.HANIME, selected, 22)
+                    "library" -> Icon(if (selected) Icons.Default.VideoLibrary else Icons.Outlined.VideoLibrary, null)
+                    else -> Icon(if (selected) Icons.Default.Person else Icons.Outlined.PersonOutline, null)
+                }
+            }, label = { Text(labels.getValue(tab)) })
+        }
+    }
+}
+
+// Flutter ColorScheme.fromSeed(0xFF4F6F91), Tonal Spot, contrast 0; custom surfaces from AppTheme.
+internal fun haruFixedColorScheme(dark: Boolean): ColorScheme = if (dark) darkColorScheme(
+    primary = Color(0xFF9ECAFC), onPrimary = Color(0xFF003256),
+    primaryContainer = Color(0xFF144974), onPrimaryContainer = Color(0xFFD0E4FF),
+    secondary = Color(0xFFBAC8DB), onSecondary = Color(0xFF243140),
+    secondaryContainer = Color(0xFF3B4857), onSecondaryContainer = Color(0xFFD6E4F7),
+    tertiary = Color(0xFFD5BEE5), onTertiary = Color(0xFF3A2A48),
+    tertiaryContainer = Color(0xFF514060), onTertiaryContainer = Color(0xFFF1DBFF),
+    onSurface = Color(0xFFE0E2E8), onSurfaceVariant = Color(0xFFC2C7CF),
+    outline = Color(0xFF8C9199), outlineVariant = Color(0xFF42474E),
+    inverseSurface = Color(0xFFE0E2E8), inverseOnSurface = Color(0xFF2D3135),
+    inversePrimary = Color(0xFF33618D), surfaceTint = Color(0xFF9ECAFC),
+    error = Color(0xFFFFB4AB), onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A), onErrorContainer = Color(0xFFFFDAD6),
+    onBackground = Color(0xFFE0E2E8),
+    background = Color(0xFF1B1C1F), surface = Color(0xFF232427), surfaceContainer = Color(0xFF292A2E),
+    surfaceContainerLowest = Color(0xFF1B1C1F), surfaceContainerLow = Color(0xFF242529),
+    surfaceContainerHigh = Color(0xFF303135), surfaceContainerHighest = Color(0xFF38393E),
+) else lightColorScheme(
+    primary = Color(0xFF33618D), onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFD0E4FF), onPrimaryContainer = Color(0xFF144974),
+    secondary = Color(0xFF526070), onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFD6E4F7), onSecondaryContainer = Color(0xFF3B4857),
+    tertiary = Color(0xFF695779), onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFF1DBFF), onTertiaryContainer = Color(0xFF514060),
+    onSurface = Color(0xFF191C20), onSurfaceVariant = Color(0xFF42474E),
+    outline = Color(0xFF73777F), outlineVariant = Color(0xFFC2C7CF),
+    inverseSurface = Color(0xFF2D3135), inverseOnSurface = Color(0xFFEFF1F6),
+    inversePrimary = Color(0xFF9ECAFC), surfaceTint = Color(0xFF33618D),
+    error = Color(0xFFBA1A1A), onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFFDAD6), onErrorContainer = Color(0xFF93000A),
+    onBackground = Color(0xFF191C20),
+    background = Color(0xFFF7F7F8), surface = Color.White, surfaceContainer = Color(0xFFEBECEF),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF1F2F4),
+    surfaceContainerHigh = Color(0xFFE5E6E9), surfaceContainerHighest = Color(0xFFDFE1E5),
+)
+
+@Composable
+internal fun rememberPreferenceValues(prefs: SharedPreferences): Map<String, *> {
+    fun snapshot(): Map<String, *> = prefs.all.toMap()
+    var values by remember(prefs) { mutableStateOf(snapshot()) }
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> values = snapshot() }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        // Catch writes between the initial composition and listener registration.
+        values = snapshot()
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return values
+}
+
+// Keep observing each site while its library destination is off the back stack.
+@Composable
+internal fun rememberLibrarySession(site: Site, values: Map<String, *>): String {
+    val owner = (values["account_${site.name}_id"] as? String)?.takeIf { it.isNotBlank() }
+    return rememberSaveable(site, owner) { java.util.UUID.randomUUID().toString() }
+}
+
+@Composable
+internal fun HaruSystemBars(dark: Boolean) {
+    val window = LocalActivity.current?.window ?: return
+    DisposableEffect(window, dark) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        val previousStatus = controller.isAppearanceLightStatusBars
+        val previousNavigation = controller.isAppearanceLightNavigationBars
+        val previousContrast = if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced else false
+        controller.isAppearanceLightStatusBars = !dark
+        // Android 7 needs the dark navigation scrim supplied by enableEdgeToEdge.
+        if (Build.VERSION.SDK_INT >= 26) controller.isAppearanceLightNavigationBars = !dark
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        onDispose {
+            controller.isAppearanceLightStatusBars = previousStatus
+            if (Build.VERSION.SDK_INT >= 26) controller.isAppearanceLightNavigationBars = previousNavigation
+            if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = previousContrast
+        }
+    }
+}
+
+// An outgoing page can still receive taps while the next destination animates in.
+internal fun androidx.navigation.NavController.openSettingsChild(
+    source: androidx.navigation.NavBackStackEntry, route: String,
+) {
+    if (currentBackStackEntry === source) navigate(route) { launchSingleTop = true }
+}
+
+internal fun androidx.navigation.NavController.closeSettingsPage(source: androidx.navigation.NavBackStackEntry) {
+    if (currentBackStackEntry === source) popBackStack()
+}
+
+@Composable
+internal fun HaruRoot(
+    feed: @Composable (Site, (Video) -> Unit) -> Unit = { site, open -> FeedScreen(site, open) },
+) {
+    val app = app()
+    val ready by app.ready.collectAsStateWithLifecycle()
+    if (!ready) return
+    val values = rememberPreferenceValues(app.prefs)
+    val dark = when (values["theme"]) {
+        "light" -> false
+        "dark" -> true
+        else -> isSystemInDarkTheme()
+    }
+    HaruSystemBars(dark)
+    val scheme = if (Build.VERSION.SDK_INT >= 31 && values["dynamic"] == true) {
+        if (dark) dynamicDarkColorScheme(app) else dynamicLightColorScheme(app)
+    } else haruFixedColorScheme(dark)
+    MaterialTheme(colorScheme = scheme) {
+        val nav = rememberNavController()
+        val profiles = rememberProfileSlots(values)
+        val ruleSession = rememberLibrarySession(Site.R34, values)
+        val hanimeSession = rememberLibrarySession(Site.HANIME, values)
+        var startupItem by remember { mutableStateOf<Release?>(null) }
+        StartupUpdate { item ->
+            startupItem = item
+            nav.navigate("updates") { launchSingleTop = true }
+        }
+        val entry by nav.currentBackStackEntryAsState()
+        val current = entry?.destination?.route
+        // Reordering tabs should only change the start destination on the next launch.
+        val first = rememberSaveable { initialTab(values["navigationOrder"] as? String) }
+        val openVideo: (Video) -> Unit = { nav.openVideoDetail(it) }
+        val openDownloadSettings: () -> Unit = { nav.navigate("download-settings") { launchSingleTop = true } }
+        val hiddenEntries = remember { mutableStateMapOf<String, Boolean>() }
+        Scaffold(bottomBar = {
+            if (current in tabs && hiddenEntries[entry?.id] != true) {
+                HaruBottomBar(current, ordered(tabs, values["navigationOrder"] as? String)) { tab ->
+                    nav.navigate(tab) {
+                        popUpTo(first) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }
+            }
+        }) { padding ->
+            NavHost(nav, first, Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+                for ((route, site) in homeRoutes) {
+                    composable(route) { page ->
+                        val setHidden: (Boolean) -> Unit = remember(page) {
+                            { hidden ->
+                                if (hidden) hiddenEntries[page.id] = true else hiddenEntries.remove(page.id)
+                            }
+                        }
+                        CompositionLocalProvider(LocalHideBottomBar provides setHidden) { feed(site, openVideo) }
+                    }
+                }
+                composable("library") {
+                    LibraryScopes(values, openVideo, openDownloadSettings, account = { site ->
+                        AccountScreen(site, openVideo, if (site == Site.R34) ruleSession else hanimeSession)
+                    })
+                }
+                composable("profile") { page ->
+                    ProfileHub(values, profiles, isCurrent = { nav.currentBackStackEntry === page }) { route ->
+                        nav.navigate(route) { launchSingleTop = true }
+                    }
+                }
+                for (group in SettingsGroup.entries) {
+                    composable(group.route) { page ->
+                        Section(group.title, { nav.closeSettingsPage(page) }) {
+                            SettingsScreen(group, values, onSignedOut = {
+                                nav.closeSettingsPage(page)
+                            }) { route ->
+                                if (route == "updates" && nav.currentBackStackEntry === page) startupItem = null
+                                nav.openSettingsChild(page, route)
+                            }
+                        }
+                    }
+                }
+                for (site in Site.entries) {
+                    composable("account/${site.name}") { page ->
+                        Section(site.accountTitle, { nav.closeSettingsPage(page) }) {
+                            ProfileDetails(site, profiles.getValue(site)) {
+                                nav.closeSettingsPage(page)
+                            }
+                        }
+                    }
+                }
+                composable("downloads") { page ->
+                    DownloadsScreen(openVideo, openDownloadSettings, onBack = { nav.closeSettingsPage(page) })
+                }
+                composable("download-settings") { page ->
+                    Section(R.string.downloads_settings, { nav.closeSettingsPage(page) }) { DownloadSettings(values) }
+                }
+                composable("translations") { page ->
+                    Section(R.string.hub_translation, { nav.closeSettingsPage(page) }) {
+                        TranslationScreen { nav.openSettingsChild(page, "translation-catalog") }
+                    }
+                }
+                composable("translation-catalog") { page ->
+                    Section(R.string.translate_catalog, { nav.closeSettingsPage(page) }) {
+                        com.hanestl.flule34.translate.TranslationCatalogScreen()
+                    }
+                }
+                composable("app-settings") { page ->
+                    val settings = app.prefs
+                    Section(R.string.haru_app_settings, {
+                        nav.closeSettingsPage(page)
+                    }) {
+                        AppSettingsScreen(values, selectChannel = { channel ->
+                            if (nav.currentBackStackEntry === page) settings.edit { putString("updateChannel", channel) }
+                        }) { nav.openSettingsChild(page, "diagnostics") }
+                    }
+                }
+                composable("diagnostics") { page ->
+                    DiagnosticsScreen(back = { nav.closeSettingsPage(page) })
+                }
+                composable("updates") { page ->
+                    Section(R.string.haru_updates, { nav.closeSettingsPage(page) }) { Updates(startupItem) }
+                }
+                composable("help") { page ->
+                    Section(R.string.support_help, { nav.closeSettingsPage(page) }) {
+                        HelpScreen { nav.openSettingsChild(page, "diagnostics") }
+                    }
+                }
+                composable("privacy") { page ->
+                    Section(R.string.support_privacy, { nav.closeSettingsPage(page) }) { SupportDocuments("PRIVACY.md") }
+                }
+                composable("licenses") { page ->
+                    Section(R.string.support_licenses, { nav.closeSettingsPage(page) }) {
+                        SupportDocuments("LICENSE", "THIRD_PARTY_NOTICES.md")
+                    }
+                }
+                videoDestinations(nav, openVideo)
+            }
+        }
+    }
+}
+
+internal fun androidx.navigation.NavGraphBuilder.videoDestinations(
+    nav: androidx.navigation.NavHostController,
+    openVideo: (Video) -> Unit = { nav.openVideoDetail(it) },
+) {
+    composable(videoDetailRoute) { page ->
+        val video = remember(page) { page.detailVideo() }
+        VideoDetail(video, openVideo, { nav.popBackStack() }, { uploader ->
+            nav.navigate("uploader/" + Uri.encode(uploader.encode())) { launchSingleTop = true }
+        }, { item ->
+            nav.openCollection(item)
+        }) { kind, name ->
+            nav.navigate("query/${video.site.name}/$kind/${Uri.encode(name)}")
+        }
+    }
+    composable("uploader/{data}") { page ->
+        val uploader = remember(page) { Uploader.decode(page.arguments!!.getString("data")!!) }
+        UploaderScreen(uploader, openVideo, { nav.popBackStack() })
+    }
+    composable(collectionRoute) { page ->
+        val item = remember(page) { page.collectionItem() }
+        FeedScreen(Site.R34, openVideo, initialCollection = item) {
+            if (nav.currentBackStackEntry == page) nav.popBackStack()
+        }
+    }
+    composable("query/{site}/{kind}/{query}") { page ->
+        val args = page.arguments!!
+        FeedScreen(Site.valueOf(args.getString("site")!!), openVideo,
+            initialQuery = args.getString("query").orEmpty(), initialKind = args.getString("kind").orEmpty()) {
+            if (nav.currentBackStackEntry == page) nav.popBackStack()
+        }
+    }
+}
+
+@Composable
+internal fun tabNames() = mapOf("local" to stringResource(R.string.haru_local_device),
+    "rule34video" to "R34V", "hanime" to "Hanime",
+    "library" to stringResource(R.string.haru_library), "profile" to stringResource(R.string.haru_profile))
+
+
+
+@Composable
+internal fun Section(
+    title: Int, back: () -> Unit, actions: @Composable () -> Unit = {}, content: @Composable () -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("section-header"),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.haru_go_back)) }
+            }
+            Text(stringResource(title), Modifier.weight(1f).padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            actions()
+        }
+        Box(Modifier.weight(1f)) { content() }
+    }
+}

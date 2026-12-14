@@ -14,9 +14,6 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  FLUTTER_VERSION: 3.50.1
-
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -34,11 +31,21 @@ jobs:
           java-version: '21'
           cache: gradle
 
-      - name: 安装固定版本 Flutter
-        shell: bash
-        run: |
-          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
-          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: 检查敏感文件
+        run: python3 tool/check_sensitive_files.py
+
+      - name: 校验内置标签词表
+        run: python3 tool/build_translation_catalog.py
+
+      - name: 验证升级兼容规则
+        run: pwsh -NoProfile -File tool/test_upgrade_policy.ps1
+
+      - name: 安装 Android SDK
+        run: sdkmanager "platforms;android-37.1"
+
+      - name: 验证原生工程
+        working-directory: android
+        run: bash gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:lintRelease :app:assembleDebug
 
       - name: 写入 Release 签名
         shell: bash
@@ -61,68 +68,28 @@ jobs:
             printf 'storeFile=release-keystore.jks\n'
           } > android/key.properties
 
-      - name: 获取依赖并验证
-        shell: bash
-        run: |
-          flutter pub get
-          dart format --output=none --set-exit-if-changed lib test tool
-          dart run build_runner build
-          git diff --exit-code -- lib/core/database/app_database.g.dart
-          flutter analyze --no-pub
-          flutter test --no-pub
-          dart run tool/check_sensitive_files.dart
-
-      - name: Android Lint
-        working-directory: android
-        shell: bash
-        run: |
-          CRONET_DEFINE="$(printf 'cronetHttpNoPlay=true' | base64 -w0)"
-          ./gradlew :app:lintDebug --no-daemon "-Pdart-defines=$CRONET_DEFINE"
-
-      - name: 构建 arm64 Release APK
+      - name: 验证标签并构建签名 APK
+        id: package
         shell: bash
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          PUBSPEC_VERSION="$(awk '/^version:/ { print $2; exit }' pubspec.yaml)"
-          PUBSPEC_NAME="${PUBSPEC_VERSION%%+*}"
-          PUBSPEC_BUILD="${PUBSPEC_VERSION##*+}"
-          test "$PUBSPEC_NAME" = "$VERSION"
-          [[ "$PUBSPEC_BUILD" =~ ^[0-9]+$ ]]
-          BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          flutter build apk --release --split-per-abi --target-platform android-arm64 --obfuscate \
-            --split-debug-info=build/symbols \
-            --dart-define=cronetHttpNoPlay=true \
-            --build-name="$VERSION" \
-            --build-number="$PUBSPEC_BUILD" \
-            --dart-define=FLULE34_UPDATE_API_URL="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases" \
-            --dart-define=FLULE34_REPOSITORY_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --dart-define=FLULE34_FLUTTER_VERSION="$FLUTTER_VERSION" \
-            --dart-define=GIT_COMMIT="$GITHUB_SHA" \
-            --dart-define=BUILD_TIME="$BUILD_TIME"
-
-          APKSIGNER="$ANDROID_SDK_ROOT/build-tools/$(ls "$ANDROID_SDK_ROOT/build-tools" | sort -V | tail -1)/apksigner"
-          for apk in build/app/outputs/flutter-apk/*-release.apk; do
-            "$APKSIGNER" verify --verbose --print-certs "$apk"
-            temp_dir="$(mktemp -d)"
-            unzip -oq "$apk" 'lib/*/*.so' -d "$temp_dir"
-            if find "$temp_dir" -name '*.so' -print0 | xargs -0 -r readelf -SW | grep -Eq '\.(debug_|zdebug_)|\.symtab\b|\.strtab\b'; then
-              echo "Release APK 包含调试符号 section：$apk" >&2
-              exit 1
-            fi
-            rm -rf "$temp_dir"
-          done
-
+          test "$(awk -F'"' '/versionName =/ {print $2;exit}' android/app/build.gradle.kts)" = "$VERSION"
+          bash android/gradlew -p android --no-daemon :app:assembleRelease
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          pwsh -NoProfile -File tool/verify_upgrade.ps1 -Apk "$APK" -ExpectedVersion "$VERSION" -CheckBuildOutput
+          ASSET="HaRu-$VERSION.apk"
           mkdir -p release
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "release/HaRu-$VERSION-arm64-v8a.apk"
-          (cd release && sha256sum ./*.apk > SHA256SUMS.txt)
+          cp "$APK" "release/$ASSET"
+          (cd release && sha256sum "./$ASSET" > SHA256SUMS.txt)
+          printf 'asset=%s\n' "$ASSET" >> "$GITHUB_OUTPUT"
 
-      - name: 上传 Release 与符号文件
+      - name: 上传 Release
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: haru-release-${{ github.ref_name }}
           path: |
-            release/
-            build/symbols/
+            release/${{ steps.package.outputs.asset }}
+            release/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 90
 
@@ -130,12 +97,13 @@ jobs:
         if: github.event.repository.visibility == 'public'
         uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4.2.0
         with:
-          subject-path: 'release/*.apk'
+          subject-path: 'release/${{ steps.package.outputs.asset }}'
 
       - name: 创建 GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ steps.package.outputs.asset }}
         run: |
           NOTES_FILE="docs/releases/$GITHUB_REF_NAME.md"
           if [ -f "$NOTES_FILE" ]; then
@@ -144,7 +112,7 @@ jobs:
             NOTES_ARGS=(--generate-notes)
           fi
           gh release create "$GITHUB_REF_NAME" \
-            release/*.apk \
+            "release/$ASSET" \
             release/SHA256SUMS.txt \
             --verify-tag \
             "${NOTES_ARGS[@]}" \

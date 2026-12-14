@@ -1,0 +1,418 @@
+package com.hanestl.flule34
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.LibraryAdd
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.ThumbUpAlt
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+import androidx.compose.ui.semantics.selected
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
+import com.hanestl.flule34.player.PlayerCollapseState
+import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.lazy.staggeredgrid.*
+import com.hanestl.flule34.feed.FeedTile
+import com.hanestl.flule34.feed.PreviewDialog
+import com.hanestl.flule34.player.PlaybackPauseHandle
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
+import coil3.compose.AsyncImage
+import org.json.JSONArray
+import com.hanestl.flule34.player.VideoPlayer
+import com.hanestl.flule34.account.*
+import com.hanestl.flule34.downloads.DownloadButton
+import com.hanestl.flule34.storage.LibraryPicker
+import com.hanestl.flule34.network.DiscoveryItem
+import com.hanestl.flule34.network.LoadIssue
+import com.hanestl.flule34.network.loadIssue
+import com.hanestl.flule34.translate.TranslatedText
+import kotlinx.coroutines.CancellationException
+
+internal fun Video.encode() = JSONArray(listOf(site.name, id, title, url, thumbnail, duration, author, views, preview,
+    rating, ratingVotes, publishedLabel)).toString()
+internal fun decodeVideo(data: String) = JSONArray(data).run {
+    Video(Site.valueOf(getString(0)), getString(1), getString(2), getString(3), getString(4),
+        getString(5), getString(6), getString(7), getString(8),
+        optInt(9, -1).takeIf { it in 0..100 }, optInt(10, -1).takeIf { it >= 0 }, optString(11, ""))
+}
+
+@Composable
+fun VideoGrid(videos: List<Video>, onVideo: (Video) -> Unit, modifier: Modifier = Modifier) {
+    TopLazyGrid(GridCells.Fixed(LayoutColumns.VIDEO.read(app().prefs)), modifier) {
+        items(videos.size) { index ->
+            val video = videos[index]
+            Column(Modifier.clickable { onVideo(video) }.padding(8.dp)) {
+                Cover(video, Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                TranslatedText(video.title, maxLines = 2, video = video, onClick = { onVideo(video) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun Cover(video: Video, modifier: Modifier) {
+    val blur = app().prefs.getBoolean("blurThumbnails", false)
+    Box(modifier.aspectRatio(16f / 9).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+        if (!blur || android.os.Build.VERSION.SDK_INT >= 31) {
+            AsyncImage(video.thumbnail, null, Modifier.matchParentSize().then(if (blur) Modifier.blur(24.dp) else Modifier),
+                contentScale = ContentScale.Crop)
+        }
+        if (video.duration.isNotBlank()) Text(video.duration,
+            Modifier.align(Alignment.BottomEnd).padding(4.dp).background(Color.Black.copy(alpha = .66f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
+            color = Color.White, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
+fun VideoRow(video: Video, onVideo: (Video) -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().clickable { onVideo(video) }.padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Cover(video, Modifier.fillMaxWidth(.38f))
+        Column(Modifier.weight(1f)) {
+            TranslatedText(video.title, maxLines = 2, video = video, onClick = { onVideo(video) })
+            Text(listOf(video.author, video.views).filter(String::isNotBlank).joinToString(" · "),
+                maxLines = 1, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun VideoDetail(video: Video, open: (Video) -> Unit, back: () -> Unit,
+                         openUploader: (Uploader) -> Unit, openCollection: (DiscoveryItem) -> Unit,
+                         search: (String, String) -> Unit) {
+    val app = app()
+    val context = LocalContext.current
+    var detail by remember(video) { mutableStateOf<Detail?>(null) }
+    var issue by remember(video) { mutableStateOf<LoadIssue?>(null) }
+    var verify by remember { mutableStateOf(false) }
+    var picker by remember { mutableStateOf(false) }
+    var retry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(video, retry) {
+        issue = null
+        try { detail = if (retry == 0) app.api.detail(video) else app.api.refreshDetail(video) }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            issue = e.loadIssue()
+            verify = issue == LoadIssue.VERIFY
+        }
+    }
+    if (verify) VerificationDialog(video.site, { verify = false }, { verify = false; retry++ })
+    if (picker) LibraryPicker(detail?.video ?: video) { picker = false }
+    val data = detail
+    val failure = issue
+    if (data == null) {
+        if (failure == null) DetailLoading(video, back) else DetailLoadError(failure.messageId, back) {
+            if (issue != null) {
+                issue = null
+                retry++
+            }
+        }
+        return
+    }
+    val columns = LayoutColumns.VIDEO.read(app.prefs)
+    val grid = rememberLazyStaggeredGridState()
+    val playback = remember(data.video) { PlaybackPauseHandle() }
+    var target by remember(data.video) { mutableStateOf<Video?>(null) }
+    val openRelated: (Video) -> Unit = { entry -> playback.pause(); open(entry) }
+    DetailInteractions(data, open, localActions = {
+        DetailLocalActions(data) { picker = true }
+    }) { actions, comments, subscription, marks, collectionAction ->
+        DetailBody(data, grid, back, comments, playback) {
+            DetailOverview(grid, data.related, columns, app.prefs.getBoolean("blurThumbnails", false),
+                app.prefs.getBoolean("preview", true), openRelated, { target = it }) {
+                item(span = StaggeredGridItemSpan.FullLine) {
+                    DetailHeading(data.video) {
+                        TranslatedText(data.video.title, Modifier.fillMaxWidth(), video = data.video)
+                    }
+                }
+                item(span = StaggeredGridItemSpan.FullLine) {
+                    DetailActionRow {
+                        actions()
+                        DetailShareAction { context.shareVideo(data.video, video.url) }
+                    }
+                }
+                item(span = StaggeredGridItemSpan.FullLine) { VideoDescription(data) }
+                if (data.series.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
+                    EpisodeSelector(data, columns, openRelated)
+                }
+                item(span = StaggeredGridItemSpan.FullLine) {
+                    VideoMetadata(data, subscription, openCollection, collectionAction, marks, search)
+                }
+                if (data.uploader.isNotBlank()) item(span = StaggeredGridItemSpan.FullLine) {
+                    SectionTitle(stringResource(R.string.vdetail_uploader))
+                    UploaderCard(data, openUploader)
+                }
+            }
+        }
+    }
+    target?.let { entry -> PreviewDialog(app, entry, { target = null }) { target = null; openRelated(entry) } }
+}
+
+@Composable
+internal fun DetailLocalActions(data: Detail, pickLibrary: () -> Unit) {
+    DownloadButton(data)
+    OutlinedButton(pickLibrary, contentPadding = ActionPadding) {
+        Icon(Icons.Outlined.LibraryAdd, null, Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(R.string.vdetail_local))
+    }
+}
+
+@Composable
+internal fun DetailShareAction(share: () -> Unit) {
+    OutlinedButton(share, contentPadding = ActionPadding) {
+        Icon(Icons.Outlined.Share, null, Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(R.string.haru_share))
+    }
+}
+
+@Composable
+internal fun DetailHeading(video: Video, title: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 20.dp)) {
+        ProvideTextStyle(MaterialTheme.typography.headlineSmall, content = title)
+        VideoStats(video)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun DetailActionRow(content: @Composable () -> Unit) {
+    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+}
+
+@Composable
+internal fun DetailLoadError(messageId: Int, back: () -> Unit, retry: () -> Unit) {
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().padding(vertical = 48.dp).verticalScroll(rememberScrollState())
+            .padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
+            Icon(Icons.Outlined.CloudOff, null, Modifier.size(48.dp))
+            Text(stringResource(messageId), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Button(onClick = retry) {
+                Icon(Icons.Default.Refresh, null, Modifier.size(ButtonDefaults.IconSize))
+                Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                Text(stringResource(R.string.haru_retry))
+            }
+        }
+        IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.haru_go_back)) }
+    }
+}
+
+@Composable
+internal fun DetailOverview(
+    grid: LazyStaggeredGridState, related: List<Video>, columns: Int, hidden: Boolean, preview: Boolean,
+    open: (Video) -> Unit, showPreview: (Video) -> Unit, header: LazyStaggeredGridScope.() -> Unit,
+) {
+    val compact = columns == 2
+    Box(Modifier.fillMaxSize()) {
+        LazyVerticalStaggeredGrid(StaggeredGridCells.Fixed(columns), Modifier.fillMaxSize(), state = grid,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            header()
+            if (related.isNotEmpty()) {
+                item(span = StaggeredGridItemSpan.FullLine) {
+                    Text(stringResource(R.string.vdetail_related), style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 8.dp))
+                }
+                items(related.size) { index ->
+                    val entry = related[index]
+                    Box(Modifier.padding(horizontal = if (compact) 2.dp else 16.dp, vertical = 2.dp)) {
+                        FeedTile(entry, hidden, preview, { open(entry) }, { showPreview(entry) },
+                            compact = compact, onVideo = open)
+                    }
+                }
+            }
+            item(span = StaggeredGridItemSpan.FullLine) { Spacer(Modifier.height(28.dp)) }
+        }
+        ScrollToTop(grid.scrollIndicatorState) { grid.animateScrollToItem(0) }
+    }
+}
+
+internal val ActionPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+
+@Composable
+internal fun SectionTitle(text: String) {
+    Text(text, Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp),
+        style = MaterialTheme.typography.titleMedium)
+}
+
+@Composable
+private fun LoadingBlock(modifier: Modifier, radius: Int) {
+    Spacer(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(radius.dp))
+        .testTag("detail-loading-block"))
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun DetailLoading(video: Video, back: () -> Unit) {
+    val blur = app().prefs.getBoolean("blurThumbnails", false)
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).background(Color.Black)) {
+            if (video.thumbnail.isNotBlank() && (!blur || android.os.Build.VERSION.SDK_INT >= 31)) {
+                AsyncImage(video.thumbnail, null, Modifier.matchParentSize().then(if (blur) Modifier.blur(24.dp) else Modifier),
+                    contentScale = ContentScale.Crop)
+            }
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .38f)))
+            CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+            IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.haru_go_back), tint = Color.White) }
+        }
+        DetailTabs(0, enabled = false) {}
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, top = 16.dp, end = 16.dp)) {
+            if (video.title.isNotBlank()) Text(video.title.trim(), style = MaterialTheme.typography.headlineSmall)
+            else LoadingBlock(Modifier.fillMaxWidth().height(24.dp), 6)
+            VideoStats(video, loading = true)
+            Spacer(Modifier.height(20.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(4) { LoadingBlock(Modifier.size(84.dp, 38.dp), 19) }
+            }
+            Spacer(Modifier.height(24.dp))
+            LoadingBlock(Modifier.size(64.dp, 18.dp), 4)
+            Spacer(Modifier.height(10.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(5) { index -> LoadingBlock(Modifier.size(if (index % 2 == 0) 68.dp else 88.dp, 32.dp), 16) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun VideoStats(video: Video, loading: Boolean = false, inQueue: Boolean = false) {
+    // Only the Hanime detail page has a separate caption for views and publication date.
+    val showMetadata = inQueue || video.site != Site.HANIME
+    if (inQueue && video.duration.isBlank() && video.views.isBlank() && video.rating == null &&
+        video.publishedLabel.isBlank()) return
+    FlowRow(Modifier.padding(top = if (inQueue) 16.dp else 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (inQueue) 8.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (video.duration.isNotBlank()) StatChip(Icons.Default.Schedule, video.duration)
+        if (showMetadata && video.views.isNotBlank()) {
+            StatChip(Icons.Outlined.Visibility, stringResource(R.string.vdetail_views, video.views))
+        }
+        video.rating?.let { rating ->
+            val votes = if (loading) "" else video.ratingVotes?.let { count ->
+                " · " + pluralStringResource(R.plurals.vdetail_votes, count, count)
+            }.orEmpty()
+            StatChip(Icons.Outlined.ThumbUpAlt, "$rating%$votes")
+        }
+        if (showMetadata && video.publishedLabel.isNotBlank()) {
+            StatChip(Icons.Outlined.CalendarToday, video.publishedLabel)
+        }
+        if (loading && video.duration.isBlank() && video.views.isBlank() && video.rating == null) {
+            LoadingBlock(Modifier.size(72.dp, 32.dp), 16)
+            LoadingBlock(Modifier.size(96.dp, 32.dp), 16)
+        }
+    }
+}
+
+@Composable
+private fun StatChip(icon: ImageVector, label: String) {
+    Surface(shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable
+private fun DetailTabs(selected: Int, enabled: Boolean = true, select: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().height(36.dp).background(MaterialTheme.colorScheme.surface)) {
+        listOf(R.string.vdetail_intro, R.string.account_comments).forEachIndexed { index, title ->
+            val active = selected == index
+            Box(Modifier.weight(1f).fillMaxHeight().selectable(active, enabled, Role.Tab) { select(index) },
+                contentAlignment = Alignment.Center) {
+                Text(stringResource(title), style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    color = if (active) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else .6f))
+                if (active && enabled) Box(Modifier.align(Alignment.BottomCenter).width(40.dp).height(3.dp)
+                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)))
+            }
+        }
+    }
+    HorizontalDivider()
+}
+
+@Composable
+internal fun ColumnScope.PlayerWithDetails(data: Detail, content: LazyListScope.() -> Unit) {
+    val overview = rememberLazyListState()
+    DetailBody(data, overview) { TopLazyColumn(state = overview, content = content) }
+}
+
+internal val LocalCommentPlayer = staticCompositionLocalOf<PlayerCollapseState?> { null }
+
+@Composable
+internal fun DetailBody(
+    data: Detail, overview: ScrollableState, back: (() -> Unit)? = null,
+    comments: (@Composable (LazyListState) -> Unit)? = null, playback: PlaybackPauseHandle? = null,
+    content: @Composable () -> Unit,
+) {
+    val threshold = with(LocalDensity.current) { 96.dp.toPx() }
+    val collapse = remember(data.video, threshold) { PlayerCollapseState(threshold) }
+    val discussion = rememberLazyListState()
+    val pager = rememberPagerState { if (comments == null) 1 else 2 }
+    val scope = rememberCoroutineScope()
+    val list = if (pager.currentPage == 0) overview else discussion
+    val focus = LocalFocusManager.current
+    LaunchedEffect(pager.currentPage, collapse) {
+        if (pager.currentPage == 0 && collapse.composingComment) focus.clearFocus()
+    }
+    LaunchedEffect(list, collapse) {
+        // A newly selected tab may already be at the top. Only react to a return to the top.
+        snapshotFlow { list.canScrollBackward }.drop(1).collect { if (!it) collapse.onListAtTop() }
+    }
+    Column(Modifier.fillMaxSize()) {
+        VideoPlayer(data, Modifier.fillMaxWidth(), collapse, onBack = back, pauseHandle = playback)
+        val body = Modifier.weight(1f).nestedScroll(collapse)
+        if (comments == null) Box(body) { content() }
+        else {
+            DetailTabs(pager.currentPage) { scope.launch { pager.animateScrollToPage(it) } }
+            var visited by rememberSaveable(data.video.id) { mutableStateOf(false) }
+            LaunchedEffect(pager.currentPage) { if (pager.currentPage == 1) visited = true }
+            HorizontalPager(state = pager, modifier = body, beyondViewportPageCount = 1) { page ->
+                if (page == 0) content()
+                else if (visited || pager.currentPage == 1) {
+                    CompositionLocalProvider(LocalCommentPlayer provides collapse) { comments(discussion) }
+                }
+            }
+        }
+    }
+}

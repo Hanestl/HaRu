@@ -1,0 +1,26 @@
+<resources>
+    <string name="player_notification">メディアを再生中</string>
+    <string name="player_open">タップしてアプリに戻る</string>
+    <string name="player_retry">再試行</string>
+    <string name="player_no_source">再生できる動画がありません</string>
+    <string name="player_error">再生できませんでした</string>
+    <string name="player_play">再生</string>
+    <string name="player_pause">一時停止</string>
+    <string name="player_lock">操作をロック</string>
+    <string name="player_unlock">ロック解除</string>
+    <string name="player_loop">リピート再生</string>
+    <string name="player_speed">再生速度</string>
+    <string name="player_quality">画質</string>
+    <string name="player_full">全画面</string>
+    <string name="player_exit">全画面を終了</string>
+    <string name="player_volume">音量</string>
+    <string name="player_seek">再生位置</string>
+    <string name="player_expand">プレーヤーを展開</string>
+    <string name="queue_start">ここから連続再生</string>
+    <string name="queue_previous">前の動画</string>
+    <string name="queue_next">次の動画</string>
+    <string name="queue_order">順番に再生</string>
+    <string name="queue_all">リストをリピート</string>
+    <string name="queue_load_failed">動画を読み込めませんでした。</string>
+    <string name="queue_last">再生リストの最後の動画です。</string>
+</resources>

@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application android:name="${probeApplication}" android:label="HaRu Upgrade Check"
+        tools:replace="android:name,android:label">
+        <activity android:name=".MainActivity" tools:node="remove" />
+        <activity android:name=".UpgradeProbeActivity" android:exported="true" />
+    </application>
+</manifest>

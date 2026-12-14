@@ -1,0 +1,123 @@
+package com.hanestl.flule34.account
+
+import androidx.compose.runtime.*
+import com.hanestl.flule34.Site
+
+internal class ShelfPages(private val playlistSite: Site? = null, private val fetch: suspend (Int) -> Page) {
+    // Keep the sorted grid stable while a subscription detail replaces the directory UI.
+    val subscriptionStamps by lazy { mutableStateMapOf<String, SubscriptionStamp>() }
+    var stampSession: SubscriptionActivityCache.Session? = null
+
+    fun restoreStamps(restored: Map<String, SubscriptionStamp>, now: Long, sameGeneration: Boolean) {
+        // A detail visit can interrupt a scan before the final cache write.
+        val stamps = subscriptionStamps
+        if (!sameGeneration) stamps.clear()
+        else stamps.keys.removeAll(stamps.filterValues { !it.fresh(now) }.keys)
+        for ((id, stamp) in restored) {
+            if (stamp.checked > (stamps[id]?.checked ?: Long.MIN_VALUE)) stamps[id] = stamp
+        }
+    }
+
+    var content by mutableStateOf(Page())
+    var number by mutableIntStateOf(0)
+        private set
+    var end by mutableStateOf(false)
+        private set
+
+    private var removedPath by mutableStateOf<String?>(null)
+    val needsSubscriptionRefill: Boolean get() = removedPath != null
+
+    fun subscriptionRemoved(item: CollectionItem) {
+        subscriptionStamps.remove(item.id)
+        content = content.copy(items = content.items.filterNot { it.path == item.path })
+        if (!end && number > 0) removedPath = item.path
+    }
+
+    suspend fun refillSubscriptions() {
+        val removed = removedPath ?: return
+        // Offset pagination shifts the first unseen row onto the last loaded page.
+        val boundaryPage = number
+        val existing = content.items
+        fun merge(batch: List<CollectionItem>) =
+            (existing + batch.filterNot { it.path == removed }).distinctBy { it.path }
+        val boundary = fetch(boundaryPage).items
+        var rows = merge(boundary)
+        var lastPage = boundaryPage
+        // A nonempty duplicate boundary may be stale. Probe once, never scan unbounded pages.
+        if (boundary.isNotEmpty() && rows.size == existing.size) {
+            lastPage++
+            rows = merge(fetch(lastPage).items)
+        }
+        if (removedPath != removed || number != boundaryPage) return
+        end = rows.size == existing.size
+        content = content.copy(items = rows)
+        number = lastPage
+        removedPath = null
+    }
+
+    fun requestNext(tasks: Tasks) {
+        if (number == 0 || end || needsSubscriptionRefill || tasks.busy || tasks.error != 0) return
+        val next = number + 1
+        tasks.launchRead { load(next) }
+    }
+
+    fun searchMore(tasks: Tasks, filter: PlaylistFilter) {
+        if (number == 0 || end || tasks.busy || tasks.error != 0) return
+        tasks.launchRead(pageRead(number + 1, filter))
+    }
+
+    // Only video feeds fill short pages. Playlist shelves batch the whole directory inside load().
+    fun pageRead(first: Int, filter: PlaylistFilter?): suspend () -> Unit {
+        // Tasks reuses this block on retry, including after a partial refresh.
+        var next = first
+        return {
+            do {
+                load(next)
+                next++
+            } while (filter != null && !end && next < first + 3 && filter.select(content.videos).size < 8)
+        }
+    }
+
+    suspend fun load(n: Int) {
+        require(n == 1 || n == number + 1)
+        if (playlistSite != null) {
+            require(n == 1)
+            // Publish only a complete directory, so a failed refresh leaves the old rows intact.
+            val items = linkedMapOf<String, CollectionItem>()
+            var last = 0
+            var stalled = 0
+            while (playlistSite == Site.R34 || last < 50) {
+                val batch = fetch(++last).items
+                if (batch.isEmpty()) break
+                val before = items.size
+                for (item in batch) {
+                    if (playlistSite == Site.HANIME) items.putIfAbsent(item.id, item)
+                    else items[item.id] = item
+                }
+                if (items.size > before) stalled = 0
+                else if (playlistSite == Site.HANIME) break
+                else if (++stalled >= 3) throw java.io.IOException("Playlist pagination stalled")
+            }
+            content = Page(items = items.values.toList())
+            number = last
+            end = true
+            return
+        }
+        val batch = fetch(n)
+        if (n == 1) removedPath = null
+        val previous = if (n == 1) Page() else content
+        val merged = previous.append(batch)
+        end = merged == previous
+        content = merged
+        number = n
+    }
+}
+
+@Composable
+internal fun rememberShelfPages(tasks: Tasks, initialFilter: PlaylistFilter? = null,
+                               playlistSite: Site? = null, fetch: suspend (Int) -> Page): ShelfPages {
+    val latestFetch by rememberUpdatedState(fetch)
+    val pages = remember(playlistSite) { ShelfPages(playlistSite) { latestFetch(it) } }
+    LaunchedEffect(pages) { tasks.launchRead(pages.pageRead(1, initialFilter)) }
+    return pages
+}

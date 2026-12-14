@@ -1,0 +1,23 @@
+<resources>
+    <string name="diag_title">診断情報</string>
+    <string name="diag_privacy">この概要にはログ、Cookie、パスワード、メールアドレス、ユーザー ID、端末識別子は含まれません。送信前に内容をご確認ください。</string>
+    <string name="diag_app">アプリ</string>
+    <string name="diag_package">パッケージ名</string>
+    <string name="diag_build">ビルドの種類</string>
+    <string name="diag_device">端末</string>
+    <string name="diag_copy">診断情報をコピー</string>
+    <string name="diag_copied">診断情報をコピーしました。</string>
+    <string name="diag_size">過去7日間：%1$s</string>
+    <string name="diag_export">レポートとログを出力</string>
+    <string name="diag_clear">ログを消去</string>
+    <string name="diag_confirm">端末の診断ログを消去しますか？</string>
+    <string name="diag_saved">保存しました</string>
+    <string name="diag_cleared">消去しました</string>
+    <string name="diag_group">アプリログ</string>
+    <string name="diag_local">ローカル診断ログ</string>
+    <string name="diag_reading">ログ情報を読み込んでいます…</string>
+    <string name="diag_local_hint">この端末にのみ保存し、アカウント識別子は記録しません。</string>
+    <string name="diag_export_hint">診断情報と最近のログを含むテキストファイルを保存します。</string>
+    <string name="diag_clear_hint">この端末のアプリログをすべて削除します。</string>
+    <string name="diag_clear_warning">この端末の診断ログをすべて削除します。この操作は元に戻せません。</string>
+</resources>

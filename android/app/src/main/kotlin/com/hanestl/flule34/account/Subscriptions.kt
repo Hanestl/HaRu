@@ -1,0 +1,281 @@
+package com.hanestl.flule34.account
+
+import com.hanestl.flule34.*
+import com.hanestl.flule34.R
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+
+internal fun visibleHanimeArtists(items: List<CollectionItem>, query: String, byName: Boolean): List<CollectionItem> {
+    val term = query.trim().lowercase()
+    val matches = items.filter { it.name.lowercase().contains(term) }
+    return if (byName) matches.sortedBy { it.name } else matches
+}
+
+@Composable
+internal fun HanimeArtists(items: List<CollectionItem>, columns: Int, open: (CollectionItem) -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var byName by rememberSaveable { mutableStateOf(false) }
+    val artists = remember(items, query, byName) { visibleHanimeArtists(items, query, byName) }
+    val compact = columns == 2
+    val margin = if (compact) 7.dp else 12.dp
+    val focus = LocalFocusManager.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val emptyHeight = (maxHeight - 64.dp).coerceAtLeast(0.dp)
+        TopLazyGrid(GridCells.Fixed(if (compact) 2 else 1), Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = margin, end = margin, bottom = if (artists.isEmpty()) 0.dp else 24.dp)) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                var expanded by remember { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp - margin, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LibrarySearchField(query, R.string.subscription_search, Modifier.weight(1f), clearLabel = null) { query = it }
+                    Box {
+                        Tool(Icons.AutoMirrored.Filled.Sort, R.string.feed_sort) {
+                            focus.clearFocus()
+                            expanded = true
+                        }
+                        DropdownMenu(expanded, { expanded = false }) {
+                            for (name in listOf(false, true)) {
+                                val label = if (name) R.string.libscope_name else R.string.libscope_site_order
+                                DropdownMenuItem(text = { Text(stringResource(label)) },
+                                    leadingIcon = { RadioButton(byName == name, null) },
+                                    onClick = { byName = name; expanded = false })
+                            }
+                        }
+                    }
+                }
+            }
+            if (artists.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                Box(Modifier.fillMaxWidth().heightIn(min = emptyHeight), contentAlignment = Alignment.Center) {
+                    Text(stringResource(R.string.libscope_no_artists), textAlign = TextAlign.Center)
+                }
+            }
+            items(artists, key = { it.id }) { artist ->
+                val cell = if (compact) Modifier.aspectRatio(2.2f).padding(5.dp) else Modifier.padding(bottom = 8.dp)
+                Card(onClick = { open(artist) }, modifier = cell.fillMaxWidth()) {
+                    Row((if (compact) Modifier.fillMaxSize() else Modifier.fillMaxWidth()).padding(horizontal = if (compact) 10.dp else 14.dp,
+                        vertical = if (compact) 10.dp else 12.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SiteAvatar(Site.HANIME, artist.image, if (compact) 38 else 44, Icons.Outlined.PersonOutline)
+                        Text(artist.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum class SubscriptionOrder(val label: Int) {
+    ADDED(R.string.subscription_added), NAME(R.string.subscription_name), UPDATED(R.string.subscription_updated),
+}
+
+@Composable
+internal fun SubscriptionBrowser(
+    pages: ShelfPages, tasks: Tasks, columns: Int, open: (CollectionItem) -> Unit,
+    unfollow: (CollectionItem) -> Unit, footer: @Composable () -> Unit,
+    cache: SubscriptionActivityCache? = null,
+    recent: suspend (CollectionItem) -> List<Video>,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var order by rememberSaveable { mutableStateOf(SubscriptionOrder.ADDED) }
+    var expanded by remember { mutableStateOf(false) }
+    val items = pages.content.items
+    val stamps = pages.subscriptionStamps
+    var failed by remember(cache) { mutableStateOf(emptySet<String>()) }
+    var checkedSources by remember(items, cache) { mutableStateOf<Int?>(null) }
+    val needsPages = query.isNotBlank() || order != SubscriptionOrder.ADDED
+    var extraPages by rememberSaveable(needsPages) { mutableIntStateOf(0) }
+    val autoLoad = needsPages && extraPages < 5 && !pages.end && !pages.needsSubscriptionRefill
+    LaunchedEffect(autoLoad, pages.number, tasks.busy, tasks.error) {
+        if (autoLoad && pages.number > 0 && !tasks.busy && tasks.error == 0) {
+            delay(250)
+            tasks.launchRead {
+                pages.load(pages.number + 1)
+                extraPages++
+            }
+        }
+    }
+    LaunchedEffect(order, items, autoLoad, failed.isEmpty(), cache) {
+        if (order != SubscriptionOrder.UPDATED || autoLoad) return@LaunchedEffect
+        val session = cache?.open()
+        val now = System.currentTimeMillis() / 1000
+        if (session != null) {
+            val restored = session.read(items.map { it.id }, now)
+            pages.restoreStamps(restored, now, session.sameGeneration(pages.stampSession))
+        }
+        pages.stampSession = session
+        val pending = items.filter { stamps[it.id]?.fresh(now) != true && it.id !in failed }
+        if (pending.isEmpty()) return@LaunchedEffect
+        var checkedCount = items.size - pending.size
+        checkedSources = checkedCount
+        val missed = mutableSetOf<String>()
+        val fetched = mutableMapOf<String, SubscriptionStamp>()
+        try {
+            for (batch in pending.chunked(4)) {
+                val results = batch.map { item ->
+                    async {
+                        try {
+                            val videos = recent(item)
+                            val checked = System.currentTimeMillis() / 1000
+                            val age = videos.minOfOrNullPublishedAge(checked)
+                            item.id to SubscriptionStamp(checked, age?.let { checked - it })
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }.awaitAll()
+                for ((i, result) in results.withIndex()) {
+                    if (result == null) missed += batch[i].id else {
+                        fetched[result.first] = result.second
+                        stamps[result.first] = result.second
+                    }
+                }
+                checkedCount += batch.size
+                checkedSources = checkedCount
+                if (results.all { it == null }) {
+                    missed += pending.filterNot { it.id in fetched }.map { it.id }
+                    break
+                }
+            }
+            session?.write(fetched)
+            failed = failed + missed
+        } finally { checkedSources = null }
+    }
+    val matches = items.filter { it.name.contains(query.trim(), ignoreCase = true) }
+    val visible = when (order) {
+        SubscriptionOrder.ADDED -> matches
+        SubscriptionOrder.NAME -> matches.sortedBy { it.name.lowercase() }
+        SubscriptionOrder.UPDATED -> matches.sortedByDescending { stamps[it.id]?.published }
+    }
+    val focus = LocalFocusManager.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val emptyHeight = (maxHeight - 90.dp).coerceAtLeast(0.dp)
+        SubscriptionGrid(visible, columns, !tasks.busy && !pages.needsSubscriptionRefill, open, unfollow, header = {
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                LibrarySearchField(query, R.string.subscription_search, Modifier.weight(1f)) { query = it }
+                Box {
+                    Tool(Icons.AutoMirrored.Filled.Sort, R.string.feed_sort) {
+                        focus.clearFocus()
+                        expanded = true
+                    }
+                    DropdownMenu(expanded, { expanded = false }) {
+                        SubscriptionOrder.entries.forEach { choice ->
+                            DropdownMenuItem(text = { Text(stringResource(choice.label)) },
+                                leadingIcon = { RadioButton(choice == order, null) },
+                                onClick = { order = choice; expanded = false })
+                        }
+                    }
+                }
+            }
+            if (order == SubscriptionOrder.UPDATED) {
+                val checked = checkedSources
+                if ((autoLoad && tasks.error == 0) || checked != null) {
+                    val message = if (autoLoad || checked == null) stringResource(R.string.libscope_rule_updates_loading)
+                        else stringResource(R.string.libscope_rule_updates_progress, checked, items.size)
+                    Text(message, Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 10.dp))
+                }
+                if (failed.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.subscription_partial), Modifier.weight(1f))
+                    TextButton({ failed = emptySet() }) { Text(stringResource(R.string.account_retry)) }
+                }
+            }
+        }) {
+            if (matches.isEmpty() && items.isNotEmpty() && pages.end) {
+                Box(Modifier.fillMaxWidth().heightIn(min = emptyHeight), contentAlignment = Alignment.Center) {
+                    Text(stringResource(R.string.libscope_no_artists), textAlign = TextAlign.Center)
+                }
+            }
+            if (!autoLoad) footer()
+        }
+    }
+}
+
+private fun List<Video>.minOfOrNullPublishedAge(now: Long): Long? =
+    mapNotNull { publishedAge(it.publishedLabel, now) }.minOrNull()
+
+@Composable
+internal fun SubscriptionGrid(
+    subscriptions: List<CollectionItem>, columns: Int, enabled: Boolean,
+    open: (CollectionItem) -> Unit, unfollow: (CollectionItem) -> Unit,
+    header: (@Composable () -> Unit)? = null,
+    footer: @Composable () -> Unit,
+) {
+    val compact = columns == 2
+    val focus = LocalFocusManager.current
+    val margin = if (compact) 7.dp else 12.dp
+    TopLazyGrid(GridCells.Fixed(if (compact) 2 else 1), Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = margin, end = margin, bottom = 24.dp)) {
+        if (header != null) item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp - margin).padding(bottom = 2.dp)) { header() }
+        }
+        items(subscriptions, key = { it.id }) { item ->
+            val kind = item.path.substringAfter('/').substringBefore('/')
+            val (label, icon) = when (kind) {
+                "categories" -> R.string.feed_category to Icons.Outlined.Category
+                "models" -> R.string.feed_model to Icons.Outlined.Brush
+                "members" -> R.string.translate_user to Icons.Outlined.PersonOutline
+                "playlists" -> R.string.account_lists to Icons.AutoMirrored.Filled.PlaylistPlay
+                else -> R.string.feed_channel to Icons.Outlined.LiveTv
+            }
+            val canUnfollow = kind == "members" || kind == "models" || kind == "categories"
+            val cell = if (compact) Modifier.aspectRatio(2.05f).padding(5.dp) else Modifier.padding(bottom = 8.dp)
+            Card(onClick = { open(item) }, modifier = cell.fillMaxWidth()) {
+                Row((if (compact) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
+                    .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 10.dp else 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    val diameter = if (compact) 38 else 44
+                    SiteAvatar(Site.R34, item.image, diameter, icon)
+                    Spacer(Modifier.width(if (compact) 9.dp else 12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(item.name, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(2.dp))
+                        Text(stringResource(label), style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (canUnfollow) Box {
+                        var menu by remember(item.path) { mutableStateOf(false) }
+                        IconButton(onClick = { focus.clearFocus(); menu = true }, enabled = enabled,
+                            modifier = Modifier.size(36.dp, 40.dp)) {
+                            Icon(Icons.Default.MoreVert, stringResource(R.string.libscope_more_actions), Modifier.size(20.dp))
+                        }
+                        DropdownMenu(menu && enabled, { menu = false }) {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.account_unfollow)) },
+                                leadingIcon = { Icon(Icons.Outlined.NotificationsOff, null) },
+                                onClick = { menu = false; unfollow(item) })
+                        }
+                    }
+                }
+            }
+        }
+        item(span = { GridItemSpan(maxLineSpan) }) { footer() }
+    }
+}

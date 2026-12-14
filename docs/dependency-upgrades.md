@@ -1,4 +1,21 @@
-# 依赖升级记录与候选清单
+# Android 原生依赖维护
+
+当前工程位于 [android](../android)。依赖声明见 [应用构建配置](../android/app/build.gradle.kts)，工具链版本见 [项目构建配置](../android/build.gradle.kts) 和 [Gradle Wrapper](../android/gradle/wrapper/gradle-wrapper.properties)。CI 使用 JDK 21，构建不依赖 Flutter 或 Dart。
+
+每次只升级一组相关依赖，先比较运行时依赖树，再执行与 CI 一致的检查及 Release 构建：
+
+```powershell
+cd android
+.\gradlew.bat :app:dependencies --configuration releaseRuntimeClasspath
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
+```
+
+播放器、下载、存储或登录相关改动还需在专用设备上跑 `:app:connectedDebugAndroidTest`，复测后台播放、断点续传、旧数据升级与双站隔离。检查 [第三方声明](../THIRD_PARTY_NOTICES.md) 及应用内许可页。签名和版本码检查见 [发布流程](release.md)。
+
+## 历史归档：Flutter 3.47 迁移
+
+以下内容仅记录原 `chore/flutter-3.47` 分支的决策和当时的命令，不适用于当前原生工程。
+
 
 > 本文最初是审查报告 P3-7 的落地物（2026-10-25，Flutter 3.44.8 基线）。2026-11-06 已在分支
 > `chore/flutter-3.47` 上完成 Flutter 3.47.9 升级与一批主版本迁移，本文随之改写为“已执行记录 +

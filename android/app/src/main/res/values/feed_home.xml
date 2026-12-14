@@ -1,0 +1,37 @@
+<resources>
+    <string name="feed_home_hint">Search videos, tags, categories or artists</string>
+    <string name="feed_home_following">Sign in to see subscriptions</string>
+    <string name="feed_home_following_detail">See updates from categories, artists, users and playlists you follow.</string>
+    <string name="feed_home_duration">Duration</string>
+    <string name="feed_home_date">Upload date</string>
+    <string name="feed_home_custom">Custom…</string>
+    <string name="feed_home_seconds">Seconds</string>
+    <string name="feed_home_short">Under 5 min</string>
+    <string name="feed_home_medium">5–20 min</string>
+    <string name="feed_home_long">20–60 min</string>
+    <string name="feed_home_extra_long">60+ min</string>
+    <string name="feed_home_actions">Video actions</string>
+    <string name="feed_home_popular">Popular tags</string>
+    <string name="feed_history_scope">Only the search history of the current account on this device will be cleared.</string>
+    <string name="feed_history_clear_failed">Failed to clear search history. Try again later.</string>
+    <string name="feed_history_delete_failed">Failed to delete search history. Try again later.</string>
+    <string name="feed_popular_failed">Popular tags are temporarily unavailable.</string>
+    <string name="feed_popular_empty">There are currently no popular tags to display.</string>
+    <string name="feed_home_history_empty">No searches yet.</string>
+    <string name="feed_home_history_login">Sign in to save search history to your account.</string>
+    <string name="feed_home_genre_hint">Choose a category or search by keyword above.</string>
+    <string name="feed_home_preview">Preview</string>
+    <string name="card_unfavorite">Remove from favorites</string>
+    <string name="card_unlike">Unlike</string>
+    <string name="card_unsave">Remove from Watch Later</string>
+    <string name="card_favorite_loading">Checking favorites</string>
+    <string name="card_favorite_retry">Could not check favorites. Tap to retry</string>
+    <string name="card_like_loading">Checking likes</string>
+    <string name="card_like_retry">Could not check likes. Tap to retry</string>
+    <string name="card_saved_loading">Checking Watch Later</string>
+    <string name="card_saved_retry">Could not check Watch Later. Tap to retry</string>
+    <string name="feed_no_suggestions">No matching local tag or learned title translations.</string>
+    <string name="feed_han_following_empty">No new videos from the artists you follow.</string>
+    <string name="feed_rule_following_empty">No videos from the categories, artists or users you follow.</string>
+    <string name="feed_channel_empty">No videos in this channel yet.</string>
+</resources>

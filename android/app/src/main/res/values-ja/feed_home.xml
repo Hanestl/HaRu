@@ -1,0 +1,37 @@
+<resources>
+    <string name="feed_home_hint">動画、タグ、カテゴリー、アーティストを検索</string>
+    <string name="feed_home_following">ログインして登録内容を表示</string>
+    <string name="feed_home_following_detail">登録したカテゴリー、アーティスト、ユーザー、プレイリストの更新をまとめて表示します。</string>
+    <string name="feed_home_duration">動画の長さ</string>
+    <string name="feed_home_date">公開日</string>
+    <string name="feed_home_custom">カスタム…</string>
+    <string name="feed_home_seconds">秒</string>
+    <string name="feed_home_short">5 分以内</string>
+    <string name="feed_home_medium">5～20 分</string>
+    <string name="feed_home_long">20～60 分</string>
+    <string name="feed_home_extra_long">60 分以上</string>
+    <string name="feed_home_actions">動画の操作</string>
+    <string name="feed_home_popular">人気のタグ</string>
+    <string name="feed_history_scope">このデバイス上の現在のアカウントの検索履歴のみが消去されます。</string>
+    <string name="feed_history_clear_failed">検索履歴を消去できませんでした。しばらくしてから再試行してください。</string>
+    <string name="feed_history_delete_failed">検索履歴を削除できませんでした。しばらくしてから再試行してください。</string>
+    <string name="feed_popular_failed">人気タグは一時的に利用できません。</string>
+    <string name="feed_popular_empty">現在、表示できる人気のタグはありません。</string>
+    <string name="feed_home_history_empty">検索履歴はありません。</string>
+    <string name="feed_home_history_login">ログインすると、アカウントごとに検索履歴が保存されます。</string>
+    <string name="feed_home_genre_hint">カテゴリーを選ぶか、上の検索欄にキーワードを入力してください。</string>
+    <string name="feed_home_preview">プレビュー</string>
+    <string name="card_unfavorite">お気に入りから削除</string>
+    <string name="card_unlike">高評価を取り消す</string>
+    <string name="card_unsave">後で見るから削除</string>
+    <string name="card_favorite_loading">お気に入りの状態を確認中</string>
+    <string name="card_favorite_retry">お気に入りの状態を取得できません。タップして再試行</string>
+    <string name="card_like_loading">高評価の状態を確認中</string>
+    <string name="card_like_retry">高評価の状態を取得できません。タップして再試行</string>
+    <string name="card_saved_loading">後で見るの状態を確認中</string>
+    <string name="card_saved_retry">後で見るの状態を取得できません。タップして再試行</string>
+    <string name="feed_no_suggestions">一致するローカルタグ翻訳や学習済みタイトル翻訳はありません。</string>
+    <string name="feed_han_following_empty">フォロー中のアーティストの新着動画はありません。</string>
+    <string name="feed_rule_following_empty">フォロー中のカテゴリ、アーティスト、ユーザーの動画はありません。</string>
+    <string name="feed_channel_empty">このチャンネルにはまだ動画がありません。</string>
+</resources>

@@ -1,0 +1,297 @@
+package com.hanestl.flule34.feed
+
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
+import androidx.compose.runtime.*
+import androidx.lifecycle.ViewModel
+import com.hanestl.flule34.*
+import com.hanestl.flule34.R
+import com.hanestl.flule34.network.DiscoveryItem
+import com.hanestl.flule34.network.LoadIssue
+import com.hanestl.flule34.network.loadIssue
+import kotlinx.coroutines.*
+
+internal class Timeline {
+    val grid = LazyStaggeredGridState()
+    var videos by mutableStateOf<List<Video>>(emptyList())
+    var next by mutableIntStateOf(1)
+    var more by mutableStateOf(true)
+    var busy by mutableStateOf(false)
+    var failed by mutableIntStateOf(0)
+    var retry by mutableIntStateOf(0)
+    var pending by mutableStateOf(false)
+    var refresh by mutableStateOf(false)
+    private var queuedRefresh = false
+    var needsPrefetchFill by mutableStateOf(false)
+        private set
+    var issue by mutableStateOf(LoadIssue.GENERIC)
+
+    val canPrefetchFirstPage get() = next == 1 && !busy && !pending && !refresh
+
+    fun acceptPrefetch(firstPage: List<Video>) {
+        // Foreground requests may have advanced the page while prefetch was in flight.
+        if (!canPrefetchFirstPage || firstPage.isEmpty()) return
+        videos = mergePage(videos, firstPage, true)
+        needsPrefetchFill = videos.size < 8
+        next = 2
+        more = true
+        failed = 0
+        issue = LoadIssue.GENERIC
+    }
+
+    fun request(reset: Boolean) {
+        if (busy) {
+            // Do not change the effect key: the in-flight page must finish first.
+            if (reset) {
+                queuedRefresh = true
+                refresh = true
+            }
+            return
+        }
+        if (pending && refresh) return
+        refresh = reset || failed == 1
+        pending = true
+        failed = 0
+        retry++
+    }
+
+    suspend fun load(page: Int, fetch: suspend (Int) -> List<Video>) {
+        if (busy) return
+        busy = true
+        pending = false
+        var requested = page
+        var attempts = if (needsPrefetchFill && page == 2) 1 else 0
+        needsPrefetchFill = false
+        try {
+            do {
+                queuedRefresh = false
+                failed = 0
+                try {
+                    do {
+                        val result = fetch(requested)
+                        currentCoroutineContext().ensureActive()
+                        val merged = mergePage(videos, result, requested == 1)
+                        more = result.isNotEmpty() && (requested == 1 || merged.size > videos.size)
+                        videos = merged
+                        next = requested + 1
+                        if (requested == 1 && refresh && grid.canScrollBackward) grid.scrollToItem(0)
+                        requested = next
+                        attempts++
+                    } while (!queuedRefresh && more && attempts < 3 && videos.size < 8)
+                } catch (error: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    if (!queuedRefresh) {
+                        failed = requested
+                        issue = error.loadIssue()
+                    }
+                }
+                requested = 1
+                attempts = 0
+            } while (queuedRefresh)
+        } finally {
+            queuedRefresh = false
+            busy = false
+            refresh = false
+        }
+    }
+}
+
+internal data class Listing(val site: Site, val channel: Channel?, val query: String, val filters: Filters, val path: String) {
+    // Localized channel labels are display-only, not part of the page identity.
+    fun cacheKey() = if (channel == null) this else copy(channel = channel.copy(title = ""))
+
+    fun params() = when {
+        path.isNotEmpty() -> filters.params() + ("path" to path)
+        channel != null -> channel.params(filters)
+        else -> filters.params()
+    }
+}
+
+internal val channelSortOptions = mapOf(
+    "post_date" to R.string.feed_latest, "video_viewed" to R.string.feed_views,
+    "rating" to R.string.feed_highest_rated, "duration" to R.string.feed_long, "pseudo_rand" to R.string.feed_random,
+)
+
+internal class HomeChannels {
+    var index by mutableIntStateOf(1)
+    // A rapid A -> B -> A must not inherit the timer of the first selection.
+    var pendingSelection by mutableStateOf<Any?>(null)
+        private set
+    val channelPending get() = pendingSelection != null
+
+    fun selectChannel(site: Site, next: Int) {
+        if (index == next) return
+        pendingSelection = if (site == Site.HANIME) Any() else null
+        index = next
+    }
+
+    suspend fun settleChannel() {
+        val selected = pendingSelection ?: return
+        delay(300)
+        if (pendingSelection === selected) pendingSelection = null
+    }
+
+    val channelScroll = androidx.compose.foundation.lazy.LazyListState()
+}
+
+internal class HomeNavigation : ViewModel() {
+    val channels = HomeChannels()
+}
+
+internal class FeedState(private val home: HomeChannels = HomeChannels()) : ViewModel() {
+    var index: Int
+        get() = home.index
+        set(value) { home.index = value }
+    val channelScroll get() = home.channelScroll
+    val pendingSelection get() = home.pendingSelection
+    val channelPending get() = home.channelPending
+    fun selectChannel(site: Site, next: Int) = home.selectChannel(site, next)
+    suspend fun settleChannel() = home.settleChannel()
+
+    var filters by mutableStateOf(Filters())
+    private var lastDefaultOrientation: ContentOrientation? = null
+
+    fun syncHomeOrientation(orientation: ContentOrientation) {
+        // A manual choice on the home page survives unrelated preference updates.
+        if (lastDefaultOrientation == orientation) return
+        lastDefaultOrientation = orientation
+        filters = filters.set("flag1", orientation.flag)
+    }
+
+    var searchFilters by mutableStateOf(Filters())
+    var search by mutableStateOf(false)
+    var searchSite by mutableStateOf<Site?>(null)
+        private set
+    var typing by mutableStateOf(false)
+    var input by mutableStateOf("")
+    var query by mutableStateOf("")
+    var scope by mutableStateOf("")
+    var discovery by mutableStateOf(false)
+    private var returnToDirectory = false
+    var directory by mutableStateOf("tag")
+    var directoryText by mutableStateOf("")
+
+    fun selectDirectory(kind: String) {
+        if (kind == directory) return
+        // A local channel filter must never become a remote suggestion query.
+        directoryText = ""
+        directory = kind
+    }
+
+    var searchResults by mutableStateOf(SearchResults())
+        private set
+    // Search submissions have their own lifetime, independent of cached home and collection pages.
+    var searchTimeline by mutableStateOf(Timeline())
+        private set
+    var ranking by mutableStateOf<RankingRoute?>(null)
+    var artistText by mutableStateOf("")
+    val directoryCache = DirectoryCache()
+    val artistCache = DirectoryCache()
+    val hanDirectoryScroll = androidx.compose.foundation.lazy.LazyListState()
+    var collection by mutableStateOf<DiscoveryItem?>(null)
+    var collectionFilters by mutableStateOf(Filters())
+    var verificationRevision by mutableIntStateOf(0)
+    var initialized = false
+    var seeds by mutableStateOf<Map<String, List<Video>>>(emptyMap())
+    private val cache = LinkedHashMap<Listing, Timeline>(16, .75f, true)
+    fun timeline(listing: Listing): Timeline {
+        val entry = cache.getOrPut(listing.cacheKey()) { Timeline() }
+        if (cache.size > 16) cache.remove(cache.keys.first())
+        return entry
+    }
+    fun canPrefetch(listing: Listing) = cache[listing.cacheKey()]?.canPrefetchFirstPage != false
+    private var collectionDefaultSort = "post_date"
+    val hasCollectionConditions get() = collection?.let { item ->
+        item.kind in setOf("tag", "category", "model") && item.id.isNotBlank() &&
+            item.path !in setOf("/most-popular/", "/top-rated/")
+    } == true
+
+    fun clearCollectionConditions() {
+        collectionFilters = Filters().set("sort_by", collectionDefaultSort)
+    }
+
+    fun collectionListing(site: Site): Listing {
+        val item = requireNotNull(collection)
+        val filters = if (hasCollectionConditions && collectionFilters.count == 0) {
+            Filters().set("sort_by", "post_date")
+        } else collectionFilters
+        return Listing(site, null, "", filters, if (hasCollectionConditions) "" else item.path)
+    }
+
+    fun open(item: DiscoveryItem, initialFilters: Filters = Filters()) {
+        collection = item
+        collectionDefaultSort = initialFilters.fields["sort_by"]?.takeIf { it in channelSortOptions } ?: "post_date"
+        collectionFilters = when {
+            item.kind == "channel" -> Filters().set("sort_by", collectionDefaultSort)
+            hasCollectionConditions -> initialFilters.set("sort_by", collectionDefaultSort)
+                .toggle(Entity(item.kind, item.id, item.title))
+            else -> initialFilters
+        }
+    }
+    val hasResults get() = query.isNotBlank() || searchFilters.count > 0
+
+    fun openDirectorySearch(key: String, value: String) {
+        returnToDirectory = discovery
+        discovery = false
+        search = true
+        input = ""
+        query = ""
+        scope = ""
+        applySearchFilters(Filters().set(key, value))
+    }
+
+    fun commitSearch(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() && searchFilters.count == 0) return false
+        searchResults = SearchResults()
+        searchTimeline = Timeline()
+        input = trimmed
+        query = trimmed
+        scope = ""
+        typing = false
+        return true
+    }
+
+    fun applySearchFilters(chosen: Filters) {
+        searchFilters = chosen
+        searchTimeline = Timeline()
+        typing = !hasResults
+        if (!hasResults) scope = ""
+    }
+
+    fun changeSearchSite(target: Site) {
+        searchSite = target
+        searchResults = SearchResults()
+        searchTimeline = Timeline()
+        searchFilters = Filters()
+        scope = ""
+        if (query.isBlank()) typing = true
+    }
+    fun back() {
+        when {
+            collection != null -> collection = null
+            ranking == RankingRoute.Artists -> {
+                artistText = ""
+                ranking = RankingRoute.Menu
+            }
+            ranking == RankingRoute.Menu -> ranking = null
+            discovery -> {
+                directoryText = ""
+                discovery = false
+            }
+            typing && hasResults -> { typing = false; input = query }
+            else -> {
+                discovery = returnToDirectory
+                returnToDirectory = false
+                search = false
+                searchSite = null
+                typing = false
+                searchResults = SearchResults()
+                searchTimeline = Timeline()
+                input = ""
+                query = ""
+                searchFilters = Filters()
+                scope = ""
+            }
+        }
+    }
+}

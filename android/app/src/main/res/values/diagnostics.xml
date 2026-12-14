@@ -1,0 +1,23 @@
+<resources>
+    <string name="diag_title">Diagnostics</string>
+    <string name="diag_privacy">This summary excludes logs, cookies, passwords, email addresses, user IDs and device identifiers. Review it before sharing.</string>
+    <string name="diag_app">App</string>
+    <string name="diag_package">Package name</string>
+    <string name="diag_build">Build type</string>
+    <string name="diag_device">Device</string>
+    <string name="diag_copy">Copy diagnostics</string>
+    <string name="diag_copied">Diagnostics copied.</string>
+    <string name="diag_size">Last 7 days: %1$s</string>
+    <string name="diag_export">Export report and logs</string>
+    <string name="diag_clear">Clear logs</string>
+    <string name="diag_confirm">Clear local diagnostic logs?</string>
+    <string name="diag_saved">Report saved</string>
+    <string name="diag_cleared">Logs cleared</string>
+    <string name="diag_group">App logs</string>
+    <string name="diag_local">Local diagnostic logs</string>
+    <string name="diag_reading">Reading log information…</string>
+    <string name="diag_local_hint">Stored only on this device, without account identifiers.</string>
+    <string name="diag_export_hint">Save a text file with diagnostic information and recent logs.</string>
+    <string name="diag_clear_hint">Delete all app logs on this device.</string>
+    <string name="diag_clear_warning">All diagnostic logs on this device will be deleted. This cannot be undone.</string>
+</resources>

@@ -1,0 +1,128 @@
+package com.hanestl.flule34.network
+
+import com.hanestl.flule34.Detail
+import com.hanestl.flule34.Site
+import com.hanestl.flule34.Video
+import com.hanestl.flule34.account.AccountParser
+import com.hanestl.flule34.account.CollectionItem
+import com.hanestl.flule34.account.Profile
+import com.hanestl.flule34.account.Shelf
+import com.hanestl.flule34.account.pagePath
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
+import org.jsoup.Jsoup
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+class SiteApi(val client: OkHttpClient) {
+    fun parseVideos(site: Site, html: String, url: String = site.base): List<Video> {
+        val root = Jsoup.parse(html, url)
+        return when (site) {
+            Site.R34 -> ruleVideos(root)
+            Site.HANIME -> hanimeVideos(root)
+        }
+    }
+
+    suspend fun feed(
+        site: Site, query: String = "", page: Int = 1, filters: Map<String, String> = emptyMap(),
+    ): List<Video> = withContext(Dispatchers.IO) {
+        val url = feedUrl(site, query, page, filters)
+        val body = client.getPage(url, page)
+        val root = Jsoup.parse(body, url.toString())
+        when (site) {
+            Site.R34 -> ruleVideos(root, filters)
+            Site.HANIME -> hanimeVideos(root)
+        }
+    }
+
+    internal suspend fun hanimeSubscribers(id: String): Long? = withContext(Dispatchers.IO) {
+        require(id.matches(Regex("[0-9]+")))
+        val url = Site.HANIME.resolvePage("/user/$id")
+        val doc = Jsoup.parse(client.getPage(url), url.toString())
+        AccountParser.hanimeSubscribers(doc)
+    }
+
+    internal suspend fun uploaderProfile(id: String): Profile = withContext(Dispatchers.IO) {
+        require(id.matches(Regex("[0-9]+")))
+        val url = Site.R34.resolvePage("/members/$id/")
+        val doc = Jsoup.parse(client.getPage(url), url.toString())
+        if (doc.selectFirst("#rdp-name, .ma-hero__id h1, .channel_logo h2.title") == null) {
+            throw IOException("Missing uploader profile")
+        }
+        AccountParser.memberProfile(doc, id)
+    }
+
+    internal suspend fun uploaderVideos(id: String, page: Int): List<Video> = withContext(Dispatchers.IO) {
+        require(id.matches(Regex("[0-9]+")))
+        val member = CollectionItem(id, "", "/members/$id/")
+        val path = pagePath(Site.R34, "", Shelf.FOLLOWING, page, member, "latest")
+        val url = Site.R34.resolvePage(path)
+        parseVideos(Site.R34, client.getPage(url, page), url.toString())
+    }
+
+    suspend fun homeSections(): List<HomeSection> = withContext(Dispatchers.IO) {
+        val url = Site.HANIME.resolvePage("/")
+        sections(Jsoup.parse(client.getPage(url), url.toString()))
+    }
+
+    suspend fun directory(kind: String, page: Int = 1, path: String = ""): List<DiscoveryItem> = withContext(Dispatchers.IO) {
+        require(page > 0)
+        if (kind == "channel" && page > 1) return@withContext emptyList()
+        val url = directoryUrl(kind, page, path)
+        discovery(Jsoup.parse(client.getPage(url, page), url.toString()), kind)
+    }
+
+    suspend fun suggestions(query: String, kind: String = "tag"): List<DiscoveryItem> = withContext(Dispatchers.IO) {
+        if (query.trim().length < 2 || kind == "channel") return@withContext emptyList()
+        val url = Site.R34.resolvePage("/${segment(kind)}_json.php").newBuilder()
+        if (kind != "model") url.addQueryParameter("id", "true")
+        url.addQueryParameter("q", query.trim())
+        parseSuggestions(client.getPage(url.build()), kind)
+    }
+
+    private data class CacheEntry(val data: Detail, val saved: Long = System.nanoTime())
+    private val details = LinkedHashMap<HttpUrl, CacheEntry>(100, 0.75f, true)
+    private val locks = Array(64) { Mutex() }
+    private val generations = LongArray(Site.entries.size)
+
+    fun clearCache(site: Site? = null) = synchronized(details) {
+        if (site == null) {
+            for (index in generations.indices) generations[index]++
+            details.clear()
+        } else {
+            generations[site.ordinal]++
+            details.entries.removeAll { it.value.data.video.site == site }
+        }
+    }
+
+    suspend fun detail(video: Video): Detail = load(video, refresh = false)
+    suspend fun refreshDetail(video: Video): Detail = load(video, refresh = true)
+
+    private suspend fun load(video: Video, refresh: Boolean): Detail = withContext(Dispatchers.IO) {
+        val url = detailUrl(video)
+        locks[url.hashCode() and (locks.size - 1)].withLock {
+            val version = synchronized(details) {
+                val entry = details[url]
+                if (!refresh && entry != null && System.nanoTime() - entry.saved < TimeUnit.MINUTES.toNanos(5)) {
+                    return@withContext entry.data
+                }
+                generations[video.site.ordinal]
+            }
+            val body = client.getPage(url)
+            val result = parseDetail(video, Jsoup.parse(body, url.toString()))
+            if (result.streams.isEmpty()) throw IOException("No video source")
+            synchronized(details) {
+                // Do not repopulate a cleared cache with an earlier account’s response.
+                if (generations[video.site.ordinal] == version) {
+                    details[url] = CacheEntry(result)
+                    if (details.size > 100) details.remove(details.keys.first())
+                }
+            }
+            result
+        }
+    }
+}

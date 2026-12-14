@@ -1,0 +1,580 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package com.hanestl.flule34.feed
+
+import android.content.SharedPreferences
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.staggeredgrid.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hanestl.flule34.*
+import com.hanestl.flule34.R
+import com.hanestl.flule34.account.LoginDialog
+import com.hanestl.flule34.account.VerificationDialog
+import com.hanestl.flule34.account.followingVideos
+import com.hanestl.flule34.network.DiscoveryItem
+import com.hanestl.flule34.network.LoadIssue
+import androidx.compose.material.icons.outlined.Brush
+import com.hanestl.flule34.translate.TranslatedText
+import com.hanestl.flule34.translate.matchingTitles
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
+
+@Composable
+internal fun SearchSites(state: FeedState, site: Site) {
+    ChannelTabs(Site.entries.map { it.label }, site.ordinal) { index ->
+        val target = Site.entries[index]
+        if (site != target) state.changeSearchSite(target)
+    }
+}
+
+@Composable
+internal fun rememberFeedBack(state: FeedState, onExit: (() -> Unit)? = null): () -> Unit {
+    val nested = state.search || state.discovery || state.collection != null
+    val focus = LocalFocusManager.current
+    val hide = LocalHideBottomBar.current
+    DisposableEffect(hide, nested) {
+        if (nested) hide(true)
+        onDispose { if (nested) hide(false) }
+    }
+    val back: () -> Unit = {
+        focus.clearFocus()
+        if (onExit != null && !state.discovery && (state.collection == null || !state.search)) onExit() else state.back()
+    }
+    BackHandler(enabled = nested || onExit != null, onBack = back)
+    return back
+}
+
+@Composable
+internal fun rememberFeedState(
+    homeSite: Site, owners: Map<Site, String?>, incognito: Boolean, initialKind: String = "", initialQuery: String = "",
+): FeedState {
+    // Only the channel strip survives sign-in. Keep queries and timelines scoped to their owners.
+    val navigation: HomeNavigation = viewModel(key = "channels:$homeSite:$incognito:$initialKind:$initialQuery") { HomeNavigation() }
+    return viewModel(key = "feed:$homeSite:$owners:$incognito:$initialKind:$initialQuery") { FeedState(navigation.channels) }
+}
+
+@Composable
+fun FeedScreen(
+    homeSite: Site, onVideo: (Video) -> Unit, initialQuery: String = "", initialKind: String = "",
+    initialCollection: DiscoveryItem? = null, onExit: (() -> Unit)? = null,
+) {
+    val app = LocalContext.current.applicationContext as HaruApp
+    var revision by remember { mutableIntStateOf(0) }
+    DisposableEffect(app) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> revision++ }
+        app.prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { app.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val prefs = app.prefs
+    val owners = remember(revision) {
+        Site.entries.associateWith { it.searchOwner(prefs.getString("account_${it.name}_id", null)) }
+    }
+    val incognito = prefs.getBoolean("incognito", false)
+    val state = rememberFeedState(homeSite, owners, incognito, initialKind, initialQuery)
+    if (homeSite == Site.R34 && initialQuery.isBlank() && initialCollection == null) {
+        val orientation = ContentOrientation.from(prefs.getString("defaultOrientation", null))
+        if (!state.initialized) state.syncHomeOrientation(orientation)
+        LaunchedEffect(state, orientation) { state.syncHomeOrientation(orientation) }
+    }
+    val site = state.searchSite ?: homeSite
+    val user = owners[site]
+    LaunchedEffect(state, state.pendingSelection) { state.settleChannel() }
+    LaunchedEffect(site) {
+        if (prefs.getString("site", null) != site.id) prefs.edit { putString("site", site.id) }
+    }
+    key(state, site) {
+        val channels = homeChannels(site)
+        if (!state.initialized) {
+            state.initialized = true
+            if (initialCollection != null) state.open(initialCollection)
+            else if (initialQuery.isNotBlank()) {
+                val target = detailSearch(homeSite, initialKind, initialQuery)
+                state.search = true
+                state.searchFilters = target.filters
+                state.commitSearch(target.query)
+            }
+        }
+        var sheet by remember { mutableStateOf(false) }
+        var verify by remember { mutableStateOf(false) }
+        val focus = LocalFocusManager.current
+        val scope = rememberCoroutineScope()
+        val item = state.collection
+        val searching = state.search && item == null
+        val discovering = state.discovery && item == null
+        val channel = if (!searching && !discovering && item == null) channels[state.index] else null
+        val filters = when {
+            item != null -> state.collectionFilters
+            searching -> state.searchFilters
+            channel?.following == true -> Filters()
+            else -> state.filters
+        }
+        val listing = if (item != null) state.collectionListing(site)
+            else Listing(site, channel, if (searching) state.query else "", filters, "")
+        val timeline = if (searching) state.searchTimeline else remember(listing) { state.timeline(listing) }
+        fun submit(text: String) {
+            if (!state.commitSearch(text)) return
+            focus.clearFocus()
+            val query = state.query
+            if (user != null && shouldSaveHistory(user, prefs.getBoolean("saveSearchHistory", true), incognito, query)) {
+                scope.launch { runCatching { app.store.recordSearch(query, user) } }
+            }
+        }
+        val back = rememberFeedBack(state, onExit)
+        Column(Modifier.fillMaxSize()) {
+            if (discovering && state.ranking == RankingRoute.Menu) {
+                RankingsPage(state, back)
+                return@Column
+            }
+            if (channel != null) {
+                HomeHeader(state, site, channels) { sheet = true }
+            } else {
+                val openTag = rememberLocalTagAction(state, site, ::submit) { app.api.suggestions(it, "tag") }
+                SearchHeader(state, site, filters, back, { sheet = true }, ::submit) { draft ->
+                    SearchAutocomplete(app, state, site, draft, ::submit, { verify = true }, onVideo, openTag)
+                }
+            }
+            val onlyQuickFilters = channel != null && site == Site.R34 && filters.entities.isEmpty() &&
+                filters.fields.keys.all { it in quickFilterKeys }
+            if (state.hasCollectionConditions) {
+                CollectionConditions(state)
+            } else if (filters.count > 0 && !onlyQuickFilters && !discovering && item?.kind != "channel") {
+                ActiveFilters(filters) {
+                    when {
+                        item != null -> state.collectionFilters = it
+                        searching -> state.applySearchFilters(it)
+                        else -> state.filters = it
+                    }
+                }
+            }
+            if (searching) SearchScopes(state, site)
+            when {
+                discovering -> Directory(app, state, site) { verify = true }
+                searching && !state.hasResults -> SearchLanding(state, site, user, incognito, ::submit, { verify = true },
+                    loadHistory = app.store::searchHistory, delete = app.store::deleteSearch, clear = app.store::clearSearchHistory,
+                    popular = { app.api.directory("tag") })
+                searching && state.scope !in listOf("", "video") -> SearchSuggestions(state, { verify = true }, app.api::suggestions)
+                channel?.following == true && user.isNullOrBlank() -> FollowingSignedOut(site) { revision++ }
+                else -> {
+                    if (searching && site == Site.R34 && state.query.length >= 2 && state.scope.isBlank()) {
+                        SearchSuggestions(state, { verify = true }, app.api::suggestions)
+                    }
+                    key(timeline) {
+                        VideoTimeline(app, state, site, channels, listing, timeline, onVideo,
+                            columns = LayoutColumns.VIDEO.read(prefs),
+                            hidden = prefs.getBoolean("blurThumbnails", false),
+                            preview = prefs.getBoolean("preview", true),
+                            prefetch = prefs.getBoolean("prefetch", true) && !incognito,
+                            onVerify = { verify = true },
+                            emptyMessage = when {
+                                searching -> R.string.feed_search_empty
+                                item?.kind == "channel" -> R.string.feed_collection_empty
+                                item != null -> R.string.feed_collection_filtered_empty
+                                channel == null -> R.string.feed_empty
+                                channel.following && site == Site.HANIME -> R.string.feed_han_following_empty
+                                channel.following -> R.string.feed_rule_following_empty
+                                site == Site.HANIME -> R.string.feed_channel_empty
+                                else -> R.string.feed_empty
+                            })
+                    }
+                }
+            }
+        }
+        if (sheet) FilterSheet(site, filters, { sheet = false }) { chosen ->
+            sheet = false
+            when {
+                item != null -> state.collectionFilters = chosen
+                searching -> state.applySearchFilters(chosen)
+                else -> state.filters = chosen
+            }
+        }
+        if (verify) VerificationDialog(site, onDismiss = { verify = false }, onVerified = {
+            verify = false
+            timeline.request(true)
+            state.verificationRevision++
+        })
+    }
+}
+
+@Composable
+internal fun homeChannels(site: Site): List<Channel> {
+    val locale = language()
+    return if (site == Site.HANIME) hanimeChannels(locale, stringResource(R.string.feed_following)) else listOf(
+        Channel("following", "1", stringResource(R.string.feed_following)), Channel("path", "/latest-updates/", stringResource(R.string.feed_latest)),
+        Channel("path", "/most-popular/", stringResource(R.string.feed_popular)), Channel("path", "/top-rated/", stringResource(R.string.feed_rated))
+    )
+}
+
+@Composable
+internal fun FollowingSignedOut(site: Site, onLoggedIn: () -> Unit) {
+    var login by remember(site) { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.verticalScroll(rememberScrollState()).padding(28.dp)) {
+            Icon(Icons.Default.NotificationsNone, null, Modifier.size(52.dp))
+            Spacer(Modifier.height(16.dp))
+            Text(stringResource(R.string.feed_home_following), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+            if (site == Site.R34) {
+                Spacer(Modifier.height(8.dp))
+                Text(stringResource(R.string.feed_home_following_detail), textAlign = TextAlign.Center)
+            }
+            Spacer(Modifier.height(20.dp))
+            Button(onClick = { login = true }) {
+                Icon(Icons.Default.Login, null)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.account_login))
+            }
+        }
+    }
+    if (login) LoginDialog(site, onDismiss = { login = false }, onLoggedIn = { login = false; onLoggedIn() })
+}
+
+@Composable
+internal fun HomeHeader(state: FeedState, site: Site, channels: List<Channel>, openFilters: () -> Unit) {
+    val channel = channels[state.index]
+    val filters = state.filters
+    var menu by remember(site, state.index) { mutableStateOf(false) }
+    val discover = stringResource(R.string.feed_discover)
+    val filter = stringResource(R.string.feed_filter)
+    Box(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp)) {
+        Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).combinedClickable(
+                role = androidx.compose.ui.semantics.Role.Button,
+                onClick = { state.search = true; state.typing = true },
+                onLongClickLabel = if (channel.following) discover else "$discover, $filter",
+                onLongClick = { menu = true },
+            ).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Search, stringResource(R.string.feed_search))
+                Spacer(Modifier.width(12.dp))
+                Text(stringResource(R.string.feed_home_hint), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text(discover) }, leadingIcon = { Icon(Icons.Default.Explore, null) },
+                onClick = { menu = false; state.discovery = true })
+            if (!channel.following) DropdownMenuItem(text = { Text(filter) },
+                leadingIcon = { Icon(Icons.Default.Tune, null) }, onClick = { menu = false; openFilters() })
+        }
+    }
+    ChannelTabs(channels.map { it.title }, state.index, home = site, scroll = state.channelScroll) {
+        state.selectChannel(site, it)
+    }
+    if (site == Site.R34 && !channel.following) {
+        HomeRanges(filters) { state.filters = it }
+    }
+}
+
+@Composable
+internal fun SearchHeader(
+    state: FeedState, site: Site, filters: Filters, back: () -> Unit, openFilters: () -> Unit,
+    submit: (String) -> Unit, autocomplete: @Composable (String) -> Unit,
+) {
+    val item = state.collection
+    val searching = state.search && item == null
+    val discovering = state.discovery && item == null
+    val focus = LocalFocusManager.current
+    var focused by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = back) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.feed_back))
+        }
+        val title = when {
+            discovering && state.ranking == RankingRoute.Artists -> R.string.feed_ranking
+            discovering -> R.string.feed_discover
+            else -> R.string.feed_search
+        }
+        val titleModifier = Modifier.weight(1f).padding(start = 8.dp)
+        if (item == null || item.kind !in setOf("tag", "category", "model", "channel")) {
+            Text(item?.title ?: stringResource(title), titleModifier, style = MaterialTheme.typography.titleLarge,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else {
+            CollectionTitle(item, site, app().prefs.getBoolean("blurThumbnails", false), titleModifier)
+        }
+        if (item?.kind == "channel") ChannelCollectionSort(state)
+        else if (!discovering) FilterAction(filters, open = { focus.clearFocus(); openFilters() },
+            collection = state.hasCollectionConditions)
+    }
+    if (discovering && site == Site.R34) {
+        val artists = state.ranking == RankingRoute.Artists
+        val title = if (artists) stringResource(R.string.feed_ranking) else kindLabel(state.directory)
+        val hint = if (!artists && state.directory == "channel") R.string.feed_directory_filter_loaded
+            else R.string.feed_directory_search_all
+        val directory = state.directory
+        key(directory, artists) {
+            Box(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp)) {
+                SearchField(if (artists) state.artistText else state.directoryText, stringResource(hint, title),
+                    Modifier.fillMaxWidth(), clearLabel = null,
+                    keyboardActions = KeyboardActions(onDone = { focus.clearFocus() })) { text ->
+                    if (artists) state.artistText = text
+                    else if (state.directory == directory) state.directoryText = text
+                }
+            }
+        }
+        return
+    }
+    if (searching || discovering) {
+        val requester = remember { FocusRequester() }
+        val value = if (discovering) state.directoryText else state.input
+        fun edit(text: String) {
+            if (discovering) {
+                if (site == Site.HANIME && state.directoryText != text) state.hanDirectoryScroll.requestScrollToItem(0)
+                state.directoryText = text
+            } else { state.input = text; state.typing = true }
+        }
+        OutlinedTextField(value, ::edit, Modifier.fillMaxWidth()
+            .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp).focusRequester(requester)
+            .onFocusChanged { focused = it.isFocused },
+            singleLine = true, leadingIcon = { Icon(Icons.Default.Search, null) },
+            placeholder = { Text(stringResource(if (discovering) R.string.feed_discover else R.string.feed_home_hint),
+                maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            trailingIcon = {
+                Row {
+                    if (value.isNotEmpty()) IconButton(onClick = { edit(""); requester.requestFocus() }) {
+                        Icon(Icons.Default.Clear, stringResource(R.string.feed_clear))
+                    }
+                    if (searching) IconButton(onClick = { submit(value) }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.feed_search))
+                    }
+                }
+            }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { if (searching) submit(value) else focus.clearFocus() }))
+        if (searching && state.typing) LaunchedEffect(Unit) { requester.requestFocus() }
+    }
+    if (searching) {
+        SearchSites(state, site)
+        val text = state.input.trim()
+        if (focused && text.isNotEmpty()) autocomplete(text)
+    }
+}
+
+@Composable
+internal fun SearchScopes(state: FeedState, site: Site) {
+    if (!state.hasResults) return
+    val kinds = if (site == Site.HANIME) listOf("", "video") else listOf("", "video", "tag", "model", "category")
+    val labels = listOf(stringResource(R.string.feed_overview), stringResource(R.string.feed_videos),
+        stringResource(R.string.feed_tag), stringResource(R.string.feed_model), stringResource(R.string.feed_category))
+    ChannelTabs(labels.take(kinds.size), kinds.indexOf(state.scope)) { state.scope = kinds[it] }
+}
+
+@Composable
+private fun ChannelCollectionSort(state: FeedState) {
+    val focus = LocalFocusManager.current
+    var expanded by remember(state.collection) { mutableStateOf(false) }
+    val current = state.collectionFilters.fields["sort_by"]
+    Box {
+        IconButton(onClick = { focus.clearFocus(); expanded = true }) {
+            Icon(Icons.Default.MoreVert, stringResource(R.string.feed_sort))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            channelSortOptions.forEach { (key, label) ->
+                val active = current == key
+                DropdownMenuItem(
+                    text = { Text(stringResource(label)) },
+                    modifier = Modifier.semantics { selected = active }.background(
+                        if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                    ),
+                    onClick = {
+                        expanded = false
+                        state.collectionFilters = Filters().set("sort_by", key)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterAction(filters: Filters, open: () -> Unit, collection: Boolean = false) {
+    IconButton(onClick = open) {
+        BadgedBox(badge = {
+            if (collection) {
+                if (filters.count > 1) Badge { Text(filters.count.toString()) }
+            } else if (filters.count > 0) Badge()
+        }) {
+            Icon(Icons.Default.Tune, stringResource(R.string.feed_filter))
+        }
+    }
+}
+
+@Composable
+internal fun ChannelTabs(
+    labels: List<String>, index: Int, home: Site? = null,
+    scroll: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+    choose: (Int) -> Unit,
+) {
+    LaunchedEffect(index) {
+        // Home channels keep the horizontal position chosen by the user.
+        if (home != null) return@LaunchedEffect
+        if (scroll.layoutInfo.visibleItemsInfo.none { it.index == index } || scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index == index) {
+            scroll.animateScrollToItem((index - 1).coerceAtLeast(0))
+        }
+    }
+    LazyRow(state = scroll, modifier = Modifier.heightIn(min = when (home) {
+        Site.HANIME -> 52.dp
+        Site.R34 -> 56.dp
+        null -> 48.dp
+    }),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = if (home == Site.R34) 12.dp else 16.dp)) {
+        items(labels.size) { i ->
+            FilterChip(index == i, { choose(i) }, label = { Text(labels[i], maxLines = 1) },
+                leadingIcon = if (home == null && index == i) {
+                    { Icon(Icons.Default.Check, null, Modifier.size(18.dp)) }
+                } else null)
+        }
+    }
+}
+
+@Composable
+internal fun VideoTimeline(
+    app: HaruApp, state: FeedState, site: Site, channels: List<Channel>, listing: Listing, timeline: Timeline,
+    onVideo: (Video) -> Unit, columns: Int, hidden: Boolean, preview: Boolean, prefetch: Boolean, onVerify: () -> Unit,
+    emptyMessage: Int = R.string.feed_empty,
+    fetch: suspend (Int) -> List<Video> = { page ->
+        if (listing.channel?.following == true) followingVideos(app, site, page)
+        else listing.loadFeedPage(page, { matchingTitles(app, it) }, app.api::feed)
+    },
+) {
+    val channel = listing.channel
+    val grid = timeline.grid
+    var target by remember { mutableStateOf<Video?>(null) }
+    val hanHome = site == Site.HANIME && channel != null && !channel.following && listing.filters.count == 0
+    // Cached rows can render immediately; defer all channel network work together.
+    val pending = channel != null && state.channelPending
+    LaunchedEffect(hanHome, pending) {
+        if (!pending && hanHome && state.seeds.isEmpty()) {
+            val sections = runCatching { app.api.homeSections() }.getOrNull() ?: return@LaunchedEffect
+            ensureActive()
+            state.seeds = sections.associate { normalizeSection(it.title) to it.videos }
+        }
+    }
+    LaunchedEffect(state.seeds) {
+        if (hanHome && timeline.next == 1 && timeline.videos.isEmpty()) {
+            timeline.videos = state.seeds[channel?.value].orEmpty().distinctBy { it.identity() }
+        }
+    }
+    val threshold = with(LocalDensity.current) { 800.dp.roundToPx() }
+    LaunchedEffect(timeline.retry, pending, threshold) {
+        if (pending || timeline.failed != 0) return@LaunchedEffect
+        if (timeline.refresh || timeline.next == 1) timeline.load(1, fetch)
+        else if ((timeline.pending || timeline.needsPrefetchFill) && timeline.more) timeline.load(timeline.next, fetch)
+        // Content and page changes alone must not start another batch.
+        var previous = grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset
+        snapshotFlow { grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset }.collect { position ->
+            val forward = position.first > previous.first ||
+                (position.first == previous.first && position.second > previous.second)
+            previous = position
+            if (!forward || !timeline.more || timeline.failed != 0 || timeline.pending) return@collect
+            val indicator = grid.scrollIndicatorState ?: return@collect
+            if (indicator.contentSize - indicator.viewportSize - indicator.scrollOffset < threshold) {
+                timeline.load(timeline.next, fetch)
+            }
+        }
+    }
+    LaunchedEffect(prefetch, pending) {
+        if (pending || !prefetch || site != Site.HANIME) return@LaunchedEffect
+        snapshotFlow {
+            if (timeline.busy || grid.isScrollInProgress || timeline.failed != 0) emptyList()
+            else grid.layoutInfo.visibleItemsInfo.mapNotNull { timeline.videos.getOrNull(it.index) }.take(3)
+        }.collectLatest { visible ->
+            if (visible.isEmpty() || timeline.next == 1) return@collectLatest
+            delay(700)
+            for (video in visible) {
+                runCatching { app.api.detail(video) }
+                delay(180)
+            }
+            if (hanHome || channel?.following == true) for (adjacent in adjacentChannels(channels, state.index)) {
+                val other = Listing(site, adjacent, "", Filters(), "")
+                if (!state.canPrefetch(other)) continue
+                val videos = runCatching { app.api.feed(site, "", 1, other.params()) }.getOrNull() ?: continue
+                ensureActive()
+                if (videos.isNotEmpty()) state.timeline(other).acceptPrefetch(videos)
+                delay(180)
+            }
+        }
+    }
+    PullToRefreshBox(timeline.refresh, { timeline.request(true) }, Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val viewportHeight = (maxHeight - 8.dp).coerceAtLeast(0.dp)
+            LazyVerticalStaggeredGrid(StaggeredGridCells.Fixed(columns), Modifier.fillMaxSize(), state = grid,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = if (columns == 2) 4.dp else 3.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalItemSpacing = 6.dp) {
+                items(timeline.videos.size, key = { "video:" + timeline.videos[it].identity() }) { index ->
+                    val video = timeline.videos[index]
+                    FeedTile(video, hidden, preview, { onVideo(video) }, { target = video }, compact = columns == 2, onVideo = onVideo)
+                }
+                item(span = StaggeredGridItemSpan.FullLine) {
+                    val empty = timeline.videos.isEmpty()
+                    Column(Modifier.fillMaxWidth().then(if (empty) Modifier.heightIn(min = viewportHeight) else Modifier)
+                        .padding(vertical = 16.dp), verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        when {
+                            timeline.failed != 0 -> {
+                                if (empty) Icon(Icons.Default.CloudOff, null, Modifier.size(48.dp).padding(bottom = 8.dp))
+                                Text(stringResource(timeline.issue.messageId), Modifier.padding(horizontal = 16.dp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row {
+                                    TextButton(onClick = { timeline.request(false) }) { Text(stringResource(R.string.feed_retry)) }
+                                    if (timeline.issue == LoadIssue.VERIFY || site == Site.HANIME && timeline.issue == LoadIssue.GENERIC) {
+                                        TextButton(onClick = onVerify) { Text(stringResource(R.string.feed_verify)) }
+                                    }
+                                }
+                            }
+                            timeline.busy || timeline.next == 1 -> CircularProgressIndicator(Modifier.size(if (empty) 40.dp else 24.dp))
+                            empty -> {
+                                Icon(Icons.Default.VideoLibrary, null, Modifier.size(48.dp))
+                                Spacer(Modifier.height(12.dp))
+                                Text(stringResource(emptyMessage), Modifier.padding(horizontal = 16.dp), textAlign = TextAlign.Center)
+                            }
+                            !timeline.more -> Text(stringResource(R.string.feed_end), style = MaterialTheme.typography.labelMedium)
+                            else -> TextButton(onClick = { timeline.request(false) }) { Text(stringResource(R.string.feed_more)) }
+                        }
+                    }
+                }
+            }
+        }
+        ScrollToTop(grid.scrollIndicatorState) { grid.animateScrollToItem(0) }
+    }
+    target?.let { video -> PreviewDialog(app, video, { target = null }) { target = null; onVideo(video) } }
+}
+
+@Composable
+internal fun CollectionTitle(item: DiscoveryItem, site: Site, hidden: Boolean, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (!hidden && item.thumbnail.isNotBlank()) {
+            SiteAvatar(site, item.thumbnail, 34, Icons.Outlined.Brush)
+            Spacer(Modifier.width(10.dp))
+        }
+        ProvideTextStyle(MaterialTheme.typography.titleLarge) {
+            TranslatedText(item.title, Modifier.weight(1f, fill = false), maxLines = 2, site = site, kind = item.kind)
+        }
+    }
+}

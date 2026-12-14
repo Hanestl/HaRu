@@ -1,0 +1,37 @@
+<resources>
+    <string name="feed_home_hint">동영상, 태그, 카테고리 또는 아티스트 검색</string>
+    <string name="feed_home_following">로그인하여 구독 콘텐츠 보기</string>
+    <string name="feed_home_following_detail">구독한 카테고리, 아티스트, 사용자 및 재생목록의 업데이트를 모아 봅니다.</string>
+    <string name="feed_home_duration">동영상 길이</string>
+    <string name="feed_home_date">게시일</string>
+    <string name="feed_home_custom">직접 설정…</string>
+    <string name="feed_home_seconds">초</string>
+    <string name="feed_home_short">5분 이내</string>
+    <string name="feed_home_medium">5~20분</string>
+    <string name="feed_home_long">20~60분</string>
+    <string name="feed_home_extra_long">60분 이상</string>
+    <string name="feed_home_actions">동영상 작업</string>
+    <string name="feed_home_popular">인기 태그</string>
+    <string name="feed_history_scope">이 기기에 있는 현재 계정의 검색 기록만 삭제됩니다.</string>
+    <string name="feed_history_clear_failed">검색 기록을 삭제하지 못했습니다. 잠시 후 다시 시도하세요.</string>
+    <string name="feed_history_delete_failed">검색 기록을 삭제하지 못했습니다. 잠시 후 다시 시도하세요.</string>
+    <string name="feed_popular_failed">인기 태그를 일시적으로 사용할 수 없습니다.</string>
+    <string name="feed_popular_empty">현재 표시할 인기 태그가 없습니다.</string>
+    <string name="feed_home_history_empty">검색 기록이 없습니다.</string>
+    <string name="feed_home_history_login">로그인하면 계정별로 검색 기록이 안전하게 저장됩니다.</string>
+    <string name="feed_home_genre_hint">카테고리를 선택하거나 위에 검색어를 입력하세요.</string>
+    <string name="feed_home_preview">미리보기</string>
+    <string name="card_unfavorite">즐겨찾기에서 삭제</string>
+    <string name="card_unlike">좋아요 취소</string>
+    <string name="card_unsave">나중에 볼 동영상에서 삭제</string>
+    <string name="card_favorite_loading">즐겨찾기 상태 확인 중</string>
+    <string name="card_favorite_retry">즐겨찾기 상태를 확인할 수 없습니다. 눌러서 다시 시도하세요</string>
+    <string name="card_like_loading">좋아요 상태 확인 중</string>
+    <string name="card_like_retry">좋아요 상태를 확인할 수 없습니다. 눌러서 다시 시도하세요</string>
+    <string name="card_saved_loading">나중에 볼 동영상 상태 확인 중</string>
+    <string name="card_saved_retry">나중에 볼 동영상 상태를 확인할 수 없습니다. 눌러서 다시 시도하세요</string>
+    <string name="feed_no_suggestions">일치하는 로컬 태그 번역이나 학습한 제목 번역이 없습니다.</string>
+    <string name="feed_han_following_empty">구독한 아티스트의 새 동영상이 없습니다.</string>
+    <string name="feed_rule_following_empty">구독한 카테고리, 아티스트 또는 사용자의 동영상이 없습니다.</string>
+    <string name="feed_channel_empty">이 채널에는 아직 동영상이 없습니다.</string>
+</resources>

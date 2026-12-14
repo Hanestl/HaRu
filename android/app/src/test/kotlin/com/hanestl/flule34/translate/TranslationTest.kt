@@ -1,0 +1,205 @@
+package com.hanestl.flule34.translate
+
+import com.hanestl.flule34.Site
+import com.hanestl.flule34.feed.resolveLocalTag
+import com.hanestl.flule34.network.DiscoveryItem
+import com.hanestl.flule34.network.detailUrl
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+
+class TranslationTest {
+    private val key = Term(RULE, ZH, "tag", "test tag")
+    private val api = Layer("在线", "Test_Tag", updated = 1699999999L, created = 1600000000L,
+        provider = "Example", providerId = "provider-1")
+    private val user = Layer("用户", "Test_Tag", updated = 1700000000L)
+
+    @Test fun alternateTagsPreferExactThenSourceAndKeepCurrentDisplay() {
+        val entries = listOf(
+            Entry(key, learned = api.copy(value = "北"), user = user.copy(value = "北方")),
+            Entry(key.copy(canonical = "sky"), builtIn = "北"),
+            Entry(key.copy(canonical = "wind"), user = Layer("北", "Wind")),
+            Entry(key.copy(canonical = "far"), builtIn = "远北"),
+            Entry(key.copy(canonical = "north"), builtIn = "北方"),
+            Entry(key.copy(site = HANIME), user = user.copy(value = "北")),
+            Entry(key.copy(target = "ja"), builtIn = "北"),
+            Entry(key.copy(kind = "category"), builtIn = "北"),
+        )
+        val tags = tagSuggestions(entries, Site.R34, ZH, " 北 ")
+        assertEquals(listOf("Wind", "sky", "Test_Tag", "north", "far"), tags.map { it.original })
+        assertEquals(TagSuggestion("Test_Tag", "北方", "北"), tags[2])
+        assertTrue(tagSuggestions(entries, Site.R34, ZH, " ").isEmpty())
+        val many = (10..20).map { Entry(key.copy(canonical = "$it"), builtIn = "North  ${it}x") }
+        assertEquals(8, tagSuggestions(many, Site.R34, ZH, "NORTH  1").size)
+    }
+
+    @Test fun onlyExactRuleTagsOpenCollectionsAndCancellationNeverSubmits() = kotlinx.coroutines.runBlocking {
+        val hit = DiscoveryItem("1", "North   Star", "/tags/1/", "tag")
+        val original = "north_star"
+        assertEquals(hit, resolveLocalTag(Site.R34, original) {
+            listOf(hit.copy(kind = "model"), hit.copy(title = "North Star Two"), hit)
+        })
+        assertNull(resolveLocalTag(Site.R34, original) { listOf(hit.copy(title = "North")) })
+        assertNull(resolveLocalTag(Site.R34, original) { error("offline") })
+        assertNull(resolveLocalTag(Site.HANIME, original) { throw AssertionError("Unexpected cross-site lookup") })
+        try {
+            resolveLocalTag(Site.R34, original) { throw kotlinx.coroutines.CancellationException() }
+            fail("Cancelled lookup fell back to search")
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            // Expected when the search has been replaced.
+        }
+    }
+
+    @Test fun titleMatchesRankByAliasThenSourceAndPreserveWinningRoute() {
+        fun entry(id: String, api: String, user: String? = null) = Entry(Term(RULE, ZH, "title", id),
+            learned = Layer(api, "Original $id", slug = "source-$id"),
+            user = user?.let { Layer(it, "Edited $id", slug = "edited-$id") })
+        val entries = listOf(entry("1", "The North"), entry("2", "North star"),
+            entry("3", "NORTH", "North wind"), entry("4", "North", " North "), entry("5", "Sky", "North shore"))
+        val results = titleSuggestions(entries, Site.R34, ZH, " north ")
+        assertEquals(listOf("4", "3", "5", "2", "1"), results.map { it.video.id })
+        assertEquals("Edited 4", results.first().video.title)
+        assertEquals("NORTH", results[1].translation)
+        assertEquals("/video/3/source-3/", detailUrl(results[1].video).encodedPath)
+        assertEquals("/video/4/edited-4/", detailUrl(results.first().video).encodedPath)
+        assertTrue(titleSuggestions(entries, Site.R34, ZH, "  ").isEmpty())
+    }
+
+    @Test fun titlesStayWithinSiteLanguageAndLimitAndSkipMissingRoutes() {
+        val term = Term(HANIME, ZH, "title", "55")
+        val layer = Layer("北方", "", slug = "watch?v=55")
+        val entries = listOf(Entry(term, user = layer), Entry(term.copy(target = "ja"), user = layer),
+            Entry(term.copy(kind = "tag"), learned = layer), Entry(term.copy(canonical = "56"), user = layer.copy(slug = null)))
+        val hit = titleSuggestions(entries, Site.HANIME, ZH, "北").single()
+        assertEquals("55", hit.video.title)
+        assertEquals("${Site.HANIME.base}/watch?v=55", hit.video.url)
+        assertTrue(titleSuggestions(entries, Site.R34, ZH, "北").isEmpty())
+        assertTrue(titleSuggestions(entries, Site.HANIME, "en", "北").isEmpty())
+        val rows = (10..20).reversed().map { Entry(term.copy(site = RULE, canonical = "$it"), user = layer.copy(slug = "item")) }
+        assertEquals((10..17).map { "$it" }, titleSuggestions(rows, Site.R34, ZH, "北").map { it.video.id })
+        assertTrue(titleSuggestions(listOf(Entry(term.copy(site = RULE), user = layer.copy(slug = "%2E."))),
+            Site.R34, ZH, "北").isEmpty())
+    }
+
+    @Test fun providerAutoScrollUsesOnlyEdgesAndCapsSpeedOutsideViewport() {
+        assertEquals(0f, providerEdgeSpeed(50f, 100, 20f), 0f)
+        assertEquals(0f, providerEdgeSpeed(80f, 100, 20f), 0f)
+        assertEquals(-.5f, providerEdgeSpeed(10f, 100, 20f), .001f)
+        assertEquals(.5f, providerEdgeSpeed(90f, 100, 20f), .001f)
+        assertEquals(-1f, providerEdgeSpeed(-40f, 100, 20f), 0f)
+        assertEquals(1f, providerEdgeSpeed(130f, 100, 20f), 0f)
+        assertEquals(0f, providerEdgeSpeed(10f, 20, 56f), 0f)
+        assertEquals(0f, providerEdgeSpeed(0f, 0, 56f), 0f)
+    }
+
+    @Test fun providerDragCrossesEachNeighborAtItsOwnMidpoint() {
+        val heights = intArrayOf(80, 120, 60)
+        assertEquals(0, providerDestination(heights, 0, 59f))
+        assertEquals(1, providerDestination(heights, 0, 60f))
+        assertEquals(1, providerDestination(heights, 0, 149f))
+        assertEquals(2, providerDestination(heights, 0, 150f))
+        assertEquals(1, providerDestination(heights, 2, -159f))
+        assertEquals(0, providerDestination(heights, 2, -160f))
+    }
+
+    @Test fun providerDragStaysWithinMeasuredRows() {
+        val heights = intArrayOf(72, 84, 0, 80)
+        assertEquals(-1, providerDestination(heights, -1, 20f))
+        assertEquals(1, providerDestination(heights, 1, 0f))
+        assertEquals(1, providerDestination(heights, 0, 1000f))
+        assertEquals(0, providerDestination(heights, 1, -1000f))
+        assertEquals(3, providerDestination(heights, 3, 1000f))
+    }
+
+    @Test fun normalizeAndRenderWithoutLosingIdenticalResults() {
+        assertEquals(key.canonical, normalize("  Test__  TAG "))
+        assertEquals("原文 | 原文", display("原文", "原文", "bilingual"))
+        assertEquals("Test", display("Test", "测试", "originalOnly"))
+        assertEquals("测试", display("Test", "测试", "chineseOnly"))
+        assertEquals("Test", display("Test", null, "chineseOnly"))
+        assertEquals("ja", inferLanguage("日本語です"))
+        assertEquals("ko", inferLanguage("한글"))
+        assertEquals(ZH, inferLanguage("中文"))
+    }
+
+    @Test fun preserveLayerPrecedenceAndLanguageBoundaries() {
+        val item = Entry(key, "内置", api, user)
+        assertEquals("用户", item.effective())
+        assertEquals("内置", item.copy(user = null).effective())
+        assertEquals("在线", item.copy(user = null, learned = api.copy(protected = true)).effective())
+        assertEquals("在线", item.copy(user = null, builtIn = null).effective())
+        assertNotEquals(key, key.copy(target = "ja"))
+        assertNotEquals(key, key.copy(site = HANIME))
+        assertNotEquals(key, key.copy(kind = "category"))
+    }
+
+    @Test fun titleChangesInvalidateOnlyRuleTitles() {
+        val title = Entry(key.copy(kind = "title", canonical = "123"), learned = api)
+        assertNull(title.effective("Changed"))
+        assertEquals("在线", title.effective("TEST TAG"))
+        assertEquals("在线", title.copy(term = title.term.copy(site = HANIME)).effective("Changed"))
+    }
+
+    @Test fun mergeIgnoresExternalBuiltInsAndOnlyReplacesPresentLayers() {
+        val local = Entry(key, "内置", user = user)
+        val incoming = Entry(key, "外部", api, user.copy(value = "另一条"))
+        assertEquals(local.copy(learned = api), local.merge(incoming, replace = false))
+        assertEquals(incoming.copy(builtIn = "内置"), local.merge(incoming, replace = true))
+        assertEquals(user, local.merge(incoming.copy(user = null), true).user)
+        assertNull(Entry(key).merge(incoming, true).builtIn)
+    }
+
+    @Test fun archiveRoundTripPreservesMetadataAndLegacyFormat() {
+        val row = Entry(key, "内置", api.copy(protected = true), user)
+        val bytes = ByteArrayOutputStream()
+        CatalogArchive.write(listOf(row), bytes, "1.0")
+        val root = JSONObject(bytes.toString("UTF-8"))
+        assertEquals(2, root.getInt("schemaVersion"))
+        assertEquals(listOf(row), CatalogArchive.parse(bytes.toByteArray().inputStream()))
+        val legacy = root.put("schemaVersion", 1)
+        val item = legacy.getJSONArray("entries").getJSONObject(0)
+        item.remove("siteId"); item.remove("targetLanguage"); item.remove("sourceLanguage")
+        val decoded = CatalogArchive.parse(legacy.toString().byteInputStream()).single()
+        assertEquals(key, decoded.term)
+        assertEquals("en", decoded.user?.language)
+    }
+
+    @Test fun invalidArchivesAreRejectedBeforeImport() {
+        val item = JSONObject().put("kind", "tag").put("canonicalName", "tag").put("sourceText", "Tag")
+            .put("targetLanguage", "fr")
+        val root = JSONObject().put("format", "flule34-translation-catalog").put("schemaVersion", 2)
+            .put("entries", JSONArray().put(item))
+        fun invalid() { assertThrows(Exception::class.java) { CatalogArchive.parse(root.toString().byteInputStream()) } }
+        invalid()
+        item.put("targetLanguage", ZH).put("siteId", "invalid\u0000key")
+        invalid()
+        item.put("siteId", RULE).put("canonicalName", "x".repeat(1001))
+        invalid()
+        item.put("canonicalName", "tag"); root.put("schemaVersion", 3)
+        invalid()
+        assertThrows(IllegalArgumentException::class.java) { CatalogArchive.parse(ByteArray(10 * 1024 * 1024 + 1).inputStream()) }
+    }
+
+    @Test fun providerUrlsAndCredentialScope() {
+        val p = Provider(model = "sample")
+        assertEquals("https://api.deepseek.com/chat/completions", p.url())
+        assertEquals("https://api.deepseek.com/models", Provider(protocol = Protocol.anthropicMessages).url(true))
+        assertEquals("https://api.deepseek.com/anthropic/v1/messages", Provider(protocol = Protocol.anthropicMessages).url())
+        assertEquals("https://api-free.deepl.com/v2/translate", Provider(protocol = Protocol.deepL).url())
+        assertEquals("https://api.mymemory.translated.net/get", Provider(protocol = Protocol.myMemory).url())
+        assertNotEquals(p.scope, p.copy(protocol = Protocol.openAiResponses).scope)
+        assertNotEquals(p.scope, p.copy(baseUrl = "https://example.com").scope)
+        assertEquals(p.scope, p.copy(baseUrl = p.baseUrl + "/").scope)
+        assertThrows(IllegalArgumentException::class.java) { p.copy(baseUrl = "http://example.com").url() }
+        assertFalse(p.json().has("apiKey"))
+    }
+
+    @Test fun removeFormattingAndAvoidPersistingCommentary() {
+        assertEquals("测试", cleanAnswer("```text\n测试\n```", "Test"))
+        assertEquals("测试", cleanAnswer(JSONObject().put("translation", "测试").toString(), "Test"))
+        assertEquals("Test", cleanAnswer("Already in English.\n\nTest", "Test"))
+        assertThrows(IllegalArgumentException::class.java) { cleanAnswer("The translation is Test", "测试") }
+    }
+}

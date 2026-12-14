@@ -1,0 +1,250 @@
+package com.hanestl.flule34.account
+
+import com.hanestl.flule34.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+
+internal data class Profile(val id: String, val name: String, val avatar: String = "",
+    val verified: Boolean = false, val subscribers: String = "", val stats: List<String> = emptyList(),
+    val subscriberCount: Long? = null)
+internal class ProfileEdit(val name: String, val email: String) {
+    val valid get() = name.isNotBlank() && name.length <= 100 && email.isNotBlank()
+    fun fields() = mapOf("_method" to "patch", "type" to "profile", "name" to name.trim(), "email" to email.trim())
+}
+
+internal data class CollectionItem(val id: String, val name: String, val path: String, val image: String = "",
+                               val videoCount: Int? = null)
+internal data class PlaylistForm(val title: String = "", val description: String = "", val privateList: Boolean = false)
+internal data class Comment(
+    val id: String, val author: String, val text: String, val date: String, val avatar: String,
+    val replies: Int = 0, val type: String = "comment", val likes: Int = 0,
+    val liked: Boolean = false, val disliked: Boolean = false, val count: Int = 0, val sum: Int = 0,
+)
+internal data class FollowTarget(val type: String, val id: String, val name: String, val path: String)
+internal data class Actions(
+    val favorite: Boolean = false, val liked: Boolean = false, val disliked: Boolean = false,
+    val likes: Int = 0, val dislikes: Int = 0, val playlists: Set<String> = emptySet(),
+    val targets: List<FollowTarget> = emptyList(), val subscribed: Boolean = false,
+    val comments: List<Comment> = emptyList(),
+)
+
+internal fun Element.valueFor(name: String) = selectFirst("[name=$name], input#$name")?.attr("value").orEmpty().trim()
+private fun Element.flag(name: String) = valueFor(name).let { it == "1" || it.equals("true", true) }
+
+internal fun Actions.collectionTarget(item: com.hanestl.flule34.network.DiscoveryItem): FollowTarget? {
+    if (item.kind !in setOf("category", "model") || item.id.toLongOrNull()?.let { it > 0 } != true) return null
+    return targets.singleOrNull { it.type == item.kind && it.id == item.id && it.path == item.path }
+}
+
+internal suspend fun collectionFollowed(path: String, load: suspend (Int) -> List<CollectionItem>): Boolean? =
+    collectionStatuses(setOf(path), load)[path]
+
+internal suspend fun collectionStatuses(
+    paths: Set<String>, load: suspend (Int) -> List<CollectionItem>,
+): Map<String, Boolean> {
+    val seen = mutableSetOf<String>()
+    val matches = mutableMapOf<String, Boolean>()
+    if (paths.isEmpty()) return matches
+    for (page in 1..20) {
+        val rows = load(page)
+        if (rows.isEmpty()) return paths.associateWith { it in matches }
+        val previous = seen.size
+        for (row in rows) {
+            if (row.path.isBlank()) continue
+            seen.add(row.path)
+            if (row.path in paths) matches[row.path] = true
+        }
+        // A repeated page or the page limit does not establish absence.
+        if (matches.size == paths.size || seen.size == previous) break
+    }
+    return matches
+}
+private fun Element.number(name: String) = valueFor(name).replace(",", "").toIntOrNull() ?: 0
+private fun Element.label(selector: String) = selectFirst(selector)?.text().orEmpty().trim()
+private fun Element.image(selector: String = "img"): String {
+    val image = selectFirst(selector) ?: return ""
+    return image.absUrl("data-src").ifEmpty { image.absUrl("src") }
+}
+
+internal object AccountParser {
+    private val rUser = Regex("""\buserId['"]?\s*:\s*['"]?(\d+)""", RegexOption.IGNORE_CASE)
+    private val member = Regex("/members/([0-9]+)")
+    private val listPath = Regex("^/(?:my/)?playlists/([0-9]+)(?:/[^/]+)?/?$")
+    private val subscriptionPath = Regex("^/(categories|models|members|playlists|channels)/.+")
+
+    fun profileEdit(doc: Document, id: String): ProfileEdit? {
+        if (!id.matches(Regex("[0-9]+"))) return null
+        val form = doc.select("form").singleOrNull {
+            it.selectFirst("input[name=name]") != null && it.selectFirst("input[name=email]") != null &&
+                it.valueFor("type") in setOf("", "profile")
+        } ?: return null
+        val action = form.attr("action").trim()
+        if (action.isNotEmpty() && action.trimEnd('/') !in setOf("/user/$id", "${Site.HANIME.base}/user/$id")) return null
+        val account = doc.selectFirst("#user-modal-trigger")?.attr("href")
+        if (account != null && account.trimEnd('/').substringAfterLast('/') != id) return null
+        return ProfileEdit(form.valueFor("name"), form.valueFor("email"))
+    }
+
+    fun profile(site: Site, doc: Document): Profile? {
+        if (site == Site.HANIME) {
+            val href = doc.selectFirst("#user-modal-trigger")?.attr("href") ?: return null
+            val id = Regex("/user/([0-9]+)").find(href)?.groupValues?.get(1) ?: return null
+            val name = doc.label("#user-modal-name").ifEmpty { return null }
+            return Profile(id, name, doc.image("#user-modal-dp-wrapper img"))
+        }
+        val id = rUser.find(doc.data())?.groupValues?.get(1)?.takeUnless { it == "0" } ?: return null
+        return Profile(id, id)
+    }
+
+    private val subscriberLabel = Regex("""(?<![0-9,.-])([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\s*位(?:订阅者|訂閱者)""")
+
+    fun hanimeSubscribers(doc: Document): Long? {
+        val match = subscriberLabel.find(doc.body().text()) ?: return null
+        return match.groupValues[1].replace(",", "").toLongOrNull()
+    }
+
+    fun memberProfile(doc: Document, id: String) = Profile(
+        id, doc.label("#rdp-name, .ma-hero__id h1, .channel_logo h2.title").ifEmpty { id },
+        doc.image(".ma-av img, .channel_logo .avatar img"),
+        verified = doc.selectFirst(".ma-hero .ma-verified, .channel_logo .verified-status") != null,
+        subscribers = doc.label("[data-rdp-subs-count], .channel_logo .subscribers_count"),
+        stats = doc.select(".ma-stats .ma-stat, .box_information li").mapNotNull { row ->
+            val label = row.label("span")
+            val value = row.label("b").ifBlank { row.text().removePrefix(label).trim() }
+            if (label.isBlank() || value.isBlank()) null else "$label：$value"
+        }.take(6),
+    )
+
+    fun comments(site: Site, doc: Document): List<Comment> {
+        if (site == Site.R34) {
+            return doc.select("#video_comments_video_comments_items .item.row[data-comment-id]").mapNotNull { row ->
+                val info = row.selectFirst(".comment-info") ?: return@mapNotNull null
+                val text = info.label(".coment-text, .comment-text").ifEmpty { return@mapNotNull null }
+                Comment(row.attr("data-comment-id"), info.label(".inner a"), text,
+                    info.label(".date span"), row.image(".user-logo img"))
+            }
+        }
+        // Repeated IDs are normal here. Only bind an action form to its own preceding message.
+        return doc.select(".report-btn-wrapper").mapNotNull { info ->
+            val texts = info.select(".comment-index-text")
+            val text = texts.getOrNull(1)?.text()?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val date = texts[0].label("span")
+            val name = texts[0].text().removeSuffix(date).trim()
+            val report = info.selectFirst("[data-reportable-id]")
+            val reply = info.parent()?.id()?.startsWith("reply-start-") == true
+            val form = info.nextElementSibling()?.takeUnless { it.hasClass("report-btn-wrapper") } ?: info
+            val expand = form.selectFirst(".load-replies-btn")
+            val id = form.valueFor("foreign_id").ifEmpty { expand?.attr("data-commentid").orEmpty() }
+                .ifEmpty { report?.attr("data-reportable-id").orEmpty() }
+            val replies = Regex("[0-9]+").find(expand?.text().orEmpty())?.value?.toIntOrNull() ?: 0
+            val sum = form.number("comment-likes-sum")
+            val likes = form.select("span").firstNotNullOfOrNull { it.text().replace(",", "").toIntOrNull() } ?: sum
+            Comment(id, name, text, date, info.image().ifEmpty { info.previousElementSibling()?.image().orEmpty() },
+                replies, if (reply || report?.attr("data-reportable-type") == "reply") "reply" else "comment",
+                likes, form.flag("like-comment-status"), form.flag("unlike-comment-status"),
+                form.number("comment-likes-count"), sum)
+        }
+    }
+
+    private val videoTotal = Regex("""([0-9][0-9,]*)\s*videos?\b""", RegexOption.IGNORE_CASE)
+    private val compactTotal = Regex("""([0-9][0-9,]*(?:[.][0-9]+)?)\s*([km]?)""", RegexOption.IGNORE_CASE)
+
+    private fun playlistCount(card: Element): Int? {
+        // Inline titles may end with digits directly adjacent to the count.
+        val metadata = card.clone()
+        metadata.select(".thumb_title, .playlist-title, .title, .headline, .ma-v__t").remove()
+        videoTotal.find(metadata.text())?.let { return it.groupValues[1].replace(",", "").toIntOrNull() }
+        val match = compactTotal.matchEntire(card.label(".added")) ?: return null
+        val value = match.groupValues[1].replace(",", "").toDoubleOrNull() ?: return null
+        val scale = when (match.groupValues[2].lowercase()) {
+            "k" -> 1_000
+            "m" -> 1_000_000
+            else -> 1
+        }
+        return (value * scale).takeIf { it <= Int.MAX_VALUE }?.toInt()
+    }
+
+    fun playlists(site: Site, doc: Document): List<CollectionItem> {
+        val result = linkedMapOf<String, CollectionItem>()
+        if (site == Site.HANIME) {
+            for (card in doc.select(".user-tab-item-wrapper")) {
+                val href = card.selectFirst("a[href*=list=]")?.attr("href") ?: continue
+                val id = site.base.toHttpUrl().resolve(href)?.queryParameter("list") ?: continue
+                if (!id.matches(Regex("[a-zA-Z0-9_-]+"))) continue
+                val name = card.label(".title").takeIf { it.isNotBlank() } ?: continue
+                val count = card.label(".stat-item").filter { it.isDigit() }.toIntOrNull()?.takeIf { it > 0 }
+                result[id] = CollectionItem(id, name, "/playlist?list=$id", card.image(), count)
+            }
+        } else {
+            for (link in doc.select("a[href*=/playlists/]")) {
+                val path = site.base.toHttpUrl().resolve(link.attr("href"))?.encodedPath ?: continue
+                val id = listPath.matchEntire(path)?.groupValues?.get(1) ?: continue
+                if (path.trimEnd('/') == "/my/playlists/$id" && id in result) continue
+                val card = link.closest("div.item") ?: link.parent() ?: link
+                val name = card.attr("data-title").ifEmpty { card.label(".thumb_title, .playlist-title, .title, .headline, .ma-v__t") }
+                    .ifEmpty { link.attr("title") }.ifEmpty { link.text() }.ifEmpty { "#$id" }
+                result[id] = CollectionItem(id, name, path.trimEnd('/') + "/", card.image(), playlistCount(card))
+            }
+        }
+        return result.values.toList()
+    }
+
+    fun subscriptions(site: Site, doc: Document): List<CollectionItem> {
+        if (site == Site.HANIME) return doc.select(".subscriptions-nav .subscriptions-artist-card").mapNotNull { card ->
+            val name = card.label(".card-mobile-title").ifEmpty { return@mapNotNull null }
+            CollectionItem(name, name, "", card.image("img:eq(1)").ifEmpty { card.image() })
+        }.distinctBy { it.id }
+        return doc.select("div.item").mapNotNull { card ->
+            val category = card.label(".name")
+            if (category.isNotEmpty() && card.selectFirst("a[href=#]") != null &&
+                card.select("input").any { it.attr("name") == "delete[]" }) {
+                val slug = category.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+                if (slug.isNotBlank()) return@mapNotNull CollectionItem(slug, category, "/categories/$slug/")
+            }
+            for (a in card.select("a[href]")) {
+                val path = site.base.toHttpUrl().resolve(a.attr("href"))?.encodedPath ?: continue
+                if (!subscriptionPath.matches(path)) continue
+                val name = card.attr("data-title").ifBlank { a.attr("title") }
+                    .ifBlank { card.selectFirst("img")?.attr("alt").orEmpty() }
+                    .ifBlank { card.label(".title, .ma-row__t") }.ifBlank { a.text() }
+                if (name.isNotBlank()) return@mapNotNull CollectionItem(path, name, path.trimEnd('/') + "/", card.image())
+            }
+            null
+        }.distinctBy { it.path }
+    }
+
+    fun actions(site: Site, doc: Document): Actions {
+        if (site == Site.HANIME) {
+            val artist = doc.valueFor("subscribe-artist-id")
+            return Actions(
+                doc.selectFirst("#playlist-save-checkbox input[checked], input#save[checked]") != null,
+                doc.flag("like-status"), doc.flag("unlike-status"), doc.number("likes-count"), doc.number("unlikes-count"),
+                doc.select(".playlist-checkbox-wrapper input[checked]").map { it.id().ifEmpty { it.attr("value") } }.toSet(),
+                if (artist.isEmpty()) emptyList() else listOf(FollowTarget("artist", artist, "", "")),
+                doc.flag("subscribe-status"),
+            )
+        }
+        val fav = doc.selectFirst("#tab_video_info a.button_fav, .video-info a.button_fav, .video-holder a.button_fav")
+        val lists = doc.select("li.hidden a[data-fav-type=10][data-playlist-id][href=#add_to_playlist]:not(.delete)")
+            .map { it.attr("data-playlist-id") }.filter { it.toLongOrNull() != null }.toSet()
+        val targets = mutableListOf<FollowTarget>()
+        for (col in doc.select(".col")) {
+            if (!col.label(".label").equals("uploaded by", true)) continue
+            val link = col.selectFirst("a[href*=/members/]") ?: continue
+            val id = member.find(link.attr("href"))?.groupValues?.get(1) ?: continue
+            val name = link.selectFirst("img")?.attr("alt").orEmpty().ifEmpty { link.text() }
+            targets += FollowTarget("user", id, name, "/members/$id/")
+        }
+        for (chip in doc.select(".js-video-vote-chip[data-item-id]")) {
+            val type = chip.attr("data-item-type")
+            if (type != "category" && type != "model") continue
+            val a = chip.selectFirst("a[href]") ?: continue
+            val path = site.base.toHttpUrl().resolve(a.attr("href"))?.encodedPath ?: continue
+            val name = a.label("span").ifEmpty { a.selectFirst("img")?.attr("alt").orEmpty() }.ifEmpty { a.text() }
+            targets += FollowTarget(type, chip.attr("data-item-id"), name, path.trimEnd('/') + "/")
+        }
+        val selected = fav?.hasClass("delete") == true || fav?.text()?.contains("from favorites", true) == true
+        return Actions(favorite = selected, playlists = lists, targets = targets.distinctBy { it.path })
+    }
+}

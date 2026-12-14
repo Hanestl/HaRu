@@ -26,26 +26,29 @@ HaRu 使用两个网站现有的页面、接口与媒体源，在同一个应用
 
 ## 安装
 
-前往 [GitHub Releases](https://github.com/Hanestl/HaRu/releases/latest) 下载最新的 `arm64-v8a` APK，并可使用同一 Release 中的 `SHA256SUMS.txt` 校验完整性。
+前往 [GitHub Releases](https://github.com/Hanestl/HaRu/releases/latest) 下载 `HaRu-X.Y.Z.apk`（`X.Y.Z` 为版本号）。同一个 APK 支持 `arm64-v8a` 和 `x86_64`，可使用同一 Release 中的 `SHA256SUMS.txt` 校验完整性。
 
-HaRu 支持 Android 7.0（API 24）及以上的 ARM64 手机和平板。侧载 APK 时，Android 可能要求允许浏览器或文件管理器“安装未知应用”。
+HaRu 需要 Android 7.0（API 24）或更高版本。侧载 APK 时，Android 可能要求允许浏览器或文件管理器“安装未知应用”。
+
+### 从旧版升级
+
+请在同一台设备上用签名相同、版本更高的正式版直接覆盖安装。**不要先卸载或清除应用数据。** 如果系统提示签名不兼容，请停止安装并核对安装包来源。
+
+原生版沿用旧版数据库，保留本地分类、播放进度和下载记录，并导入兼容的设置。首次打开后可能需要重新登录网站、重新填写翻译服务密钥。独立调试版（`.nativedebug`）不读取正式版数据。
 
 ## 数据与隐私
 
-登录凭据保存在 Android 安全存储中；本地分类、下载记录、播放进度、设置、搜索历史和翻译数据保存在设备上。App 不集成广告、分析或第三方崩溃上报 SDK。
+登录会话由 Android WebView 的 Cookie 维持，应用在私有目录保存账号标识，不直接保存网站密码。本地分类、下载记录、播放进度、设置、搜索历史和翻译数据保存在设备上。App 不集成广告、分析或第三方崩溃上报 SDK。
 
 网站账号数据仍由对应网站管理。详细说明见 [PRIVACY.md](PRIVACY.md)。
 
 ## 本地构建
 
-构建环境为 Flutter 3.50.1、Dart 3.14.0、Temurin JDK 21 和 Android SDK 36。
+Kotlin · Jetpack Compose · JDK 21 · Android SDK 37.1
 
 ```powershell
-flutter pub get
-dart run build_runner build
-flutter analyze --no-pub
-flutter test --no-pub
-flutter build apk --release --split-per-abi --target-platform android-arm64 --no-pub
+cd android
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
 
 Release 签名与发布步骤见 [docs/release.md](docs/release.md)。

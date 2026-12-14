@@ -1,0 +1,26 @@
+<resources>
+    <string name="player_notification">正在播放媒体</string>
+    <string name="player_open">点击返回应用</string>
+    <string name="player_retry">重试</string>
+    <string name="player_no_source">暂无可播放的视频源</string>
+    <string name="player_error">播放失败</string>
+    <string name="player_play">播放</string>
+    <string name="player_pause">暂停</string>
+    <string name="player_lock">锁定控制栏</string>
+    <string name="player_unlock">解锁控制栏</string>
+    <string name="player_loop">单曲循环</string>
+    <string name="player_speed">播放速度</string>
+    <string name="player_quality">清晰度</string>
+    <string name="player_full">全屏</string>
+    <string name="player_exit">退出全屏</string>
+    <string name="player_volume">音量</string>
+    <string name="player_seek">播放进度</string>
+    <string name="player_expand">展开播放器</string>
+    <string name="queue_start">从这里连播</string>
+    <string name="queue_previous">上一个视频</string>
+    <string name="queue_next">下一个视频</string>
+    <string name="queue_order">顺序播放</string>
+    <string name="queue_all">列表循环</string>
+    <string name="queue_load_failed">视频加载失败。</string>
+    <string name="queue_last">已经是播放列表最后一个视频。</string>
+</resources>

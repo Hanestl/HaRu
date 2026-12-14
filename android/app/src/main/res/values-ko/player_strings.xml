@@ -1,0 +1,26 @@
+<resources>
+    <string name="player_notification">미디어 재생 중</string>
+    <string name="player_open">탭하여 앱으로 돌아가기</string>
+    <string name="player_retry">다시 시도</string>
+    <string name="player_no_source">재생할 수 있는 영상이 없습니다</string>
+    <string name="player_error">재생 실패</string>
+    <string name="player_play">재생</string>
+    <string name="player_pause">일시 정지</string>
+    <string name="player_lock">조작 잠금</string>
+    <string name="player_unlock">조작 잠금 해제</string>
+    <string name="player_loop">한 곡 반복</string>
+    <string name="player_speed">재생 속도</string>
+    <string name="player_quality">화질</string>
+    <string name="player_full">전체 화면</string>
+    <string name="player_exit">전체 화면 종료</string>
+    <string name="player_volume">볼륨</string>
+    <string name="player_seek">재생 위치</string>
+    <string name="player_expand">플레이어 펼치기</string>
+    <string name="queue_start">여기부터 연속 재생</string>
+    <string name="queue_previous">이전 동영상</string>
+    <string name="queue_next">다음 동영상</string>
+    <string name="queue_order">순서대로 재생</string>
+    <string name="queue_all">목록 반복</string>
+    <string name="queue_load_failed">동영상을 불러오지 못했습니다.</string>
+    <string name="queue_last">재생목록의 마지막 동영상입니다.</string>
+</resources>

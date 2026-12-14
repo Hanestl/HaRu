@@ -1,0 +1,26 @@
+<resources>
+    <string name="vdetail_intro">概要</string>
+    <string name="vdetail_series">シリーズ動画</string>
+    <string name="vdetail_unnamed">無題のシリーズ</string>
+    <plurals name="vdetail_count">
+        <item quantity="other">全%1$d話</item>
+    </plurals>
+    <string name="vdetail_expand">もっと見る</string>
+    <string name="vdetail_collapse">閉じる</string>
+    <plurals name="vdetail_more">
+        <item quantity="other">残り%1$d件を表示</item>
+    </plurals>
+    <string name="vdetail_related">関連動画</string>
+    <string name="vdetail_uploader">投稿者</string>
+    <string name="vdetail_open_artist">アーティストビデオを開く</string>
+    <string name="vdetail_open_collection">%1$s コレクションを開く</string>
+    <string name="vdetail_uploader_name">アップローダー: %1$s</string>
+    <string name="vdetail_views">%1$s 回視聴</string>
+    <plurals name="vdetail_votes">
+        <item quantity="other">%1$d 票</item>
+    </plurals>
+    <string name="vdetail_local">ローカルライブラリ</string>
+    <string name="uploader_verified">認証済み</string>
+    <string name="uploader_subscribed">登録済み</string>
+    <string name="uploader_empty">この投稿者の公開動画はまだありません。</string>
+</resources>

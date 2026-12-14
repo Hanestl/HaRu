@@ -1,0 +1,23 @@
+<resources>
+    <string name="diag_title">진단 정보</string>
+    <string name="diag_privacy">요약에는 로그, 쿠키, 비밀번호, 이메일 주소, 사용자 ID 또는 기기 식별자가 포함되지 않습니다. 보내기 전에 내용을 확인하세요.</string>
+    <string name="diag_app">앱</string>
+    <string name="diag_package">패키지 이름</string>
+    <string name="diag_build">빌드 유형</string>
+    <string name="diag_device">기기</string>
+    <string name="diag_copy">진단 정보 복사</string>
+    <string name="diag_copied">진단 정보를 복사했습니다.</string>
+    <string name="diag_size">최근 7일: %1$s</string>
+    <string name="diag_export">보고서 및 로그 내보내기</string>
+    <string name="diag_clear">로그 지우기</string>
+    <string name="diag_confirm">기기 진단 로그를 지울까요?</string>
+    <string name="diag_saved">저장했습니다</string>
+    <string name="diag_cleared">로그를 지웠습니다</string>
+    <string name="diag_group">앱 로그</string>
+    <string name="diag_local">로컬 진단 로그</string>
+    <string name="diag_reading">로그 정보 읽는 중…</string>
+    <string name="diag_local_hint">이 기기에만 저장하며 계정 식별자는 기록하지 않습니다.</string>
+    <string name="diag_export_hint">진단 정보와 최근 로그가 포함된 텍스트 파일을 저장합니다.</string>
+    <string name="diag_clear_hint">이 기기의 모든 앱 로그를 삭제합니다.</string>
+    <string name="diag_clear_warning">이 기기의 모든 진단 로그가 삭제됩니다. 이 작업은 취소할 수 없습니다.</string>
+</resources>

@@ -1,112 +1,156 @@
 # HaRu Android 发布流程
 
-## 1. 一次性准备签名密钥
+## 1. 延用正式签名
 
-正式发布必须始终使用同一把私钥。密钥库、密码和 `android/key.properties` 不得提交到 Git，也不要通过聊天、Issue 或构建日志传递。
+正式发布必须使用已有密钥库和别名。不要重新生成密钥，不要提交 `android/key.properties` 或密钥文件。将已授权的签名配置放在本地 `android/key.properties`，其中 `storeFile` 相对 `android/app` 解析。
 
-```powershell
-New-Item -ItemType Directory -Force -Path 'D:\work\HaRu\secure' | Out-Null
-keytool -genkeypair `
-  -keystore 'D:\work\HaRu\secure\HaRu-release.jks' `
-  -alias flule34 `
-  -keyalg RSA `
-  -keysize 4096 `
-  -validity 10000
-```
+公开基准为 GitHub v2.6.2 ARM64 包（版本码 2051），其 APK SHA-256 为 `0ad49cfad0ab9fb954900d4e60b6e5e232e2b37b9f1adda4cfafcb662515a284`。旧开发版 2.7.0 的 ARM64 版本码为 2052。Android 按版本码判断覆盖安装，旧版应用内更新器另按版本名判断更新。
 
-使用项目根目录下本地未跟踪的 `secure\HaRu-release.jks`，再从 `android\key.properties.example` 创建未跟踪的 `android\key.properties`，其中 `storeFile` 指向该密钥库。发布前至少保留两份加密离线备份；丢失私钥后，已安装用户将无法无缝升级到新签名。
+## 2. 本地原生构建
 
-## 2. 本地 Release 构建
+在 Android Studio 中打开 `android`。使用 JDK 21 和 Android SDK 37.1，最低支持 API 24。调试版包名以 `.nativedebug` 结尾。
 
-使用 Flutter 3.50.1 和 Temurin JDK 21。将 `JAVA_HOME` 指向 JDK 21，再执行与 CI 一致的检查。
+使用 AGP 9.5.3（内置 D8 9.5.29）处理 Coil 3.7.0 带入的 Kotlin 2.5.0 标准库。AGP 9.3.1 的 D8 9.3.16 只能读取到 2.4 元数据。以后调整工具链时，先用 `:app:dependencyInsight --configuration releaseRuntimeClasspath --dependency org.jetbrains.kotlin:kotlin-stdlib` 核对解析版本，再在独立 Gradle 用户目录用 `--no-build-cache --info :app:assembleRelease` 验证标准库实际执行了非增量 dexing；仅重新打包不能证明元数据警告已解决。
 
 ```powershell
-& 'D:\Programs\sdks\flutter-3.50.1\bin\dart.bat' format --output=none --set-exit-if-changed lib test tool
-& 'D:\Programs\sdks\flutter-3.50.1\bin\flutter.bat' analyze --no-pub
-& 'D:\Programs\sdks\flutter-3.50.1\bin\flutter.bat' test --no-pub
-& 'D:\Programs\sdks\flutter-3.50.1\bin\dart.bat' run tool\check_sensitive_files.dart
-$cronetDefine = [Convert]::ToBase64String(
-  [Text.Encoding]::UTF8.GetBytes('cronetHttpNoPlay=true')
-)
-Set-Location android
-.\gradlew.bat :app:lintDebug --no-daemon "-Pdart-defines=$cronetDefine"
-Set-Location ..
+cd android
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+.\gradlew.bat :app:connectedDebugAndroidTest
+.\gradlew.bat :app:assembleRelease
 ```
 
-以下示例使用 2.7.0 和构建号 52。每次发布时，从 `pubspec.yaml` 读取版本号和递增后的原始构建号。
-更新版本号时同步 `lib/core/config/app_build_config.dart` 中的 `AppBuildConfig.appUserAgent`。
+CI 在 Android 10（API 29）x86_64 模拟器上运行至少 51 项[离线回归用例](../tool/run_device_ci.sh)，覆盖下载恢复、旧库迁移、播放及部分界面。该脚本专用于临时 Linux 运行器。本地完整设备测试请使用上面的 Gradle 命令和专用测试设备。
+
+SAF 测试使用应用私有目录及受控 DocumentsProvider，模拟权限撤销、空间不足、返回旧 ID、管道短读、未知尺寸和中断恢复。它不代表所有云盘或可移除介质。发布前另用空白测试目录检查实际提供者；对于无法核实的旧文档，不覆盖、不删除，保留本地副本，待恢复授权或更换目录后重试。
+
+正式签名文件仅放在本机 `android/key.properties` 或由 CI 密钥注入，不得提交。缺少签名时不能分发未签名 APK。Gradle 签名产物为 `android/app/build/outputs/apk/release/app-release.apk`，校验通过后以 `HaRu-X.Y.Z.apk` 发布（版本号不带 `v`）。
+
+在 `android` 目录按需运行匿名公开列表检查：
 
 ```powershell
-$flutter = 'D:\Programs\sdks\flutter-3.50.1\bin\flutter.bat'
-$version = '2.7.0'
-$buildNumber = '52'
-$commit = git rev-parse HEAD
-$buildTime = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-
-& $flutter build apk `
-  --release `
-  --split-per-abi `
-  --target-platform android-arm64 `
-  --obfuscate `
-  --dart-define=cronetHttpNoPlay=true `
-  --split-debug-info=build\symbols `
-  --build-name=$version `
-  --build-number=$buildNumber `
-  --dart-define=FLULE34_UPDATE_API_URL=https://api.github.com/repos/Hanestl/HaRu/releases `
-  --dart-define=FLULE34_REPOSITORY_URL=https://github.com/Hanestl/HaRu `
-  --dart-define=FLULE34_FLUTTER_VERSION=3.50.1 `
-  --dart-define=GIT_COMMIT=$commit `
-  --dart-define=BUILD_TIME=$buildTime
+.\gradlew.bat -PharuLiveChecks=true :app:testDebugUnitTest --tests "com.hanestl.flule34.network.LiveFeedTest"
 ```
 
-只输出 `arm64-v8a` APK。项目不再构建或发布 `armeabi-v7a` 与 `x86_64` 版本。
+普通构建不包含这些联网用例。检查读取两站公开首页、各一条公开详情和 `3D` 搜索前两页，要求详情与列表 ID 一致、播放器在默认、移动网络、省流量及最高画质策略下选中的地址均为 HTTPS 且不含用户名和密码，且搜索第二页有新增条目。测试不使用登录状态、不请求媒体文件、不保存页面或播放地址。遇到验证页或网络错误时检查会失败。地址解析通过不代表媒体可播放，也不替代真机登录验收。
 
-## 3. 签名与完整性校验
+另在 `android` 目录显式开启媒体头检查。每站使用匿名首页首条详情的默认 Wi-Fi 选源，向 HTTPS 地址请求前 512 字节，媒体请求只跟随不含用户名和密码的 HTTPS 重定向，只检查 MP4、HLS 或 DASH 文件头，不落盘、不输出媒体地址。服务端忽略 Range 时也仅读取响应前缀。两项测试都必须实际执行，跳过不算通过。文件头可读不代表已解码或完成真机播放。
 
 ```powershell
-$buildTools = Get-ChildItem 'D:\Programs\Android\android-sdk\build-tools' -Directory |
-  Sort-Object Name -Descending |
-  Select-Object -First 1
-
-& (Join-Path $buildTools.FullName 'apksigner.bat') verify `
-  --verbose `
-  --print-certs `
-  'build\app\outputs\flutter-apk\app-arm64-v8a-release.apk'
-
-Get-ChildItem 'build\app\outputs\flutter-apk\*-release.apk' |
-  Get-FileHash -Algorithm SHA256
-
-# 一次检查签名、包名、ABI、ELF 调试 section 和 SHA256
-.\tool\verify_release.ps1
+$previous = $env:HARU_CHECK_MEDIA
+try {
+    $env:HARU_CHECK_MEDIA = "1"
+    .\gradlew.bat -PharuLiveChecks=true :app:testDebugUnitTest --tests "com.hanestl.flule34.network.LiveMediaTest"
+    if ($LASTEXITCODE -ne 0) { throw "媒体头检查未通过" }
+} finally { $env:HARU_CHECK_MEDIA = $previous }
 ```
 
-首次公开发布后，把证书 SHA256 指纹记录在 GitHub Release 说明中。后续版本必须核对指纹完全一致。
-
-## 4. GitHub Actions Secrets
-
-Release 工作流需要以下仓库 Secrets：
-
-- `ANDROID_KEYSTORE_BASE64`：JKS 文件的 Base64 文本；
-- `ANDROID_KEYSTORE_PASSWORD`；
-- `ANDROID_KEY_ALIAS`；
-- `ANDROID_KEY_PASSWORD`。
-
-Windows 生成单行 Base64：
+已安装独立 Debug 和仪器测试包时，可以指定测试设备，额外静音播放 MDN 的 CC0 花卉短片（约 1.1 MB）。仅显式传入 `haruLivePlayback=true` 才会请求该 HTTPS 视频。检查视频轨道、进度、暂停、跳转和恢复，不验证双站媒体或账号。
 
 ```powershell
-[Convert]::ToBase64String(
-  [IO.File]::ReadAllBytes('D:\work\HaRu\secure\HaRu-release.jks')
-) | Set-Clipboard
+$serial = Read-Host "一加测试设备序列号"
+if ([string]::IsNullOrWhiteSpace($serial)) { throw "请指定独立测试设备" }
+$result = adb -s $serial shell am instrument -w -e haruLivePlayback true -e class "com.hanestl.flule34.player.PlaybackServiceTest#playSwitchPauseAndResume" com.hanestl.flule34.nativedebug.test/androidx.test.runner.AndroidJUnitRunner
+$passed = ($LASTEXITCODE -eq 0) -and ($result -like '*HTTPS video: ready, playback, pause, seek and resume passed*') -and ($result -contains 'OK (1 test)')
+$result
+if (-not $passed) { throw "未确认 HTTPS 播放、暂停、跳转和恢复全部通过" }
 ```
 
-推送形如 `v2.7.0` 的已审核标签后，工作流会先校验标签版本与 `pubspec.yaml` 一致，再使用其中显式维护的构建号运行测试、只构建 arm64 APK、生成 SHA256、生成公开仓库构建证明并创建 GitHub Release。每次发布必须递增构建号，确保已安装用户可以覆盖升级。若 `docs/releases/<标签>.md` 存在，工作流会把它作为逐条 Release 说明。符号文件只作为 Actions artifact 保存，不上传到公开 Release。
+仅有 `OK (1 test)` 不能证明联网分支已执行。上面的命令还会检查播放器在跳转后恢复播放才输出的成功标记。若设备停在桌面且测试迟迟没有输出，请先确认设备控制权，再将独立调试包切回前台，不要重复启动测试。
 
-## 5. 发布前验收
+### 双站离屏解码
 
-1. `dart format`、`flutter analyze` 和全部测试通过；
-2. Drift 生成文件与仓库一致；
-3. arm64 Release APK 通过 `apksigner verify`，且包内只含 `arm64-v8a` 原生库；
-4. 在 Android 10、12、14、16 至少各完成一次安装/升级、登录、播放、公共目录下载和退出回归；
-5. 从旧版本覆盖安装后数据库迁移成功，账号数据没有串用；
-6. 更新页指向当前仓库，Release APK、SHA256、版本号和签名指纹一致；
-7. 检查 Release 中不包含密钥库、`key.properties`、Cookie、真实账号或符号文件。
+仅在允许访问双站公开媒体的 Android 8 以上独立调试设备上按需执行，建议使用 Wi-Fi。测试会产生真实流量，使用不带 Cookie 的独立客户端，不显示画面、不启用音轨、不保存媒体或播放历史。每站按默认 Wi-Fi 画质选源，用 Media3 离屏输出首帧并检查进度及暂停，不验证登录、可见画面或后台服务。
+
+```powershell
+$serial = Read-Host "一加测试设备序列号"
+if ([string]::IsNullOrWhiteSpace($serial)) { throw "请指定独立测试设备" }
+$result = adb -s $serial shell am instrument -w -e haruSiteDecode true -e class com.hanestl.flule34.player.SiteDecodeTest com.hanestl.flule34.nativedebug.test/androidx.test.runner.AndroidJUnitRunner
+$exitCode = $LASTEXITCODE
+$result
+if ($exitCode -ne 0 -or $result -notcontains "OK (2 tests)") { throw "双站解码未通过" }
+foreach ($site in "R34", "HANIME") {
+    if (-not ($result -like "*${site}: offscreen frame, progress and pause passed*")) { throw "缺少解码证据：$site" }
+}
+```
+
+如需排查一加上 Hanime 首页握手中断，可在上面的 `am instrument` 命令中额外传入 `-e haruCompareHttps true`。仅当匿名首页出现 `SSLHandshakeException` 时，测试才用系统 `HttpsURLConnection` 对同一首页做一次对照，不跟随跳转、不解析响应正文、不修改证书校验；存在全局 Cookie 处理器时跳过。失败信息中的 `Android HTTPS` 只报告 HTTP 状态码、异常类型或跳过原因，不代表视频解码通过。
+
+### 一加相册外部播放
+
+仅在安装了一加相册（`com.oneplus.gallery.VideoPlayerActivity`）的 Android 10 及以上独立测试机上运行。保持屏幕解锁，测试期间不要切换应用。用例将测试包中的 10 秒无声红蓝短片临时写入 `Download/Flule34/`，调用下载列表使用的只读播放 Intent，指定交给一加相册。只在该相册位于前台时采样画面颜色，不保存截图。测试结束时关闭播放器并删除本次创建的媒体记录。此项不验证系统应用选择器或其他播放器。
+
+```powershell
+$serial = Read-Host "一加测试设备序列号"
+if ([string]::IsNullOrWhiteSpace($serial)) { throw "请指定独立测试设备" }
+$result = adb -s $serial shell am instrument -w -e haruExternalPlayback true -e class com.hanestl.flule34.downloads.ExternalPlaybackTest com.hanestl.flule34.nativedebug.test/androidx.test.runner.AndroidJUnitRunner
+$passed = ($LASTEXITCODE -eq 0) -and ($result -like "*OnePlus Gallery: read-only handoff, red to blue and cleanup passed*") -and ($result -contains "OK (1 test)")
+$result
+if (-not $passed) { throw "未确认一加相册播放和测试文件清理均成功" }
+```
+
+### 订阅排序跨进程恢复
+
+安装同一次构建的独立 Debug 和仪器测试包后，在 5 分钟缓存有效期内连续运行两阶段。第一阶段写入两条合成时间戳，第二阶段在新进程中切到“最近更新”，检查排序反转且未调用订阅详情查询。普通测试默认在同一进程中运行，不覆盖这项验收。
+
+```powershell
+$serial = Read-Host "一加测试设备序列号"
+if ([string]::IsNullOrWhiteSpace($serial)) { throw "请指定独立测试设备" }
+$runner = "com.hanestl.flule34.nativedebug.test/androidx.test.runner.AndroidJUnitRunner"
+$case = "com.hanestl.flule34.NativeUiTest#subscriptionSortRestoresWithoutFetching"
+foreach ($phase in "seed", "restore") {
+    $result = adb -s $serial shell am instrument -w -e haruCachePhase $phase -e class $case $runner
+    $exitCode = $LASTEXITCODE
+    $result
+    if ($exitCode -ne 0 -or $result -notcontains "OK (1 test)") { throw "测试失败：$phase" }
+    $log = $result -join "`n"
+    if ($phase -eq "seed") {
+        if ($log -notmatch 'Cache seed: writer=([1-9][0-9]*)\b') { throw "没有写入进程号" }
+        $writer = $Matches[1]
+    } else {
+        if ($log -notmatch 'Cache restore: writer=([1-9][0-9]*) reader=([1-9][0-9]*) requests=0\b') { throw "没有恢复证据" }
+        if ($Matches[1] -ne $writer -or $Matches[2] -eq $writer) { throw "进程号不符合预期" }
+    }
+}
+```
+
+## 3. 升级与发布
+
+在仓库根目录执行 `pwsh -NoProfile -File tool/verify_native_apk.ps1 -Apk android/app/build/outputs/apk/debug/app-debug.apk` 可单独检查双架构（仅 `arm64-v8a` 和 `x86_64`）、原生组件、必需资源、Flutter 残留及升级演练入口。调试 CI 和正式升级校验共用这一步。内容检查不验证签名，不能作为发布凭据。
+
+- 修改 `android/app/build.gradle.kts` 的 versionName 和 versionCode。versionCode 必须大于已发布 arm64 拆分包中的实际值，不能直接使用旧工程的原始构建号。
+- 在仓库根目录执行 `pwsh -File tool/verify_release.ps1`。发布工作流同样执行 `tool/verify_upgrade.ps1`，验证包名、版本、最低系统、目标 SDK（至少 36）、架构及公开签名指纹。拒绝仅供测试的安装包和限制最高系统版本的应用，权限本身的版本限制不受影响。该检查只保证超过旧框架基线，后续发布还要对比上一版的版本码和版本名。
+- 本地和 CI 均要求 Gradle 的 `output-metadata.json` 只声明一个 `app-release.apk`，且包名、版本名和版本码与 APK 一致。未签名构建后残留的旧包不会通过该检查。缺少 NDK 时仅跳过额外的 ELF 符号检查，仍须验证签名。
+- 在专用设备上用合成数据测试签名覆盖安装，不在用户设备上卸载正式版。
+- 复核双站验证、离线下载、后台播放和四语言。独立调试包通过不代表签名升级通过。
+- 经审核后推送与版本名一致的 `vX.Y.Z` 标签。工作流只发布一个双架构 APK `HaRu-X.Y.Z.apk`，并生成 `SHA256SUMS.txt` 及公开仓库构建证明。
+
+旧版 v2.6.2 更新器在找不到架构名和 `universal` 时会选择首个 APK，因此同一 Release 不要混放其他 APK。原生更新器优先选择通用文件名，仅在首选 ABI 为 `arm64-v8a` 时兼容旧名 `HaRu-X.Y.Z-arm64-v8a.apk`。若使用只识别旧名的原生开发版，请从 Release 页面手动下载并覆盖安装。
+
+## 4. 隔离覆盖升级演练
+
+仅用于空白测试设备，要求设备此前没有安装 `com.hanestl.flule34.upgradecheck`。演练使用调试证书，不能证明正式签名兼容。先确认 adb 只有一台授权测试设备，不要替换正式版包名。
+
+在 `android` 目录中依次执行：
+
+```powershell
+.\gradlew.bat -PharuUpgradeProbe=seed :app:assembleDebug
+.\gradlew.bat -PharuUpgradeProbe=verify :app:assembleDebug
+adb install app/build/probe-seed/outputs/apk/debug/app-debug.apk
+adb shell am start -W -n com.hanestl.flule34.upgradecheck/com.hanestl.flule34.UpgradeProbeActivity
+```
+
+确认界面显示 `SEEDED` 后再覆盖安装，中途不清空数据、不卸载。
+
+```powershell
+adb install -r app/build/probe-verify/outputs/apk/debug/app-debug.apk
+adb shell am start -W -n com.hanestl.flule34.upgradecheck/com.hanestl.flule34.UpgradeProbeActivity
+```
+
+`PASS` 表示原生应用启动后读取了合成的 SQLite v1 和 DataStore 样本，数据库已升级到 v14，两条播放进度、下载记录、语言、下载清晰度和外键检查通过。此演练不含真实登录状态或下载文件。默认构建不注册演练入口。
+
+### 真实 Flutter 插件覆盖升级（独立手工验收）
+
+1. 从旧 Flutter 工作树复制源码、资源、锁文件和构建脚本到忽略目录，排除密钥与本机配置。使用原工程记录的 Flutter SDK。在两份临时工程中设置相同、设备上未占用的 applicationId 和同一调试签名，保留原 namespace；核对最终 APK 的包名、证书、Activity 和版本码。
+2. 在 Flutter 2.7.0 的临时入口调用 `AppDatabase.defaults()`、`DriftLocalLibraryRepository`、`PlaybackRepository` 和 `SharedPreferencesAppSettingsStore` 写入双站同 ID、分账号搜索、覆盖翻译、分类关联、播放进度、下载记录与私有测试文件，并设置非默认排序、清晰度及显式 false。强停后用 Flutter 再次读取并对比，不能用手写 SQL 替代这一步。
+3. 停止旧进程，不卸载、不清数据，用 `adb -s <serial> install -r <native-debug.apk>` 覆盖安装版本码更高的原生验证包。经 `HaruApp` 初始化及队列恢复后，同时核对 v14 行数、外键、业务层读数和文件内容；未完成旧任务应暂停而非自动重新下载。
+4. 修改原生语言和自动播放设置，冷启动检查新值保留、数据未重复。只清理本次创建的测试包。此验证使用真实插件与测试数据，不代表生产账号或所有历史库版本。

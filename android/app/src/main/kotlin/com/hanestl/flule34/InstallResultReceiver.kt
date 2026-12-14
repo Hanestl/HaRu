@@ -8,10 +8,10 @@ import android.util.Log
 import androidx.core.content.IntentCompat
 
 /**
- * 接收 PackageInstaller 会话的安装结果，并转发给 Flutter 侧展示失败原因。
+ * 接收 PackageInstaller 会话的安装结果。
  *
  * `STATUS_PENDING_USER_ACTION` 表示系统需要用户确认安装：本接收器负责拉起
- * 系统安装确认页；其余状态（取消、签名冲突、存储不足等）转发给 Flutter。
+ * 系统安装确认页；其余状态（取消、签名冲突、存储不足等）通知更新界面。
  * 安装成功时本应用进程会被系统终止，因此成功状态一般不会回调到这里。
  */
 class InstallResultReceiver : BroadcastReceiver() {
@@ -51,7 +51,7 @@ class InstallResultReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        /** 由 MainActivity 在 configureFlutterEngine 中绑定，onDestroy 时解绑。 */
+        /** 仅由当前更新界面绑定。 */
         @Volatile
         var listener: ((Int, String?) -> Unit)? = null
     }

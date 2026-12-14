@@ -1,0 +1,23 @@
+<resources>
+    <string name="diag_title">诊断信息</string>
+    <string name="diag_privacy">摘要不含日志、Cookie、密码、邮箱、用户 ID 或设备标识符。发送前请自行检查。</string>
+    <string name="diag_app">应用</string>
+    <string name="diag_package">包名</string>
+    <string name="diag_build">构建模式</string>
+    <string name="diag_device">设备</string>
+    <string name="diag_copy">复制诊断信息</string>
+    <string name="diag_copied">诊断信息已复制。</string>
+    <string name="diag_size">最近 7 天：%1$s</string>
+    <string name="diag_export">导出报告与日志</string>
+    <string name="diag_clear">清空日志</string>
+    <string name="diag_confirm">清空本机诊断日志？</string>
+    <string name="diag_saved">报告已保存</string>
+    <string name="diag_cleared">日志已清空</string>
+    <string name="diag_group">应用日志</string>
+    <string name="diag_local">本地诊断日志</string>
+    <string name="diag_reading">正在读取日志信息…</string>
+    <string name="diag_local_hint">仅保存在本机，不记录账号标识。</string>
+    <string name="diag_export_hint">生成包含诊断信息和最近日志的文本文件。</string>
+    <string name="diag_clear_hint">删除这台设备上的全部应用日志。</string>
+    <string name="diag_clear_warning">将删除这台设备上的全部诊断日志，此操作无法撤销。</string>
+</resources>

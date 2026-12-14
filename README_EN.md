@@ -26,26 +26,29 @@ HaRu uses the existing pages, endpoints, and media sources of both websites to p
 
 ## Installation
 
-Download the latest `arm64-v8a` APK from [GitHub Releases](https://github.com/Hanestl/HaRu/releases/latest). Use `SHA256SUMS.txt` from the same release to verify the file.
+Download `HaRu-X.Y.Z.apk` from [GitHub Releases](https://github.com/Hanestl/HaRu/releases/latest), where `X.Y.Z` is the version number. The same APK supports `arm64-v8a` and `x86_64`. Use `SHA256SUMS.txt` from the same release to verify the file.
 
-HaRu supports ARM64 phones and tablets running Android 7.0 (API 24) or later. Android may ask you to allow your browser or file manager to install unknown apps.
+HaRu requires Android 7.0 (API 24) or later. Android may ask you to allow your browser or file manager to install unknown apps.
+
+### Upgrading from an older version
+
+Install a newer official release with the same signing certificate over the existing app on the same device. **Do not uninstall the app or clear its data first.** If Android reports a signature mismatch, stop and check the source of the APK.
+
+The native app reuses the existing database for local collections, playback progress, and download records, and imports compatible settings. You may need to sign in again and re-enter your translation service API key. The separate debug build (`.nativedebug`) does not read release app data.
 
 ## Data and privacy
 
-Credentials are stored in Android secure storage. Local collections, download records, playback progress, settings, search history, and translations remain on the device. The app includes no advertising, analytics, or third-party crash-reporting SDKs.
+Android WebView cookies maintain website sessions. HaRu stores account IDs in private app storage and does not store website passwords directly. Local collections, download records, playback progress, settings, search history, and translations remain on the device. The app includes no advertising, analytics, or third-party crash-reporting SDKs.
 
 Website account data remains under the control of each website. See [PRIVACY.md](PRIVACY.md) for details.
 
 ## Local build
 
-Build with Flutter 3.50.1, Dart 3.14.0, Temurin JDK 21, and Android SDK 36.
+Kotlin · Jetpack Compose · JDK 21 · Android SDK 37.1
 
 ```powershell
-flutter pub get
-dart run build_runner build
-flutter analyze --no-pub
-flutter test --no-pub
-flutter build apk --release --split-per-abi --target-platform android-arm64 --no-pub
+cd android
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
 
 Release signing and publishing are documented in [docs/release.md](docs/release.md).

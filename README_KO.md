@@ -26,26 +26,29 @@ HaRu는 두 웹사이트의 기존 페이지, 엔드포인트와 미디어 소�
 
 ## 설치
 
-[GitHub Releases](https://github.com/Hanestl/HaRu/releases/latest)에서 최신 `arm64-v8a` APK를 다운로드하세요. 같은 Release의 `SHA256SUMS.txt`로 파일 무결성을 확인할 수 있습니다.
+[GitHub Releases](https://github.com/Hanestl/HaRu/releases/latest)에서 `HaRu-X.Y.Z.apk`를 다운로드하세요. `X.Y.Z`는 버전 번호입니다. 하나의 APK로 `arm64-v8a`와 `x86_64`를 모두 지원합니다. 같은 Release의 `SHA256SUMS.txt`로 파일 무결성을 확인할 수 있습니다.
 
-Android 7.0(API 24) 이상 ARM64 스마트폰과 태블릿을 지원합니다. APK를 직접 설치할 때 브라우저나 파일 관리자에 알 수 없는 앱 설치 권한이 필요할 수 있습니다.
+Android 7.0(API 24) 이상이 필요합니다. APK를 직접 설치할 때 브라우저나 파일 관리자에 알 수 없는 앱 설치 권한이 필요할 수 있습니다.
+
+### 이전 버전에서 업데이트
+
+같은 기기에서 서명이 동일한 최신 정식 버전을 기존 앱 위에 설치하세요. **먼저 앱을 삭제하거나 앱 데이터를 지우지 마세요.** 서명이 일치하지 않는다는 메시지가 표시되면 설치를 중단하고 APK 출처를 확인하세요.
+
+네이티브 버전은 기존 데이터베이스를 그대로 사용해 로컬 분류, 재생 위치, 다운로드 기록을 유지하고 호환되는 설정을 가져옵니다. 사이트에 다시 로그인하거나 번역 서비스 API 키를 다시 입력해야 할 수 있습니다. 별도의 디버그 버전(`.nativedebug`)은 정식 버전의 데이터를 읽지 않습니다.
 
 ## 데이터와 개인정보
 
-로그인 정보는 Android 보안 저장소에 보관됩니다. 로컬 분류, 다운로드 기록, 재생 위치, 설정, 검색 기록과 번역은 기기에 저장됩니다. 광고, 분석 또는 외부 충돌 보고 SDK는 포함하지 않습니다.
+Android WebView 쿠키로 로그인 상태를 유지합니다. 계정 ID는 앱 전용 저장소에 보관하며 사이트 비밀번호는 직접 저장하지 않습니다. 로컬 분류, 다운로드 기록, 재생 위치, 설정, 검색 기록과 번역은 기기에 저장됩니다. 광고, 분석 또는 외부 충돌 보고 SDK는 포함하지 않습니다.
 
 웹사이트 계정 데이터는 각 웹사이트에서 관리합니다. 자세한 내용은 [PRIVACY.md](PRIVACY.md)를 참조하세요.
 
 ## 로컬 빌드
 
-빌드에는 Flutter 3.50.1, Dart 3.14.0, Temurin JDK 21, Android SDK 36을 사용합니다.
+Kotlin · Jetpack Compose · JDK 21 · Android SDK 37.1
 
 ```powershell
-flutter pub get
-dart run build_runner build
-flutter analyze --no-pub
-flutter test --no-pub
-flutter build apk --release --split-per-abi --target-platform android-arm64 --no-pub
+cd android
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
 
 서명과 배포 절차는 [docs/release.md](docs/release.md)에 있습니다.
