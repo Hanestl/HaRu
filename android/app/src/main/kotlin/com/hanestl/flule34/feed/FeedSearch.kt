@@ -235,17 +235,23 @@ internal suspend fun resolveLocalTag(
 @Composable
 internal fun rememberLocalTagAction(
     state: FeedState, site: Site, submit: (String) -> Unit, lookup: suspend (String) -> List<DiscoveryItem>,
-): (String) -> Unit = key(state, site, state.search, state.input, state.query, state.searchFilters, state.collection) {
+): (String) -> Unit = key(state, site, state.search, state.input, state.searchTimeline, state.scope, state.collection) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     var pending by remember { mutableStateOf<Job?>(null) }
     val select: (String) -> Unit = { original ->
         pending?.cancel()
+        val timeline = state.searchTimeline
+        val draft = state.input
+        val section = state.scope
         state.typing = false
         focus.clearFocus()
         pending = scope.launch {
             val item = resolveLocalTag(site, original, lookup)
             ensureActive()
+            // A response can beat recomposition. Even resubmitting identical text owns a new timeline.
+            if (!state.search || state.collection != null || state.typing || state.input != draft ||
+                state.searchTimeline !== timeline || state.scope != section) return@launch
             if (item == null) submit(original) else state.openLocalTag(item)
         }
     }

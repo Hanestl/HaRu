@@ -4156,7 +4156,9 @@ class NativeUiTest {
     }
 
     @Test fun alternateTagOpensExactCollectionAfterFocusClears() {
-        val state = FeedState().apply { search = true; commitSearch("Previous") }
+        val state = FeedState().apply { search = true; commitSearch("Previous"); scope = "video" }
+        val timeline = state.searchTimeline.apply { next = 4 }
+        val results = state.searchResults
         val hit = com.hanestl.flule34.network.DiscoveryItem("1", "North Star", "/tags/1/", "tag")
         val result = kotlinx.coroutines.CompletableDeferred<List<com.hanestl.flule34.network.DiscoveryItem>>()
         var requested = ""
@@ -4181,11 +4183,63 @@ class NativeUiTest {
         ui.onNodeWithText(app.getString(R.string.feed_matched_alias, "北星")).assertIsDisplayed()
         captureOfflineReview("matched-tag")
         ui.onNodeWithText("北极星 · North_Star").performClick()
-        field.assertIsNotFocused()
-        ui.runOnIdle { check(requested == "North_Star" && state.collection == null) }
+        field.assertIsNotFocused().assertTextContains("北")
+        ui.runOnIdle {
+            check(requested == "North_Star" && state.collection == null)
+            check(state.input == "北" && state.query == "Previous")
+        }
         result.complete(listOf(hit))
         ui.waitUntil(5000) { state.collection == hit }
-        ui.runOnIdle { check(state.input == "北" && state.query == "Previous") }
+        field.assertDoesNotExist()
+        ui.runOnIdle {
+            check(state.input == "Previous" && state.query == "Previous" && !state.typing)
+            check(state.searchTimeline === timeline && timeline.next == 4)
+        }
+        ui.onNodeWithContentDescription(app.getString(R.string.feed_back)).performClick()
+        field.assertIsNotFocused().assertTextContains("Previous")
+        ui.runOnIdle {
+            check(state.collection == null && state.search && state.scope == "video")
+            check(state.searchResults === results && state.searchTimeline === timeline && timeline.next == 4)
+        }
+    }
+
+    @Test fun lateLocalTagCannotReplaceResubmittedEditedOrClosedSearch() {
+        val state = FeedState().apply { search = true; commitSearch("North") }
+        val hit = com.hanestl.flule34.network.DiscoveryItem("1", "North Star", "/tags/1/", "tag")
+        val requests = List(3) { kotlinx.coroutines.CompletableDeferred<List<com.hanestl.flule34.network.DiscoveryItem>>() }
+        var calls = 0
+        var submissions = 0
+        ui.setContent {
+            MaterialTheme {
+                val select = com.hanestl.flule34.feed.rememberLocalTagAction(state, Site.R34, { submissions++ }) {
+                    requests[calls++].await()
+                }
+                androidx.compose.material3.TextButton(onClick = { select("North_Star") }) { Text("Select") }
+            }
+        }
+        fun start(index: Int) {
+            ui.onNodeWithText("Select").performClick()
+            ui.runOnIdle { check(calls == index + 1) }
+        }
+        start(0)
+        ui.runOnIdle {
+            state.commitSearch("North")
+            requests[0].complete(listOf(hit))
+        }
+        ui.runOnIdle { check(state.collection == null && state.query == "North") }
+        start(1)
+        ui.runOnIdle {
+            state.input = "Other"
+            state.typing = true
+            requests[1].complete(emptyList())
+        }
+        ui.runOnIdle { check(submissions == 0 && state.input == "Other" && state.typing) }
+        start(2)
+        ui.runOnIdle {
+            state.back()
+            requests[2].complete(listOf(hit))
+        }
+        ui.runOnIdle { check(!state.search && state.collection == null && submissions == 0) }
     }
 
     @Test fun localTitleOpensDetailWithoutSubmittingOrLosingSearchDraft() {

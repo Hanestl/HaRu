@@ -348,7 +348,8 @@ internal class FeedState(private val home: HomeChannels = HomeChannels()) : View
     fun applySearchFilters(chosen: Filters) {
         searchFilters = chosen
         searchTimeline = Timeline()
-        typing = !hasResults
+        // Removing a chip changes the committed results, not the draft above them.
+        typing = !hasResults || (typing && input != query)
         if (!hasResults) scope = ""
         else if (scope in searchResults.groups) scope = "video"
     }

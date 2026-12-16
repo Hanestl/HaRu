@@ -238,6 +238,7 @@ class FeedModelsTest {
         val item = com.hanestl.flule34.network.DiscoveryItem("7", "Original", "/tags/original/", "tag")
         state.openLocalTag(item)
         assertEquals(item, state.collection)
+        assertEquals("A", state.input)
         state.back()
         assertNull(state.collection)
         assertEquals("A", state.input)
@@ -245,6 +246,45 @@ class FeedModelsTest {
         assertEquals("tag", state.scope)
         assertSame(results, state.searchTimeline)
         assertEquals(5, results.next)
+    }
+
+    @Test fun removingAFilterWhileEditingKeepsBackOnTheCommittedSearch() {
+        val state = FeedState().apply {
+            search = true
+            commitSearch("A")
+            applySearchFilters(Filters().set("duration_to", "60"))
+            input = "B"
+            typing = true
+        }
+        state.applySearchFilters(Filters())
+        val results = state.searchTimeline.apply { next = 3 }
+        assertEquals("B", state.input)
+        assertEquals("A", state.query)
+        state.back()
+        assertTrue(state.search)
+        assertFalse(state.typing)
+        assertEquals("A", state.input)
+        assertSame(results, state.searchTimeline)
+        assertEquals(3, results.next)
+    }
+
+    @Test fun removingTheLastFilterWithoutAQueryReturnsToTheDraft() {
+        val state = FeedState().apply {
+            search = true
+            applySearchFilters(Filters().set("duration_to", "60").set("duration_from", "30"))
+            input = "Draft"
+            typing = true
+        }
+        state.applySearchFilters(Filters().set("duration_to", "60"))
+        state.back()
+        assertTrue(state.search && state.hasResults && !state.typing)
+        assertEquals("", state.input)
+        state.input = "Draft"
+        state.typing = true
+        state.applySearchFilters(Filters())
+        assertTrue(state.search && !state.hasResults && state.typing)
+        assertEquals("Draft", state.input)
+        assertEquals("", state.query)
     }
 
     @Test fun submittingAgainOrChangingFiltersStartsAtTheFirstVideoPage() {
