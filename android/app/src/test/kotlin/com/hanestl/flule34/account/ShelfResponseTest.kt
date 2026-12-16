@@ -39,6 +39,80 @@ class ShelfResponseTest {
         }
     }
 
+    private fun hanime(shelf: Shelf, html: String, page: Int = 1): Page {
+        val child = if (shelf == Shelf.PLAYLISTS) CollectionItem("sample", "List", "/playlist?list=sample") else null
+        val path = pagePath(Site.HANIME, "7", shelf, page, child, "latest")
+        return parseShelfPage(Site.HANIME, shelf, child, path, html)
+    }
+
+    private val tabs = listOf(Shelf.LIKES, Shelf.SAVED, Shelf.HISTORY)
+    private fun tabRow(id: String) = """<div class="user-tab-item-wrapper"><a href="/watch?v=$id">
+        <img src="/$id.jpg"><span class="title">Video $id</span></a></div>"""
+    private val suggestion = """<div class="video-item-container"><a href="/watch?v=other">Other</a></div>"""
+
+    @Test fun hanimeTabsKeepEveryRowWithoutPickingUpAdjacentVideos() {
+        val rows = "<div class=horizontal-row>${tabRow("a")}$suggestion${tabRow("b")}${tabRow("a")}</div>"
+        for (shelf in tabs) {
+            val videos = hanime(shelf, "<aside>${tabRow("sidebar")}</aside>$rows$suggestion", 2).videos
+            assertEquals(listOf("a", "b"), videos.map { it.id })
+            assertEquals("Video a", videos.first().title)
+            assertEquals("${Site.HANIME.base}/a.jpg", videos.first().thumbnail)
+            assertTrue(hanime(shelf, "<div class=horizontal-row><div class=no-videos></div></div>$suggestion").empty)
+        }
+    }
+
+    @Test fun hanimePlaylistPreservesSplitLinksAndIgnoresTheRelatedPane() {
+        val card = """<div class="playlist-video-card video-item-container">
+            <a href="/watch?v=one"><img data-src="/one.jpg"></a>
+            <h4 class="video-title"><a href="/watch?v=one">One</a></h4></div>"""
+        val html = "<div id=related-tabcontent>${card.replace("one", "other")}</div>" +
+            "<div class=playlist-videos-wrapper>$card$suggestion</div>"
+        val video = hanime(Shelf.PLAYLISTS, html).videos.single()
+        assertEquals("one", video.id)
+        assertEquals("One", video.title)
+        assertEquals("${Site.HANIME.base}/one.jpg", video.thumbnail)
+        assertTrue(hanime(Shelf.PLAYLISTS, "<div class=playlist-videos-wrapper></div>$suggestion").empty)
+    }
+
+    @Test fun hanimeListBoundariesTakePrecedenceOverMatchingCardsElsewhere() {
+        val single = tabRow("single").replace("user-tab-item-wrapper", "horizontal-row user-tab-item-wrapper")
+        assertEquals("single", hanime(Shelf.HISTORY, single).videos.single().id)
+        val tab = "<div class=horizontal-row>${tabRow("inside")}</div>${tabRow("outside")}"
+        assertEquals("inside", hanime(Shelf.LIKES, tab).videos.single().id)
+        val playlist = "<div class=playlist-videos-wrapper>$suggestion</div>" +
+            "<div class=playlist-video-card><a href=/watch?v=outside>Outside</a></div>"
+        assertEquals("other", hanime(Shelf.PLAYLISTS, playlist).videos.single().id)
+        assertThrows(AccountError::class.java) {
+            hanime(Shelf.HISTORY, "<div class=content-padding-new><aside>$suggestion</aside></div>")
+        }
+        assertThrows(AccountError::class.java) { hanime(Shelf.SAVED, "$tab$tab") }
+    }
+
+    @Test fun hanimeWrongPagesCannotReplaceShelfVideos() {
+        for (name in listOf("hanime_watch_202608_fragment", "hanime_watch_snapshot", "hanime_search_snapshot")) {
+            val html = requireNotNull(javaClass.getResourceAsStream("/$name.html")).bufferedReader().use { it.readText() }
+            for (shelf in listOf(Shelf.LIKES, Shelf.PLAYLISTS)) {
+                assertThrows("$name / $shelf", AccountError::class.java) { hanime(shelf, html) }
+            }
+        }
+    }
+
+    @Test fun hanimeAmbiguousRefreshKeepsRowsUntilScopedEmptyArrives() = runTest {
+        var html = tabRow("kept")
+        val pages = ShelfPages { hanime(Shelf.SAVED, html) }
+        pages.load(1)
+        for (invalid in listOf(suggestion, "<aside>$suggestion</aside>",
+            "<div class=user-tab-item-wrapper>unknown</div><div class=no-results></div>")) {
+            html = invalid
+            assertTrue(runCatching { pages.load(1) }.exceptionOrNull() is AccountError)
+            assertEquals("kept", pages.content.videos.single().id)
+            assertFalse(pages.end)
+        }
+        html = "<div class=horizontal-row>沒有影片</div><aside>$suggestion</aside>"
+        pages.load(1)
+        assertTrue(pages.content.empty && pages.end)
+    }
+
     @Test fun unrelatedBlocksCannotPopulateDirectoriesOrUpdates() {
         val playlist = """<div class=item><a href="/playlists/42/name/">List</a></div>"""
         val member = """<div class=item><a href="/members/42/">Member</a></div>"""

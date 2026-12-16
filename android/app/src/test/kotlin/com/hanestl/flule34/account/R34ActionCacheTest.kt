@@ -7,12 +7,62 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class R34ActionCacheTest {
-    private val cache = R34Favorites(capacity = 2)
+    private var time = 0L
+    private val cache = R34Favorites(capacity = 2, nowMillis = { time })
     private val video = Video(Site.R34, "42", "Example", "/video/42/example/")
     private val owner = "first"
     private val id = video.id
     private fun buttons() = cache.cached(owner, id)
     private suspend fun read(fetch: suspend () -> Actions) = cache.load(id, { owner }, fetch)
+    private fun control(selected: Boolean) = Actions(favorite = selected, hasFavoriteControl = true)
+
+    @Test fun olderShelfDoesNotUndoNewerDetailOrLoseUnrelatedRows() = runTest {
+        val oldPage = cache.session(owner)
+        assertFalse(read { control(false) }.favorite)
+        cache.listed(owner, oldPage, listOf(video, video.copy(id = "99")))
+        assertEquals(false, buttons().favorite)
+        assertEquals(true, cache.cached(owner, "99").favorite)
+        val newer = read {
+            cache.listed(owner, cache.session(owner), listOf(video))
+            control(false)
+        }
+        assertTrue(newer.favorite)
+        assertTrue(read { Actions() }.favorite)
+        assertFalse(read { control(false) }.favorite)
+    }
+
+    @Test fun onlyMatchingPostWriteDetailCanEndImmediateLagProtection() = runTest {
+        for (add in listOf(true, false)) {
+            val beforeWrite = read {
+                cache.change(owner, id, add, null) {}
+                control(add)
+            }
+            assertEquals(add, beforeWrite.favorite)
+            cache.listed(owner, cache.session(owner), listOf(video))
+            assertEquals(add, read { Actions() }.favorite)
+            assertEquals(add, read { control(!add) }.favorite)
+            val late = read {
+                assertEquals(add, read { control(add) }.favorite)
+                control(!add)
+            }
+            assertEquals(add, late.favorite)
+            assertEquals(!add, read { control(!add) }.favorite)
+            assertEquals(!add, buttons().favorite)
+        }
+    }
+
+    @Test fun unconfirmedWriteDoesNotMaskExternalChangesForever() = runTest {
+        cache.change(owner, id, true, null) {}
+        time = 29_999L
+        val lagging = read {
+            time = 30_000L
+            control(false)
+        }
+        assertTrue(lagging.favorite)
+        assertTrue(read { Actions() }.favorite)
+        assertFalse(read { control(false) }.favorite)
+        assertEquals(false, buttons().favorite)
+    }
 
     @Test fun partialHintDoesNotInventPlaylistStateAndRefreshNeverCachesComments() = runTest {
         cache.listed(owner, cache.session(owner), listOf(video))

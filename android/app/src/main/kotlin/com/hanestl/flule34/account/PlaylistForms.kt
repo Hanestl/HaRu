@@ -97,7 +97,8 @@ internal fun PlaylistFormDialog(site: Site, creating: Boolean, form: PlaylistFor
         },
         confirmButton = {
             Button(enabled = valid && !tasks.busy, onClick = {
-                val value = form.copy(title = title.trim(), description = description.trim(), privateList = privacy)
+                val value = form.copy(title = title.trim(),
+                    description = if (creating) description.trim() else description, privateList = privacy)
                 tasks.launchTask { save(value) }
             }) { Text(stringResource(R.string.account_save)) }
         },

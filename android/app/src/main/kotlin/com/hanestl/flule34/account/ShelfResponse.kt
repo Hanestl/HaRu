@@ -39,9 +39,49 @@ private fun Element.explicitlyEmpty(site: Site, directory: Boolean): Boolean {
     return selectFirst(".no-results, .no-data, .empty-results, .no_results, .no_data, [data-total=0]") != null
 }
 
+// Account tabs and playlists can be embedded alongside unrelated grids. In particular,
+// watch pages have their own playlist scroll and search pages reuse content-padding-new.
+private fun hanimeShelfVideos(body: Element, playlist: Boolean): Page {
+    if (body.selectFirst("#shareBtn-title, video#player, .search-rows-wrapper, .subscriptions-nav") != null) rejected()
+    val unrelated = "header, footer, nav, aside, #related-tabcontent, .related-video-width, .recommendations"
+    val primary = if (playlist) ".playlist-videos-wrapper" else ".horizontal-row"
+    val fallback = if (playlist) "#playlist-scroll, .hover-video-playlist" else ".content-padding-new"
+    val row = if (playlist) ".playlist-video-card" else ".user-tab-item-wrapper"
+    fun panes(css: String) = body.select(css).filter { it.closest(unrelated) == null }
+    val sections = panes(primary).ifEmpty { panes(fallback) }
+    val root = when {
+        sections.isEmpty() -> body // Only explicitly marked rows can stand alone.
+        sections.size == 1 -> sections.single()
+        else -> rejected()
+    }
+    val blank = root.childrenSize() == 0 && root.text().isBlank()
+    root.select(unrelated).remove()
+    val cards = root.select(row)
+    if (cards.isNotEmpty()) {
+        // Merge split thumbnail/title links across rows, without including adjacent grids.
+        val list = body.appendElement("div")
+        for (card in cards) {
+            if (card === body) rejected()
+            list.appendChild(card)
+        }
+        val videos = hanimeVideos(list)
+        if (videos.isEmpty()) rejected()
+        return Page(videos = videos)
+    }
+    if (root === body) rejected()
+    val videos = hanimeVideos(root)
+    // Removing an unrelated pane alone is not evidence that the shelf is empty.
+    if (videos.isEmpty() && !blank && !isEmptyFeed(Site.HANIME, root)) rejected()
+    return Page(videos = videos)
+}
+
 internal fun parseShelfPage(site: Site, shelf: Shelf, child: CollectionItem?, path: String, html: String): Page {
     if (html.isEmpty()) return Page() // Reserved by shelfBody for the pagination terminator.
     val doc = Jsoup.parse(html, site.base + path)
+    if (site == Site.HANIME && (shelf == Shelf.LIKES || shelf == Shelf.SAVED || shelf == Shelf.HISTORY ||
+            shelf == Shelf.PLAYLISTS && child != null)) {
+        return hanimeShelfVideos(doc.body(), shelf == Shelf.PLAYLISTS)
+    }
     val directory = child == null && (shelf == Shelf.FOLLOWING || shelf == Shelf.PLAYLISTS)
     val selector = shelfSelector(site, shelf, child)
     val section = selector?.let { doc.selectFirst(it) }

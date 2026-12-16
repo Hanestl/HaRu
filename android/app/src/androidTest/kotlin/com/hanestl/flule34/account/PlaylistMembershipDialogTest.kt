@@ -59,6 +59,19 @@ class PlaylistMembershipDialogTest {
         ui.runOnIdle { check(!open && previews == 1 && writes == 1) }
     }
 
+    @Test fun renamingPrivatePlaylistKeepsVisibilityAndExactMultilineDescription() {
+        val original = PlaylistForm("Original", "  First line\n\n  Second line  ", privateList = true)
+        var saved: PlaylistForm? = null
+        ui.setContent {
+            MaterialTheme {
+                PlaylistFormDialog(Site.R34, creating = false, original, dismiss = {}) { saved = it }
+            }
+        }
+        ui.onNodeWithText(original.title).performTextReplacement("Renamed")
+        ui.onNodeWithText(instrumentation.targetContext.getString(R.string.account_save)).performClick()
+        ui.runOnIdle { check(saved == original.copy(title = "Renamed")) }
+    }
+
     @Test fun backCanDismissWhileTheFirstPageIsStillLoading() {
         val gate = CompletableDeferred<Unit>()
         var started = false

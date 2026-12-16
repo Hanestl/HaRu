@@ -30,6 +30,8 @@ internal data class Actions(
     val likes: Int = 0, val dislikes: Int = 0, val playlists: Set<String> = emptySet(),
     val targets: List<FollowTarget> = emptyList(), val subscribed: Boolean = false,
     val comments: List<Comment> = emptyList(),
+    // A public R34 page without a membership button supplies no negative evidence.
+    val hasFavoriteControl: Boolean = false,
 )
 
 internal fun Element.valueFor(name: String) = selectFirst("[name=$name], input#$name")?.attr("value").orEmpty().trim()
@@ -330,6 +332,7 @@ internal object AccountParser {
             listOf(fav.text(), fav.attr("title"), fav.attr("aria-label")).any {
                 it.contains("from favorites", true) || it.contains("from favourites", true)
             })
-        return Actions(favorite = selected, playlists = lists, targets = targets.distinctBy { it.path })
+        return Actions(favorite = selected, playlists = lists, targets = targets.distinctBy { it.path },
+            hasFavoriteControl = fav != null)
     }
 }

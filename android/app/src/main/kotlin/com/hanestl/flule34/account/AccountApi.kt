@@ -551,16 +551,12 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
 
     suspend fun editData(item: CollectionItem): PlaylistForm {
         val doc = document(if (hanime) item.path else "/edit-playlist/${item.id}/")
-        val key = if (hanime) "playlist-" else ""
-        val title = doc.valueFor("${key}title").ifEmpty { item.name }
-        val description = doc.selectFirst("textarea[name=${key}description]")?.`val`() ?: doc.valueFor("${key}description")
-        val hidden = doc.selectFirst("[name=is_private][checked], [name=is_private] option[selected], input[type=hidden][name=is_private]")
-        return PlaylistForm(title, description, hidden?.attr("value") == "1")
+        return PlaylistEditParser.parse(site, item.id, doc) ?: rejected()
     }
 
     suspend fun savePlaylist(item: CollectionItem?, form: PlaylistForm, video: Video? = null) {
+        val data = PlaylistEditParser.fields(site, form, creating = item == null)
         if (hanime) {
-            val data = mapOf("playlist-title" to form.title.trim(), "playlist-description" to form.description.trim())
             if (item == null) {
                 val first = video ?: rejected()
                 hanimePost(first.url, "/createPlaylist", data + ("create-playlist-video-id" to first.id)) { session ->
@@ -569,9 +565,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
             } else hanimePost(item.path, "/playlist/${item.id}", data + ("_method" to "PUT"))
         } else {
             val path = if (item == null) "/create-playlist/" else "/edit-playlist/${item.id}/"
-            post(path, mapOf("action" to if (item == null) "add_new_complete" else "change_complete",
-                "title" to form.title.trim(), "description" to form.description.trim(),
-                "is_private" to if (form.privateList) "1" else "0"), source = path)
+            post(path, data, source = path)
         }
         invalidateShelfCache(site, Shelf.PLAYLISTS)
     }

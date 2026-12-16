@@ -61,11 +61,30 @@ class R34FavoritesTest {
         assertFalse(favorites.resolve("second", video.id, Actions()).favorite)
     }
 
+    @Test fun explicitAddRetiresShelfHintButMissingOrUnrelatedControlsDoNot() = runTest {
+        favorites.listed(user, before, listOf(video))
+        val missing = parse("""<div class="video-info">
+            <a class="button_fav" hidden></a>
+            <a class="button_fav" data-fav-type="10"></a>
+            <div class="item"><a class="button_fav"></a></div></div>""")
+        assertFalse(missing.hasFavoriteControl)
+        suspend fun read(actions: Actions) = favorites.load(video.id, { user }) { actions }
+        assertTrue(read(missing).favorite)
+        val add = parse("""<div class="video-info"><a class="button_fav" title="Add to favorites"></a></div>""")
+        assertTrue(add.hasFavoriteControl)
+        assertFalse(read(add).favorite)
+        assertEquals(false, favorites.cached(user, video.id).favorite)
+        assertFalse(read(missing).favorite)
+        favorites.listed(user, favorites.session(user), listOf(video))
+        assertTrue(read(missing).favorite)
+    }
+
     @Test fun detailUsesCurrentVisibleFavoriteControlOnly() {
         val html = """<a class="button_fav delete"></a><div id="tab_video_info">
             <a class="button_fav delete" data-fav-type="10"></a>
             <a class="button_fav delete hidden"></a>
             <button class="button_fav" aria-label="Add to favourites"></button></div>"""
+        assertTrue(parse(html).hasFavoriteControl)
         assertFalse(parse(html).favorite)
         assertTrue(parse(html.replace("Add to", "Remove from")).favorite)
     }
