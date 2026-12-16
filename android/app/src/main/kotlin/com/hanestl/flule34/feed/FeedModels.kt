@@ -173,8 +173,8 @@ internal fun mergePage(existing: List<Video>, incoming: List<Video>, reset: Bool
     }
 }
 
-internal fun shouldSaveHistory(user: String?, save: Boolean, incognito: Boolean, query: String) =
-    !user.isNullOrBlank() && save && !incognito && query.isNotBlank()
+internal fun shouldSaveHistory(user: String?, save: Boolean, query: String) =
+    !user.isNullOrBlank() && save && query.isNotBlank()
 
 internal fun previewQueries(video: Video) = listOf(
     video.title.trim(),

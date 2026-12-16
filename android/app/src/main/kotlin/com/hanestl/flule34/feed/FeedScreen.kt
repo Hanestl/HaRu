@@ -5,6 +5,8 @@ package com.hanestl.flule34.feed
 import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.staggeredgrid.*
@@ -24,6 +26,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -45,6 +48,7 @@ import com.hanestl.flule34.network.LoadIssue
 import androidx.compose.material.icons.outlined.Brush
 import com.hanestl.flule34.translate.TranslatedText
 import com.hanestl.flule34.translate.matchingTitles
+import kotlin.math.abs
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 
@@ -75,11 +79,11 @@ internal fun rememberFeedBack(state: FeedState, onExit: (() -> Unit)? = null): (
 
 @Composable
 internal fun rememberFeedState(
-    homeSite: Site, owners: Map<Site, String?>, incognito: Boolean, initialKind: String = "", initialQuery: String = "",
+    homeSite: Site, owners: Map<Site, String?>, initialKind: String = "", initialQuery: String = "",
 ): FeedState {
     // Only the channel strip survives sign-in. Keep queries and timelines scoped to their owners.
-    val navigation: HomeNavigation = viewModel(key = "channels:$homeSite:$incognito:$initialKind:$initialQuery") { HomeNavigation() }
-    return viewModel(key = "feed:$homeSite:$owners:$incognito:$initialKind:$initialQuery") { FeedState(navigation.channels) }
+    val navigation: HomeNavigation = viewModel(key = "channels:$homeSite:$initialKind:$initialQuery") { HomeNavigation() }
+    return viewModel(key = "feed:$homeSite:$owners:$initialKind:$initialQuery") { FeedState(navigation.channels) }
 }
 
 @Composable
@@ -98,8 +102,7 @@ fun FeedScreen(
     val owners = remember(revision) {
         Site.entries.associateWith { it.searchOwner(prefs.getString("account_${it.name}_id", null)) }
     }
-    val incognito = prefs.getBoolean("incognito", false)
-    val state = rememberFeedState(homeSite, owners, incognito, initialKind, initialQuery)
+    val state = rememberFeedState(homeSite, owners, initialKind, initialQuery)
     if (homeSite == Site.R34 && initialQuery.isBlank() && initialCollection == null) {
         val orientation = ContentOrientation.from(prefs.getString("defaultOrientation", null))
         if (!state.initialized) state.syncHomeOrientation(orientation)
@@ -144,7 +147,7 @@ fun FeedScreen(
             if (!state.commitSearch(text)) return
             focus.clearFocus()
             val query = state.query
-            if (user != null && shouldSaveHistory(user, prefs.getBoolean("saveSearchHistory", true), incognito, query)) {
+            if (user != null && shouldSaveHistory(user, prefs.getBoolean("saveSearchHistory", true), query)) {
                 scope.launch { runCatching { app.store.recordSearch(query, user) } }
             }
         }
@@ -178,11 +181,12 @@ fun FeedScreen(
             if (searching) SearchScopes(state, site)
             when {
                 discovering -> Directory(app, state, site) { verify = true }
-                searching && !state.hasResults -> SearchLanding(state, site, user, incognito, ::submit, { verify = true },
+                searching && !state.hasResults -> SearchLanding(state, site, user, ::submit, { verify = true },
                     loadHistory = app.store::searchHistory, delete = app.store::deleteSearch, clear = app.store::clearSearchHistory,
                     popular = { app.api.directory("tag") })
                 searching && state.scope !in listOf("", "video") -> SearchSuggestions(state, { verify = true }, app.api::suggestions)
-                channel?.following == true && user.isNullOrBlank() -> FollowingSignedOut(site) { revision++ }
+                channel?.following == true && user.isNullOrBlank() ->
+                    FollowingSignedOut(site, Modifier.homeChannelSwipes(state, site, channels.size)) { revision++ }
                 else -> {
                     if (searching && site == Site.R34 && state.query.length >= 2 && state.scope.isBlank()) {
                         SearchSuggestions(state, { verify = true }, app.api::suggestions)
@@ -192,7 +196,7 @@ fun FeedScreen(
                             columns = LayoutColumns.VIDEO.read(prefs),
                             hidden = prefs.getBoolean("blurThumbnails", false),
                             preview = prefs.getBoolean("preview", true),
-                            prefetch = prefs.getBoolean("prefetch", true) && !incognito,
+                            prefetch = prefs.getBoolean("prefetch", true),
                             onVerify = { verify = true },
                             emptyMessage = when {
                                 searching -> R.string.feed_search_empty
@@ -233,10 +237,39 @@ internal fun homeChannels(site: Site): List<Channel> {
     )
 }
 
+internal fun Modifier.homeChannelSwipes(state: FeedState, site: Site, count: Int) = pointerInput(state, site, count) {
+    val threshold = 56.dp.toPx()
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val start = state.index
+        var horizontal = false
+        while (true) {
+            val change = awaitPointerEvent().changes.singleOrNull() ?: return@awaitEachGesture
+            if (change.id != down.id || change.isConsumed) return@awaitEachGesture
+            val delta = change.position - down.position
+            // Leave vertical starts to the grid and pull-to-refresh, even if the finger drifts later.
+            if (!horizontal) {
+                if (!change.pressed) return@awaitEachGesture
+                if (delta.getDistance() < viewConfiguration.touchSlop) continue
+                if (abs(delta.x) < abs(delta.y) * 1.5f) return@awaitEachGesture
+                horizontal = true
+            }
+            change.consume()
+            if (!change.pressed) {
+                if (abs(delta.x) >= threshold && abs(delta.x) >= abs(delta.y) * 1.5f) {
+                    val next = start + if (delta.x < 0) 1 else -1
+                    if (state.index == start && next in 0 until count) state.selectChannel(site, next)
+                }
+                return@awaitEachGesture
+            }
+        }
+    }
+}
+
 @Composable
-internal fun FollowingSignedOut(site: Site, onLoggedIn: () -> Unit) {
+internal fun FollowingSignedOut(site: Site, modifier: Modifier = Modifier, onLoggedIn: () -> Unit) {
     var login by remember(site) { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.verticalScroll(rememberScrollState()).padding(28.dp)) {
             Icon(Icons.Default.NotificationsNone, null, Modifier.size(52.dp))
             Spacer(Modifier.height(16.dp))
@@ -430,19 +463,30 @@ internal fun ChannelTabs(
     scroll: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     choose: (Int) -> Unit,
 ) {
-    LaunchedEffect(index) {
-        // Home channels keep the horizontal position chosen by the user.
-        if (home != null) return@LaunchedEffect
+    var previous by remember(scroll) { mutableIntStateOf(index) }
+    LaunchedEffect(scroll, index) {
+        if (home != null) {
+            // A return from search restores the exact strip offset; only a new selection may move it.
+            if (previous == index) return@LaunchedEffect
+            previous = index
+            val layout = scroll.layoutInfo
+            val tab = layout.visibleItemsInfo.firstOrNull { it.index == index }
+            if (tab == null || tab.offset < 0 || tab.offset + tab.size > layout.viewportEndOffset - layout.afterContentPadding) {
+                scroll.animateScrollToItem(index)
+            }
+            return@LaunchedEffect
+        }
         if (scroll.layoutInfo.visibleItemsInfo.none { it.index == index } || scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index == index) {
             scroll.animateScrollToItem((index - 1).coerceAtLeast(0))
         }
     }
-    LazyRow(state = scroll, modifier = Modifier.heightIn(min = when (home) {
+    LazyRow(state = scroll, modifier = Modifier.fillMaxWidth().heightIn(min = when (home) {
         Site.HANIME -> 52.dp
         Site.R34 -> 56.dp
         null -> 48.dp
     }),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, if (home == Site.R34) Alignment.CenterHorizontally else Alignment.Start),
         contentPadding = PaddingValues(horizontal = if (home == Site.R34) 12.dp else 16.dp)) {
         items(labels.size) { i ->
             FilterChip(index == i, { choose(i) }, label = { Text(labels[i], maxLines = 1) },
@@ -521,7 +565,8 @@ internal fun VideoTimeline(
             }
         }
     }
-    PullToRefreshBox(timeline.refresh, { timeline.request(true) }, Modifier.fillMaxSize()) {
+    val swipe = if (channel != null) Modifier.homeChannelSwipes(state, site, channels.size) else Modifier
+    PullToRefreshBox(timeline.refresh, { timeline.request(true) }, swipe.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val viewportHeight = (maxHeight - 8.dp).coerceAtLeast(0.dp)
             LazyVerticalStaggeredGrid(StaggeredGridCells.Fixed(columns), Modifier.fillMaxSize(), state = grid,

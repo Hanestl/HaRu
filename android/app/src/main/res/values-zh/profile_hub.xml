@@ -46,7 +46,6 @@
     <string name="hub_uploads_hint">在网站中管理已上传的视频</string>
     <string name="hub_messages_hint">打开网站消息中心</string>
     <string name="hub_profile_retry">资料加载失败，重试</string>
-    <string name="hub_privacy_logout">退出 %1$s 账号</string>
     <string name="hub_logout_title">退出 %1$s 登录？</string>
     <string name="hub_logout_hint">将退出本机的 %1$s 账号。另一站账号、设备下载和本地分类库不会受影响。</string>
     <string name="hub_logout_action">退出</string>

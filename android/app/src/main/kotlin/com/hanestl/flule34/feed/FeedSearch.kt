@@ -338,10 +338,10 @@ internal fun SearchAutocomplete(
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 internal fun SearchLanding(
-    state: FeedState, site: Site, user: String?, incognito: Boolean, submit: (String) -> Unit, verify: () -> Unit,
+    state: FeedState, site: Site, user: String?, submit: (String) -> Unit, verify: () -> Unit,
     loadHistory: suspend (String) -> List<String>, delete: suspend (String, String) -> Unit,
     clear: suspend (String) -> Unit, popular: suspend () -> List<DiscoveryItem>,
-) = key(site, user, incognito) {
+) = key(site, user) {
     val scope = rememberCoroutineScope()
     val messages = remember { SnackbarHostState() }
     val deleteFailure = stringResource(R.string.feed_history_delete_failed)
@@ -355,7 +355,7 @@ internal fun SearchLanding(
     var issue by remember { mutableStateOf<LoadIssue?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(site == Site.R34) }
-    val owner = user?.takeUnless { incognito || it.isBlank() }
+    val owner = user?.takeIf { it.isNotBlank() }
     LaunchedEffect(historyRevision) {
         if (owner == null) return@LaunchedEffect
         historyError = false
@@ -402,7 +402,7 @@ internal fun SearchLanding(
     val language = language()
     Box(Modifier.fillMaxSize()) {
         TopLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 32.dp)) {
-            if (!incognito) item {
+            item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.feed_history), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     if (!history.isNullOrEmpty()) TextButton(enabled = !changing, onClick = { confirm = true }) {

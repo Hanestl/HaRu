@@ -15,7 +15,6 @@
     <string name="player_exit">全画面を終了</string>
     <string name="player_volume">音量</string>
     <string name="player_seek">再生位置</string>
-    <string name="player_expand">プレーヤーを展開</string>
     <string name="queue_start">ここから連続再生</string>
     <string name="queue_previous">前の動画</string>
     <string name="queue_next">次の動画</string>

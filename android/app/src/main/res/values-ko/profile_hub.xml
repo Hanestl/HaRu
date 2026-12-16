@@ -46,7 +46,6 @@
     <string name="hub_uploads_hint">웹사이트에서 업로드한 동영상 관리</string>
     <string name="hub_messages_hint">웹사이트 메시지 센터 열기</string>
     <string name="hub_profile_retry">데이터를 불러오지 못했습니다. 다시 시도</string>
-    <string name="hub_privacy_logout">%1$s에서 로그아웃</string>
     <string name="hub_logout_title">%1$s에서 로그아웃할까요?</string>
     <string name="hub_logout_hint">이 기기에서 %1$s 계정을 로그아웃합니다. 다른 사이트의 계정, 다운로드 및 로컬 라이브러리는 유지됩니다.</string>
     <string name="hub_logout_action">로그아웃</string>

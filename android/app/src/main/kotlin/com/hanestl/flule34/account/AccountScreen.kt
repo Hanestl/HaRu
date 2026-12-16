@@ -46,7 +46,8 @@ fun AccountScreen(site: Site, onVideo: (Video) -> Unit, session: String = "") = 
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     AccountLibraryContent(site, user, session) { shelf, active ->
-        AccountShelf(accountApi(site), shelf, onVideo, active = active)
+        val owner = user?.takeIf { it.isNotBlank() } ?: return@AccountLibraryContent
+        AccountShelf(accountApi(site), shelf, onVideo, active, ShelfKey(site, "$session:$owner", shelf))
     }
 }
 
@@ -88,7 +89,7 @@ internal fun AccountLibraryContent(
                     unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = {
                         if (pager == null) selected = index
-                        else scope.launch { pager.animateScrollToPage(index) }
+                        else scope.launch { pager.scrollToPage(index) }
                     },
                     text = { Text(stringResource(title), maxLines = 1) })
             }
@@ -99,7 +100,7 @@ internal fun AccountLibraryContent(
             HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { index ->
                 // Pager precomposes intermediate pages. Only a settled tab should start its first request.
                 val active = index == pager.settledPage
-                var visited by remember { mutableStateOf(false) }
+                var visited by rememberSaveable { mutableStateOf(false) }
                 if (active && !visited) SideEffect { visited = true }
                 if (active || visited) {
                     content(tabs[index], active)
@@ -142,24 +143,25 @@ private val shelfChildSaver = androidx.compose.runtime.saveable.listSaver<Collec
 
 @Composable
 internal fun AccountShelf(api: AccountApi, shelf: Shelf, onVideo: (Video) -> Unit,
-                          active: Boolean = true,
+                          active: Boolean = true, cacheKey: ShelfKey? = null,
                           fetch: suspend (CollectionItem?, Int, String) -> Page = { item, page, sort ->
                               api.page(shelf, page, item, sort)
                           }) {
     if (shelf != Shelf.FOLLOWING && shelf != Shelf.PLAYLISTS) {
         Column(Modifier.fillMaxSize()) {
-            ShelfContents(api, shelf, null, {}, onVideo) { page, sort -> fetch(null, page, sort) }
+            ShelfContents(api, shelf, null, {}, onVideo, active, cacheKey) { page, sort -> fetch(null, page, sort) }
         }
         return
     }
     // Retain the directory request across detail visits, not the hidden UI or its focus.
+    var child by rememberSaveable(api.site, shelf, stateSaver = shelfChildSaver) { mutableStateOf<CollectionItem?>(null) }
     val tasks = rememberTasks()
-    val pages = rememberShelfPages(tasks, playlistSite = api.site.takeIf { shelf == Shelf.PLAYLISTS }) {
+    val pages = rememberShelfPages(tasks, playlistSite = api.site.takeIf { shelf == Shelf.PLAYLISTS },
+        cacheKey = cacheKey, active = active && child == null) {
         fetch(null, it, "latest")
     }
     val holder = rememberSaveableStateHolder()
     val focus = LocalFocusManager.current
-    var child by rememberSaveable(api.site, shelf, stateSaver = shelfChildSaver) { mutableStateOf<CollectionItem?>(null) }
     BackHandler(active && child != null) { child = null }
     Column(Modifier.fillMaxSize()) {
         val item = child
@@ -169,7 +171,7 @@ internal fun AccountShelf(api: AccountApi, shelf: Shelf, onVideo: (Video) -> Uni
                     ShelfResults(api, shelf, null, PlaylistFilter(), false, {}, {
                         focus.clearFocus()
                         child = it
-                    }, onVideo, tasks, pages, notify)
+                    }, onVideo, tasks, pages, active, notify)
                 }
             }
         } else {
@@ -177,7 +179,7 @@ internal fun AccountShelf(api: AccountApi, shelf: Shelf, onVideo: (Video) -> Uni
                 Tool(Icons.AutoMirrored.Filled.ArrowBack, R.string.account_back) { child = null }
                 Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            ShelfContents(api, shelf, item, {}, onVideo) { page, sort -> fetch(item, page, sort) }
+            ShelfContents(api, shelf, item, {}, onVideo, active, cacheKey) { page, sort -> fetch(item, page, sort) }
         }
     }
 }
@@ -203,12 +205,14 @@ internal fun DirectoryNotices(content: @Composable ((Int) -> Unit) -> Unit) {
 @Composable
 internal fun ShelfContents(api: AccountApi, shelf: Shelf, child: CollectionItem?,
                            open: (CollectionItem) -> Unit, onVideo: (Video) -> Unit,
+                           active: Boolean = true, cacheKey: ShelfKey? = null,
                            fetch: suspend (Int, String) -> Page = { page, sort -> api.page(shelf, page, child, sort) }) {
     var filter by rememberSaveable(stateSaver = libraryFilterSaver) { mutableStateOf(PlaylistFilter()) }
     val history = api.site == Site.HANIME && shelf == Shelf.HISTORY
     val sort = if (history) filter.historySort else "latest"
     // Keep the selection outside the page cache so changing the server order preserves it.
-    key(if (history) filter.historyPageOrder else null) {
+    val order = if (history) filter.historyPageOrder else null
+    key(order) {
         val tasks = rememberTasks()
         val initialFilter = when {
             shelf == Shelf.FOLLOWING && child == null -> null
@@ -217,8 +221,9 @@ internal fun ShelfContents(api: AccountApi, shelf: Shelf, child: CollectionItem?
             else -> filter
         }
         val pages = rememberShelfPages(tasks, initialFilter,
-            playlistSite = api.site.takeIf { shelf == Shelf.PLAYLISTS && child == null }) { fetch(it, sort) }
-        ShelfResults(api, shelf, child, filter, history, { filter = it }, open, onVideo, tasks, pages)
+            playlistSite = api.site.takeIf { shelf == Shelf.PLAYLISTS && child == null },
+            cacheKey = cacheKey?.query(child, order), active = active) { fetch(it, sort) }
+        ShelfResults(api, shelf, child, filter, history, { filter = it }, open, onVideo, tasks, pages, active)
     }
 }
 
@@ -227,7 +232,7 @@ internal fun ShelfContents(api: AccountApi, shelf: Shelf, child: CollectionItem?
 private fun ShelfResults(
     api: AccountApi, shelf: Shelf, child: CollectionItem?, filter: PlaylistFilter, history: Boolean,
     update: (PlaylistFilter) -> Unit, open: (CollectionItem) -> Unit, onVideo: (Video) -> Unit,
-    tasks: Tasks, pages: ShelfPages, notify: (Int) -> Unit = {},
+    tasks: Tasks, pages: ShelfPages, active: Boolean, notify: (Int) -> Unit = {},
 ) {
     var editor by remember { mutableStateOf<Pair<CollectionItem?, PlaylistForm>?>(null) }
     var deletion by remember { mutableStateOf<CollectionItem?>(null) }
@@ -252,14 +257,15 @@ private fun ShelfResults(
     val number = pages.number
     val end = pages.end
     fun loadMore() {
+        if (!active) return
         if (feedFilter == null) pages.requestNext(tasks) else pages.searchMore(tasks, feedFilter)
     }
     val videos = remember(page.videos, localFilter) { localFilter.select(page.videos) }
-    var extraPages by remember { mutableIntStateOf(0) }
+    var extraPages by rememberSaveable { mutableIntStateOf(0) }
     val canRemove = playlists || shelf in listOf(Shelf.FAVORITES, Shelf.LIKES, Shelf.SAVED) ||
         shelf == Shelf.HISTORY && api.site == Site.HANIME
-    LaunchedEffect(queuePlayback, localFilter.active, number, tasks.busy, tasks.error, startAt) {
-        if (!queuePlayback) return@LaunchedEffect
+    LaunchedEffect(active, queuePlayback, localFilter.active, number, tasks.busy, tasks.error, startAt) {
+        if (!active || !queuePlayback) return@LaunchedEffect
         if (!localFilter.active) extraPages = 0
         if (number > 0 && !tasks.busy && tasks.error == 0 && startAt == null && localFilter.shouldLoadMore(extraPages, end)) {
             tasks.launchRead {
@@ -298,7 +304,7 @@ private fun ShelfResults(
     }
     val hanimeArtists = api.site == Site.HANIME && shelf == Shelf.FOLLOWING && child == null
     val subscriptionDirectory = shelf == Shelf.FOLLOWING && child == null
-    val refill = subscriptionDirectory && api.site == Site.R34 && pages.needsSubscriptionRefill
+    val refill = active && subscriptionDirectory && api.site == Site.R34 && pages.needsSubscriptionRefill
     LaunchedEffect(refill, tasks.busy, tasks.error) {
         if (refill && !tasks.busy && tasks.error == 0) tasks.launchRead { pages.refillSubscriptions() }
     }
@@ -320,7 +326,7 @@ private fun ShelfResults(
         }
         return
     }
-    if (hanimeDirectory && tasks.error == R.string.account_failure && tasks.canRetryRead) {
+    if (hanimeDirectory && page.empty && tasks.error == R.string.account_failure && tasks.canRetryRead) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
@@ -345,7 +351,9 @@ private fun ShelfResults(
     // Keep the artist grid in place during a refresh, including a failed read.
     val keepArtists = hanimeArtists && page.items.isNotEmpty() &&
         (tasks.refreshing || (tasks.error == R.string.account_failure && tasks.canRetryRead))
-    if (!keepArtists) tasks.Status(api.site) { tasks.launchRead(pages.pageRead(1, feedFilter)) }
+    if (!keepArtists && !(tasks.busy && !page.empty)) {
+        tasks.Status(api.site) { tasks.launchRead(pages.pageRead(1, feedFilter)) }
+    }
     val footer: @Composable () -> Unit = {
         if (!tasks.busy && !refill && tasks.error == 0 && number > 0) {
             if (page.empty) Text(stringResource(R.string.account_empty), Modifier.padding(24.dp))
@@ -373,7 +381,8 @@ private fun ShelfResults(
                     }
                 }
             } else if (shelf == Shelf.FOLLOWING && child == null) {
-                SubscriptionBrowser(pages, tasks, LayoutColumns.SUBSCRIPTIONS.read(app().prefs), open, { deletion = it }, footer, api.activityCache) {
+                SubscriptionBrowser(pages, tasks, LayoutColumns.SUBSCRIPTIONS.read(app().prefs), open,
+                    { deletion = it }, footer, api.activityCache, active) {
                     api.page(Shelf.FOLLOWING, 1, it).videos
                 }
             } else if (hanimeDirectory && page.empty && tasks.error == 0) {

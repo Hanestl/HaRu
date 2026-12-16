@@ -1,5 +1,7 @@
 package com.hanestl.flule34
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.core.content.edit
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -236,7 +238,10 @@ internal fun HaruRoot(
                 }
             }
         }) { padding ->
-            NavHost(nav, first, Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+            NavHost(nav, first, Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
+                enterTransition = { EnterTransition.None }, exitTransition = { ExitTransition.None },
+                popEnterTransition = { EnterTransition.None }, popExitTransition = { ExitTransition.None },
+            ) {
                 for ((route, site) in homeRoutes) {
                     composable(route) { page ->
                         val setHidden: (Boolean) -> Unit = remember(page) {
@@ -260,9 +265,7 @@ internal fun HaruRoot(
                 for (group in SettingsGroup.entries) {
                     composable(group.route) { page ->
                         Section(group.title, { nav.closeSettingsPage(page) }) {
-                            SettingsScreen(group, values, onSignedOut = {
-                                nav.closeSettingsPage(page)
-                            }) { route ->
+                            SettingsScreen(group, values) { route ->
                                 if (route == "updates" && nav.currentBackStackEntry === page) startupItem = null
                                 nav.openSettingsChild(page, route)
                             }

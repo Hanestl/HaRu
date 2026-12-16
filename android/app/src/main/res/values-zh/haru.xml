@@ -41,7 +41,6 @@
     <string name="haru_orientation">全屏方向</string>
     <string name="haru_preview">视频预览</string>
     <string name="haru_prefetch">预取下一页</string>
-    <string name="haru_incognito">无痕浏览</string>
     <string name="haru_history">保存搜索历史</string>
     <string name="haru_blur">模糊视频封面</string>
     <string name="haru_about">关于 HaRu</string>

@@ -15,7 +15,6 @@
     <string name="player_exit">退出全屏</string>
     <string name="player_volume">音量</string>
     <string name="player_seek">播放进度</string>
-    <string name="player_expand">展开播放器</string>
     <string name="queue_start">从这里连播</string>
     <string name="queue_previous">上一个视频</string>
     <string name="queue_next">下一个视频</string>

@@ -194,7 +194,7 @@ class PlaybackServiceTest {
         }
         val first = Any()
         val second = Any()
-        val keys = listOf("autoplay", "background", "incognito", "rememberPlaybackProgress")
+        val keys = listOf("autoplay", "background", "rememberPlaybackProgress")
         val saved = app.prefs.all.filterKeys { it in keys }
         var connected = false
         var service: PlaybackService? = null
@@ -209,7 +209,7 @@ class PlaybackServiceTest {
                 else loopbackItem(server, file, video)
             }
             app.prefs.edit().putBoolean("autoplay", false).putBoolean("background", false)
-                .putBoolean("incognito", online).putBoolean("rememberPlaybackProgress", !online).apply()
+                .putBoolean("rememberPlaybackProgress", !online).apply()
             val intent = Intent(app, PlaybackService::class.java).setAction(PlaybackService.LOCAL_ACTION)
             connected = app.bindService(intent, connection, Context.BIND_AUTO_CREATE)
             assertTrue(connected)

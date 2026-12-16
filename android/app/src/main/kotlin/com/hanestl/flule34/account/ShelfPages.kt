@@ -3,7 +3,14 @@ package com.hanestl.flule34.account
 import androidx.compose.runtime.*
 import com.hanestl.flule34.Site
 
-internal class ShelfPages(private val playlistSite: Site? = null, private val fetch: suspend (Int) -> Page) {
+internal class ShelfPages(
+    private val playlistSite: Site? = null, private val cacheKey: ShelfKey? = null,
+    private val cache: ShelfCache = libraryCache, private val fetch: suspend (Int) -> Page,
+) {
+    private var entry = cacheKey?.let(cache::lookup)
+
+    fun needsRead(): Boolean = number == 0 || cacheKey != null && cache.lookup(cacheKey) !== entry
+
     // Keep the sorted grid stable while a subscription detail replaces the directory UI.
     val subscriptionStamps by lazy { mutableStateMapOf<String, SubscriptionStamp>() }
     var stampSession: SubscriptionActivityCache.Session? = null
@@ -18,10 +25,10 @@ internal class ShelfPages(private val playlistSite: Site? = null, private val fe
         }
     }
 
-    var content by mutableStateOf(Page())
-    var number by mutableIntStateOf(0)
+    var content by mutableStateOf(entry?.content ?: Page())
+    var number by mutableIntStateOf(entry?.number ?: 0)
         private set
-    var end by mutableStateOf(false)
+    var end by mutableStateOf(entry?.end ?: false)
         private set
 
     private var removedPath by mutableStateOf<String?>(null)
@@ -80,6 +87,7 @@ internal class ShelfPages(private val playlistSite: Site? = null, private val fe
 
     suspend fun load(n: Int) {
         require(n == 1 || n == number + 1)
+        if (n == 1) entry = cacheKey?.let(cache::begin)
         if (playlistSite != null) {
             require(n == 1)
             // Publish only a complete directory, so a failed refresh leaves the old rows intact.
@@ -101,6 +109,7 @@ internal class ShelfPages(private val playlistSite: Site? = null, private val fe
             content = Page(items = items.values.toList())
             number = last
             end = true
+            entry?.let { cache.publish(it, content, number, end) }
             return
         }
         val batch = fetch(n)
@@ -110,14 +119,18 @@ internal class ShelfPages(private val playlistSite: Site? = null, private val fe
         end = merged == previous
         content = merged
         number = n
+        entry?.let { cache.publish(it, content, number, end) }
     }
 }
 
 @Composable
 internal fun rememberShelfPages(tasks: Tasks, initialFilter: PlaylistFilter? = null,
-                               playlistSite: Site? = null, fetch: suspend (Int) -> Page): ShelfPages {
+                               playlistSite: Site? = null, cacheKey: ShelfKey? = null,
+                               active: Boolean = true, fetch: suspend (Int) -> Page): ShelfPages {
     val latestFetch by rememberUpdatedState(fetch)
-    val pages = remember(playlistSite) { ShelfPages(playlistSite) { latestFetch(it) } }
-    LaunchedEffect(pages) { tasks.launchRead(pages.pageRead(1, initialFilter)) }
+    val pages = remember(playlistSite, cacheKey) { ShelfPages(playlistSite, cacheKey) { latestFetch(it) } }
+    LaunchedEffect(pages, active) {
+        if (active && pages.needsRead()) tasks.launchRead(pages.pageRead(1, initialFilter))
+    }
     return pages
 }

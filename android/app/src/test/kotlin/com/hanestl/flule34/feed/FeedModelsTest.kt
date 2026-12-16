@@ -348,6 +348,33 @@ class FeedModelsTest {
         assertFalse(switched.toggle(Entity("tag", "2", "t2", true)).params().containsKey("temp_skip_items"))
     }
 
+    @Test fun eachHomeChannelRestoresItsOwnFiltersAndTimelineAfterSearch() {
+        val state = FeedState()
+        val latest = Channel("path", "/latest-updates/", "Latest")
+        val popular = Channel("path", "/most-popular/", "Popular")
+        fun page(channel: Channel) = state.timeline(Listing(Site.R34, channel, "", state.filters, ""))
+        state.syncHomeOrientation(ContentOrientation.MUSIC)
+        val duration = state.filters.set("duration_from", "300")
+        state.filters = duration
+        val original = page(latest).apply { next = 5 }
+        state.selectChannel(Site.R34, 2)
+        assertEquals(Filters().set("flag1", ContentOrientation.MUSIC.flag), state.filters)
+        val date = state.filters.set("post_date_to", "2026-01-01")
+        state.filters = date
+        assertNotSame(original.grid, page(popular).grid)
+        state.search = true
+        state.applySearchFilters(Filters().set("duration_to", "60"))
+        state.back()
+        assertEquals(date, state.filters)
+        state.selectChannel(Site.R34, 1)
+        assertEquals(duration, state.filters)
+        assertSame(original, page(latest))
+        assertEquals(5, page(latest).next)
+        state.syncHomeOrientation(ContentOrientation.ALL)
+        state.selectChannel(Site.R34, 2)
+        assertEquals(date.set("flag1", ""), state.filters)
+    }
+
     @Test fun changingHomeOrientationPreservesChannelRangesAndNestedSearch() {
         val state = FeedState()
         state.syncHomeOrientation(ContentOrientation.MUSIC)
@@ -688,13 +715,12 @@ class FeedModelsTest {
         assertEquals(3, mergePage(seed, listOf(video.copy(id = "3")), false).size)
     }
 
-    @Test fun anonymousDisabledAndPrivateSearchesAreNotRecorded() {
-        assertFalse(shouldSaveHistory(null, true, false, "term"))
-        assertFalse(shouldSaveHistory("", true, false, "term"))
-        assertFalse(shouldSaveHistory("user", false, false, "term"))
-        assertFalse(shouldSaveHistory("user", true, true, "term"))
-        assertFalse(shouldSaveHistory("user", true, false, " "))
-        assertTrue(shouldSaveHistory("user", true, false, "term"))
+    @Test fun historyRequiresOwnerOptInAndNonBlankQuery() {
+        assertFalse(shouldSaveHistory(null, true, "term"))
+        assertFalse(shouldSaveHistory("", true, "term"))
+        assertFalse(shouldSaveHistory("user", false, "term"))
+        assertFalse(shouldSaveHistory("user", true, " "))
+        assertTrue(shouldSaveHistory("user", true, "term"))
     }
 
     @Test fun previewTriesTitleThenDistinctSlugWithoutQuery() {

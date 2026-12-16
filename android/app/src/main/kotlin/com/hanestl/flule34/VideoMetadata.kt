@@ -105,9 +105,12 @@ internal fun VideoMetadata(
             else -> search(kind, name)
         }
     }
-    MetadataGroup(data, data.categories, R.string.feed_category, Icons.Outlined.Category, "category", marks, ::choose)
-    MetadataGroup(data, data.tags, R.string.feed_tag, Icons.Default.Tag, "tag", marks, ::choose)
-    MetadataGroup(data, data.artists, R.string.feed_model, Icons.Outlined.Brush, "model", marks, ::choose)
+    // A staggered-grid item places siblings at the same origin. Give the groups one layout root.
+    Column(Modifier.fillMaxWidth()) {
+        MetadataGroup(data, data.categories, R.string.feed_category, Icons.Outlined.Category, "category", marks, ::choose)
+        MetadataGroup(data, data.tags, R.string.feed_tag, Icons.Default.Tag, "tag", marks, ::choose)
+        MetadataGroup(data, data.artists, R.string.feed_model, Icons.Outlined.Brush, "model", marks, ::choose)
+    }
     collection?.let { item ->
         val kindLabel = when (item.kind) {
             "category" -> R.string.feed_category
@@ -158,7 +161,7 @@ private fun MetadataGroup(data: Detail, values: List<String>, title: Int, icon: 
         else -> colors.surfaceContainerHighest to colors.outlineVariant
     }
     SectionTitle(stringResource(title))
-    FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         (if (expanded) tags else tags.take(5)).forEach { tag ->
             val item = data.collections.singleOrNull { it.kind == kind && it.title == tag }
@@ -170,7 +173,8 @@ private fun MetadataGroup(data: Detail, values: List<String>, title: Int, icon: 
             Surface(onClick = { search(kind, tag) }, enabled = !busy, modifier = Modifier.widthIn(max = 560.dp),
                 shape = RoundedCornerShape(16.dp), color = background, contentColor = colors.onSurface,
                 border = BorderStroke(1.dp, outline)) {
-                Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.wrapContentHeight().padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                         if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         else {
@@ -190,7 +194,7 @@ private fun MetadataGroup(data: Detail, values: List<String>, title: Int, icon: 
                         }
                     }
                     Spacer(Modifier.width(6.dp))
-                    ProvideTextStyle(MaterialTheme.typography.labelLarge) {
+                    ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
                         if (kind == "model") Text(tag + suffix, Modifier.weight(1f, fill = false))
                         else TranslatedText(tag, Modifier.weight(1f, fill = false), site = video.site, kind = kind, suffix = suffix)
                     }

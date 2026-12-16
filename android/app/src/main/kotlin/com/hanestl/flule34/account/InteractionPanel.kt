@@ -182,7 +182,8 @@ internal fun DetailInteractions(
             pending = action
             try {
                 block()
-                actions = api.actions(video)
+                // The validated R34 response is definitive; a second GET may be public or stale.
+                if (hanime || action != DetailMutation.Membership) actions = api.actions(video)
             } finally { pending = null }
         }
     }
@@ -204,7 +205,10 @@ internal fun DetailInteractions(
             }
         }
         DetailMembershipButtons(video.site, actions, localActions, pending = pending, busy = tasks.busy, toggle = { favorite ->
-            change(DetailMutation.Membership) { api.membership(video, !favorite) }
+            change(DetailMutation.Membership) {
+                api.membership(video, !favorite)
+                if (!hanime) actions = actions?.copy(favorite = !favorite)
+            }
         }, playlist = {
             if (authenticated()) picker = Shelf.PLAYLISTS else login = true
         })

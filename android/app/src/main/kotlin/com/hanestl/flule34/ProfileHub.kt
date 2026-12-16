@@ -128,10 +128,23 @@ private fun HubTile(label: Int, icon: ImageVector, onClick: () -> Unit) {
     }
 }
 
-internal class ProfileSlot(val id: String?) {
+internal class ProfileSlot(val id: String?, private val clock: () -> Long = ::accountClockMs) {
     private var nextRead = 0L
     private var latestDetails = 0L
     private var latestCount = 0L
+    private var detailsAt: Long? = null
+    private var countAt: Long? = null
+
+    fun freshDetails() = detailsAt?.let { clock() - it in 0L until ACCOUNT_CACHE_MS } == true
+    fun freshCount() = countAt?.let { clock() - it in 0L until ACCOUNT_CACHE_MS } == true
+
+    fun invalidate() {
+        // Preserve visible data but reject responses started before the explicit refresh.
+        latestDetails = beginRead()
+        latestCount = latestDetails
+        detailsAt = null
+        countAt = null
+    }
 
     fun beginRead(): Long = ++nextRead
 
@@ -151,9 +164,11 @@ internal class ProfileSlot(val id: String?) {
             return
         }
         latestDetails = read
+        detailsAt = clock()
         // The public subscriber count can arrive separately from the member details.
         if (fresh.subscriberCount != null && read >= latestCount) {
             latestCount = read
+            countAt = clock()
             member = fresh
         } else {
             member = fresh.copy(subscriberCount = member?.subscriberCount)
@@ -164,6 +179,7 @@ internal class ProfileSlot(val id: String?) {
         val current = member ?: return
         if (current.id != owner || read < latestDetails || read < latestCount) return
         latestCount = read
+        countAt = clock()
         member = current.copy(subscriberCount = count)
     }
 }
@@ -196,7 +212,8 @@ internal fun ProfileHub(
             key(site, id) {
                 if (id != null) {
                     val api = accountApi(site)
-                    LaunchedEffect(api) {
+                    LaunchedEffect(api, slot) {
+                        if (slot.freshDetails()) return@LaunchedEffect
                         val read = slot.beginRead()
                         try { slot.update(loadProfile(api), read) }
                         catch (e: CancellationException) { throw e }
@@ -286,15 +303,18 @@ internal fun ProfileDetails(site: Site, slot: ProfileSlot, back: () -> Unit) {
         var logout by remember { mutableStateOf(false) }
         var pulling by remember { mutableStateOf(false) }
         var reading by remember { mutableStateOf(true) }
-        var background by remember { mutableStateOf(site == Site.R34 && slot.hasCachedDetails()) }
-        val refresh = {
+        var background by remember { mutableStateOf(slot.hasCachedDetails()) }
+        fun load() {
+            if (slot.freshDetails() && (site != Site.HANIME || slot.freshCount())) return
             tasks.launchRead {
                 try {
                     reading = true
                     val read = slot.beginRead()
-                    val fresh = api.profile()?.takeIf { it.id == id }
-                    slot.update(requireNotNull(fresh), read)
-                    if (site == Site.HANIME) {
+                    if (!slot.freshDetails()) {
+                        val fresh = api.profile()?.takeIf { it.id == id }
+                        slot.update(requireNotNull(fresh), read)
+                    }
+                    if (site == Site.HANIME && !slot.freshCount()) {
                         try {
                             val count = publicApi.hanimeSubscribers(id)
                             if (count != null) slot.updateSubscriberCount(id, count, read)
@@ -307,7 +327,11 @@ internal fun ProfileDetails(site: Site, slot: ProfileSlot, back: () -> Unit) {
                 } finally { pulling = false }
             }
         }
-        LaunchedEffect(Unit) { refresh() }
+        val refresh = {
+            slot.invalidate()
+            load()
+        }
+        LaunchedEffect(slot) { load() }
         var editing by remember { mutableStateOf(false) }
         var changingPassword by remember { mutableStateOf(false) }
         val passwordUpdated = stringResource(R.string.hub_password_updated)

@@ -30,12 +30,10 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
 import com.hanestl.flule34.player.PlayerCollapseState
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.lazy.staggeredgrid.*
@@ -173,8 +171,10 @@ internal fun VideoDetail(video: Video, open: (Video) -> Unit, back: () -> Unit,
                     VideoMetadata(data, subscription, openCollection, collectionAction, marks, search)
                 }
                 if (data.uploader.isNotBlank()) item(span = StaggeredGridItemSpan.FullLine) {
-                    SectionTitle(stringResource(R.string.vdetail_uploader))
-                    UploaderCard(data, openUploader)
+                    Column(Modifier.fillMaxWidth()) {
+                        SectionTitle(stringResource(R.string.vdetail_uploader))
+                        UploaderCard(data, openUploader)
+                    }
                 }
             }
         }
@@ -385,26 +385,25 @@ internal fun DetailBody(
     comments: (@Composable (LazyListState) -> Unit)? = null, playback: PlaybackPauseHandle? = null,
     content: @Composable () -> Unit,
 ) {
-    val threshold = with(LocalDensity.current) { 96.dp.toPx() }
-    val collapse = remember(data.video, threshold) { PlayerCollapseState(threshold) }
     val discussion = rememberLazyListState()
     val pager = rememberPagerState { if (comments == null) 1 else 2 }
     val scope = rememberCoroutineScope()
-    val list = if (pager.currentPage == 0) overview else discussion
+    val collapse = remember(data.video, pager, overview, discussion) {
+        PlayerCollapseState {
+            val list = if (pager.currentPage == 0) overview else discussion
+            !list.canScrollBackward
+        }
+    }
     val focus = LocalFocusManager.current
     LaunchedEffect(pager.currentPage, collapse) {
         if (pager.currentPage == 0 && collapse.composingComment) focus.clearFocus()
-    }
-    LaunchedEffect(list, collapse) {
-        // A newly selected tab may already be at the top. Only react to a return to the top.
-        snapshotFlow { list.canScrollBackward }.drop(1).collect { if (!it) collapse.onListAtTop() }
     }
     Column(Modifier.fillMaxSize()) {
         VideoPlayer(data, Modifier.fillMaxWidth(), collapse, onBack = back, pauseHandle = playback)
         val body = Modifier.weight(1f).nestedScroll(collapse)
         if (comments == null) Box(body) { content() }
         else {
-            DetailTabs(pager.currentPage) { scope.launch { pager.animateScrollToPage(it) } }
+            DetailTabs(pager.currentPage) { scope.launch { pager.scrollToPage(it) } }
             var visited by rememberSaveable(data.video.id) { mutableStateOf(false) }
             LaunchedEffect(pager.currentPage) { if (pager.currentPage == 1) visited = true }
             HorizontalPager(state = pager, modifier = body, beyondViewportPageCount = 1) { page ->

@@ -78,8 +78,7 @@ class PlaybackService : MediaSessionService() {
     }
     private val app get() = application as HaruApp
     private val prefs get() = app.prefs
-    private val rememberProgress get() = !prefs.getBoolean("incognito", false) &&
-        prefs.getBoolean("rememberPlaybackProgress", true)
+    private val rememberProgress get() = prefs.getBoolean("rememberPlaybackProgress", true)
     private lateinit var session: MediaSession
     internal lateinit var player: ExoPlayer
         private set

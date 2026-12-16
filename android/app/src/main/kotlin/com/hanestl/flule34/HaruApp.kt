@@ -24,7 +24,7 @@ class HaruApp : Application(), SingletonImageLoader.Factory {
     internal val diagnostics by lazy { DiagnosticLog(java.io.File(noBackupFilesDir, "diagnostics")) }
     internal fun logEvent(event: DiagnosticEvent, status: Int = 0) {
         appScope.launch(Dispatchers.IO) {
-            if (!prefs.getBoolean("incognito", false)) runCatching { diagnostics.record(event, status) }
+            runCatching { diagnostics.record(event, status) }
         }
     }
     val ready = MutableStateFlow(false)

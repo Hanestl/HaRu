@@ -41,7 +41,6 @@
     <string name="haru_orientation">전체 화면 방향</string>
     <string name="haru_preview">동영상 미리보기</string>
     <string name="haru_prefetch">다음 페이지 미리 로드</string>
-    <string name="haru_incognito">시크릿 모드</string>
     <string name="haru_history">검색 기록 저장</string>
     <string name="haru_blur">동영상 썸네일 흐리게</string>
     <string name="haru_about">HaRu 소개</string>

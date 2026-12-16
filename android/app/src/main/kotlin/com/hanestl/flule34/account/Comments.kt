@@ -24,6 +24,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -154,22 +155,31 @@ internal fun Comments(api: AccountApi, video: Video, initialRows: List<Comment>?
         val request = pendingActions ?: tasks
         val retry = if (pendingActions != null) retryActions else refresh
         val needsAction = request.error == R.string.account_required || request.error == R.string.account_verify
+        val player = LocalCommentPlayer.current
         PullToRefreshBox(isRefreshing = tasks.busy && rows.isNotEmpty(), onRefresh = retry,
             modifier = Modifier.weight(1f).fillMaxWidth().pointerInput(focus) {
                 detectTapGestures(onTap = { focus.clearFocus() })
             }, contentAlignment = Alignment.Center) {
-            when {
-                rows.isEmpty() && needsAction -> request.Status(api.site, retry)
-                rows.isEmpty() && request.error != 0 && !loaded -> {
-                    OutlinedButton(onClick = { request.retryOr(retry) }) {
-                        Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.discussion_retry))
+            // Empty and error states also need a scrollable child for pull-to-refresh and player drags.
+            // Catch a drag crossing the top before refresh consumes its post-scroll remainder.
+            val listModifier = if (player == null) Modifier else Modifier.nestedScroll(player)
+            LazyColumn(listModifier.fillMaxSize(), state = list) {
+                if (rows.isEmpty()) {
+                    item {
+                        Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
+                            when {
+                                needsAction -> request.Status(api.site, retry)
+                                request.error != 0 && !loaded -> OutlinedButton(onClick = { request.retryOr(retry) }) {
+                                    Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(R.string.discussion_retry))
+                                }
+                                !loaded || request.busy -> CircularProgressIndicator()
+                                else -> Text(stringResource(R.string.discussion_empty))
+                            }
+                        }
                     }
-                }
-                rows.isEmpty() && (!loaded || request.busy) -> CircularProgressIndicator()
-                rows.isEmpty() -> Text(stringResource(R.string.discussion_empty))
-                rows.isNotEmpty() -> LazyColumn(Modifier.fillMaxSize(), state = list) {
+                } else {
                     itemsIndexed(rows, key = { index, row -> "$index:${row.id}" }) { _, row ->
                         Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
                             val children = replies.visible(row.id)

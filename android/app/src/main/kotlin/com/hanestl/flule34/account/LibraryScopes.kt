@@ -117,7 +117,7 @@ private fun LocalScope(
                         if (opened() == null && !switching && index != pager.currentPage) {
                             switching = true
                             scope.launch {
-                                try { pager.animateScrollToPage(index) }
+                                try { pager.scrollToPage(index) }
                                 finally { switching = false }
                             }
                         }

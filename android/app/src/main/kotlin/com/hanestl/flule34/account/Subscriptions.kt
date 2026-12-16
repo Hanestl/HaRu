@@ -99,7 +99,7 @@ private enum class SubscriptionOrder(val label: Int) {
 internal fun SubscriptionBrowser(
     pages: ShelfPages, tasks: Tasks, columns: Int, open: (CollectionItem) -> Unit,
     unfollow: (CollectionItem) -> Unit, footer: @Composable () -> Unit,
-    cache: SubscriptionActivityCache? = null,
+    cache: SubscriptionActivityCache? = null, active: Boolean = true,
     recent: suspend (CollectionItem) -> List<Video>,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -111,7 +111,7 @@ internal fun SubscriptionBrowser(
     var checkedSources by remember(items, cache) { mutableStateOf<Int?>(null) }
     val needsPages = query.isNotBlank() || order != SubscriptionOrder.ADDED
     var extraPages by rememberSaveable(needsPages) { mutableIntStateOf(0) }
-    val autoLoad = needsPages && extraPages < 5 && !pages.end && !pages.needsSubscriptionRefill
+    val autoLoad = active && needsPages && extraPages < 5 && !pages.end && !pages.needsSubscriptionRefill
     LaunchedEffect(autoLoad, pages.number, tasks.busy, tasks.error) {
         if (autoLoad && pages.number > 0 && !tasks.busy && tasks.error == 0) {
             delay(250)
@@ -121,8 +121,8 @@ internal fun SubscriptionBrowser(
             }
         }
     }
-    LaunchedEffect(order, items, autoLoad, failed.isEmpty(), cache) {
-        if (order != SubscriptionOrder.UPDATED || autoLoad) return@LaunchedEffect
+    LaunchedEffect(active, order, items, autoLoad, failed.isEmpty(), cache) {
+        if (!active || order != SubscriptionOrder.UPDATED || autoLoad) return@LaunchedEffect
         val session = cache?.open()
         val now = System.currentTimeMillis() / 1000
         if (session != null) {

@@ -1,5 +1,7 @@
 package com.hanestl.flule34.account
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -133,7 +135,7 @@ internal fun PlaylistDialog(
         }
     }
     LaunchedEffect(detail, videos.size, loading) {
-        if (loading || detail == null || !app.prefs.getBoolean("prefetch", true) || app.prefs.getBoolean("incognito", false)) return@LaunchedEffect
+        if (loading || detail == null || !app.prefs.getBoolean("prefetch", true)) return@LaunchedEffect
         for (item in lookAhead(videos, index)) {
             try { cache.get(item) { loadDetail?.invoke(it) ?: app.api.detail(it) } }
             catch (e: CancellationException) { throw e } catch (_: Exception) { break }
@@ -142,7 +144,10 @@ internal fun PlaylistDialog(
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val nav = rememberNavController()
         Scaffold(snackbarHost = { SnackbarHost(messages) }) { insets ->
-            NavHost(nav, "queue", Modifier.padding(insets)) {
+            NavHost(nav, "queue", Modifier.padding(insets),
+                enterTransition = { EnterTransition.None }, exitTransition = { ExitTransition.None },
+                popEnterTransition = { EnterTransition.None }, popExitTransition = { ExitTransition.None },
+            ) {
                 composable("queue") { page ->
                     Column(Modifier.fillMaxSize()) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -242,11 +247,11 @@ private fun QueueMetadata(data: Detail, open: (DiscoveryItem) -> Unit) {
             val items = data.collections.filter { it.kind == kind }
             if (items.isEmpty()) continue
             Text(stringResource(label), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (item in items) {
                     AssistChip(onClick = { open(item) }, label = {
                         ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
-                            TranslatedText(item.title, site = data.video.site, kind = kind)
+                            TranslatedText(item.title, Modifier.padding(vertical = 6.dp), site = data.video.site, kind = kind)
                         }
                     }, leadingIcon = if (kind == "tag") ({ Text("#") }) else null)
                 }

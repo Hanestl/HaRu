@@ -41,7 +41,6 @@
     <string name="haru_orientation">Full-screen orientation</string>
     <string name="haru_preview">Video preview</string>
     <string name="haru_prefetch">Prefetch next page</string>
-    <string name="haru_incognito">Private browsing</string>
     <string name="haru_history">Save search history</string>
     <string name="haru_blur">Blur video thumbnails</string>
     <string name="haru_about">About HaRu</string>

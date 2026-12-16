@@ -40,6 +40,8 @@ The native app reuses the existing database for local collections, playback prog
 
 Android WebView cookies maintain website sessions. HaRu stores account IDs in private app storage and does not store website passwords directly. Local collections, download records, playback progress, settings, search history, and translations remain on the device. The app includes no advertising, analytics, or third-party crash-reporting SDKs.
 
+When you are signed in, HaRu saves searches separately for each site and account. In privacy settings, you can stop saving new searches or clear the current account’s search history. To sign out of a site, open its account page.
+
 Website account data remains under the control of each website. See [PRIVACY.md](PRIVACY.md) for details.
 
 ## Local build

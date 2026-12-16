@@ -46,7 +46,6 @@
     <string name="hub_uploads_hint">サイトでアップロード済みの動画を管理</string>
     <string name="hub_messages_hint">サイトのメッセージセンターを開く</string>
     <string name="hub_profile_retry">データを読み込めませんでした。再試行</string>
-    <string name="hub_privacy_logout">%1$s からログアウト</string>
     <string name="hub_logout_title">%1$s からログアウトしますか？</string>
     <string name="hub_logout_hint">この端末で %1$s からログアウトします。もう一方のアカウント、ダウンロード、ローカルライブラリには影響しません。</string>
     <string name="hub_logout_action">ログアウト</string>

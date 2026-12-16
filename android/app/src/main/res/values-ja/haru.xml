@@ -41,7 +41,6 @@
     <string name="haru_orientation">全画面の向き</string>
     <string name="haru_preview">動画プレビュー</string>
     <string name="haru_prefetch">次のページを先読み</string>
-    <string name="haru_incognito">シークレットモード</string>
     <string name="haru_history">検索履歴を保存</string>
     <string name="haru_blur">動画のサムネイルをぼかす</string>
     <string name="haru_about">HaRuについて</string>

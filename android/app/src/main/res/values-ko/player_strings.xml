@@ -15,7 +15,6 @@
     <string name="player_exit">전체 화면 종료</string>
     <string name="player_volume">볼륨</string>
     <string name="player_seek">재생 위치</string>
-    <string name="player_expand">플레이어 펼치기</string>
     <string name="queue_start">여기부터 연속 재생</string>
     <string name="queue_previous">이전 동영상</string>
     <string name="queue_next">다음 동영상</string>

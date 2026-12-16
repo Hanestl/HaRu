@@ -204,7 +204,7 @@ class NativeUiTest {
         check(app.packageName == "com.hanestl.flule34.nativedebug")
         if (android.os.Build.VERSION.SDK_INT < 29) return
         val fields = ui.onAllNodes(hasSetTextAction()).fetchSemanticsNodes()
-        check(fields.size == 2 && fields.all { it.config[SemanticsProperties.EditableText].isEmpty() })
+        check(fields.size == (if (name.startsWith("signin-hanime-")) 0 else 2) && fields.all { it.config[SemanticsProperties.EditableText].isEmpty() })
         val image = ui.runOnIdle {
             val activity = ui.activity.window.decorView.rootView
             val sheet = android.view.inspector.WindowInspector.getGlobalWindowViews().single {
@@ -1011,6 +1011,28 @@ class NativeUiTest {
         ui.onNode(back).assertDoesNotExist()
         ui.runOnIdle { check(exits == 1) }
         ui.onNodeWithText(item.title).assertIsDisplayed()
+    }
+
+    @Test fun metadataRowsDoNotOverlapInsideDetailGrid() {
+        val tag = "First line\nSecond line"
+        val detail = Detail(Video(Site.R34, "42", "Demo", ""), emptyList(),
+            categories = listOf("Category sample"), tags = listOf(tag), artists = listOf("Artist sample"))
+        ui.setContent {
+            OfflineReviewTheme {
+                DetailOverview(androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState(),
+                    emptyList(), 2, false, false, {}, {}) {
+                    item(span = androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan.FullLine) {
+                        VideoMetadata(detail) { _, _ -> }
+                    }
+                }
+            }
+        }
+        fun bounds(label: String) = ui.onNodeWithText(label).getUnclippedBoundsInRoot()
+        val category = bounds("Category sample")
+        val wrapped = bounds(tag)
+        val artist = bounds("Artist sample")
+        check(category.bottom < wrapped.top && wrapped.bottom < artist.top)
+        check(wrapped.bottom - wrapped.top > category.bottom - category.top)
     }
 
     @Test fun metadataCountsAreDisplayOnly() {
@@ -3181,35 +3203,15 @@ class NativeUiTest {
         ui.runOnIdle { check(returned) }
     }
 
-    @Test fun privacyLogoutCancelsOnAccountChangeAndConfirmsOnlyTheSelectedOwner() {
-        val owner = androidx.compose.runtime.mutableStateOf<String?>(null)
-        val enabled = androidx.compose.runtime.mutableStateOf(true)
-        val calls = mutableListOf<String>()
-        ui.setContent {
-            OfflineReviewTheme {
-                Column { PrivacyLogout(owner.value, enabled.value) { calls.add(it) } }
-            }
+    @Test fun privacyOnlyOffersLocalActionsWhenSignedIn() {
+        val accounts = mapOf("account_R34_id" to "42", "account_HANIME_id" to "73")
+        ui.setContent { OfflineReviewTheme { SettingsScreen(SettingsGroup.Privacy, accounts) {} } }
+        for (site in Site.entries) {
+            ui.onNodeWithText(app.getString(R.string.privacy_search, site.label)).assertIsEnabled()
         }
-        val button = ui.onNodeWithText(app.getString(R.string.hub_privacy_logout, Site.R34.label))
-        val title = ui.onNodeWithText(app.getString(R.string.hub_logout_title, Site.R34.fullName))
-        button.assertDoesNotExist()
-        ui.runOnIdle { owner.value = "42"; enabled.value = false }
-        button.assertIsNotEnabled()
-        ui.runOnIdle { enabled.value = true }
-        button.performClick()
-        title.assertIsDisplayed()
-        ui.onNodeWithText(app.getString(android.R.string.cancel)).performClick()
-        title.assertDoesNotExist()
-        button.performClick()
-        title.assertIsDisplayed()
-        ui.runOnIdle { owner.value = "73" }
-        title.assertDoesNotExist()
-        ui.runOnIdle { check(calls.isEmpty()) }
-        button.performClick()
-        ui.onNodeWithText(app.getString(R.string.hub_logout_action)).performClick()
-        title.assertDoesNotExist()
-        ui.runOnIdle { check(calls == listOf("73")) }
+        ui.onNodeWithText(app.getString(R.string.hub_logout_action), substring = true).assertDoesNotExist()
     }
+
 
     @Test fun privacyHistoryPromptClosesOnlyWhenItsOwnAccountChanges() {
         val accounts = androidx.compose.runtime.mutableStateOf(mapOf("account_R34_id" to "42", "account_HANIME_id" to "42"))
@@ -3241,7 +3243,6 @@ class NativeUiTest {
         check(app.packageName.endsWith(".nativedebug"))
         val values = mapOf("account_${Site.HANIME.name}_id" to "123")
         ui.setContent { MaterialTheme { SettingsScreen(SettingsGroup.Privacy, values) {} } }
-        ui.onNodeWithText(app.getString(R.string.hub_privacy_logout, Site.R34.label)).assertDoesNotExist()
         fun history(site: Site) = ui.onNodeWithText(app.getString(R.string.privacy_search, site.label))
         history(Site.R34).assertIsNotEnabled()
         history(Site.HANIME).assertIsEnabled().performClick()
@@ -3521,7 +3522,7 @@ class NativeUiTest {
             ui.onNode(action).performScrollTo().performClick()
             awaitNode(sheet)
             ui.onNode(sheet).assertIsDisplayed()
-            ui.onAllNodes(hasSetTextAction() and hasAnyAncestor(sheet)).assertCountEquals(2)
+            ui.onAllNodes(hasSetTextAction() and hasAnyAncestor(sheet)).assertCountEquals(if (site == Site.HANIME) 0 else 2)
             ui.onNodeWithTag("signin-${other.name}").assertDoesNotExist()
             ui.onNodeWithText(app.getString(R.string.haru_share)).assertDoesNotExist()
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
@@ -3715,7 +3716,7 @@ class NativeUiTest {
             OfflineReviewTheme {
                 val target = site.value
                 val owners = Site.entries.associateWith { if (it == target) owner.value else null }
-                val state = com.hanestl.flule34.feed.rememberFeedState(target, owners, false)
+                val state = com.hanestl.flule34.feed.rememberFeedState(target, owners)
                 current = state
                 androidx.compose.runtime.key(state) {
                     val channels = com.hanestl.flule34.feed.homeChannels(target)
@@ -3741,7 +3742,7 @@ class NativeUiTest {
             captureOfflineReview("home-following-${target.name.lowercase()}")
             ui.onNodeWithText(app.getString(R.string.account_login)).performClick()
             awaitNode(hasTestTag("signin-${target.name}"))
-            ui.onAllNodes(hasSetTextAction()).assertCountEquals(2)
+            ui.onAllNodes(hasSetTextAction()).assertCountEquals(if (target == Site.HANIME) 0 else 2)
             ui.runOnIdle { owner.value = target.searchOwner("42") }
             ui.onNodeWithText("Offline subscriptions").assertIsDisplayed()
             following.assertIsSelected()
@@ -4011,7 +4012,7 @@ class NativeUiTest {
         var clears = 0
         ui.setContent {
             OfflineReviewTheme {
-                com.hanestl.flule34.feed.SearchLanding(state, Site.R34, "offline", false, { submitted = it }, {},
+                com.hanestl.flule34.feed.SearchLanding(state, Site.R34, "offline", { submitted = it }, {},
                     loadHistory = { users.add(it); listOf("North", "West") },
                     delete = { text, owner -> users.add(owner); check(text == "North"); deletes++ },
                     clear = { users.add(it); clears++ },
@@ -4043,13 +4044,13 @@ class NativeUiTest {
         ui.runOnIdle { check(clears == 1 && popularLoads == 1 && users == List(3) { "offline" }) }
     }
 
-    @Test fun privateSearchSkipsHistoryAndPopularRetryHasDistinctEmptyState() {
+    @Test fun signedOutSearchSkipsHistoryAndPopularRetryHasDistinctEmptyState() {
         var historyCalls = 0
         var attempts = 0
         val state = FeedState()
         ui.setContent {
             MaterialTheme {
-                com.hanestl.flule34.feed.SearchLanding(state, Site.R34, "offline", true, {}, {},
+                com.hanestl.flule34.feed.SearchLanding(state, Site.R34, null, {}, {},
                     loadHistory = { historyCalls++; listOf("Unexpected") }, delete = { _, _ -> error("Unexpected delete") },
                     clear = { error("Unexpected clear") }, popular = {
                         if (++attempts == 1) error("offline")
@@ -4058,7 +4059,7 @@ class NativeUiTest {
             }
         }
         awaitNode(hasText(app.getString(R.string.feed_popular_failed)))
-        ui.onNodeWithText(app.getString(R.string.feed_history)).assertDoesNotExist()
+        ui.onNodeWithText(app.getString(R.string.feed_home_history_login)).assertIsDisplayed()
         ui.onNodeWithText(app.getString(R.string.feed_retry)).performClick()
         awaitNode(hasText(app.getString(R.string.feed_popular_empty)))
         ui.runOnIdle { check(historyCalls == 0 && attempts == 2) }
@@ -5533,7 +5534,7 @@ class NativeUiTest {
             val sheet = hasTestTag("signin-${first.name}")
             awaitNode(sheet)
             ui.onNodeWithTag("signin-${other.name}").assertDoesNotExist()
-            ui.onAllNodes(hasSetTextAction()).assertCountEquals(2)
+            ui.onAllNodes(hasSetTextAction()).assertCountEquals(if (first == Site.HANIME) 0 else 2)
             ui.runOnIdle { accounts.value = mapOf("account_${first.name}_id" to "42") }
             ui.waitUntil(5000) { ui.onAllNodes(sheet).fetchSemanticsNodes().isEmpty() }
             // The signed-out card was disposed. Replaying its detached Clickable is not a user tap.
@@ -5608,7 +5609,7 @@ class NativeUiTest {
                 val sheet = hasTestTag("signin-${site.name}")
                 awaitNode(sheet)
                 ui.onNode(sheet).assertIsDisplayed()
-                ui.onAllNodes(hasSetTextAction() and hasAnyAncestor(sheet)).assertCountEquals(2)
+                ui.onAllNodes(hasSetTextAction() and hasAnyAncestor(sheet)).assertCountEquals(if (site == Site.HANIME) 0 else 2)
                 val title = if (site == Site.HANIME) R.string.signin_form_hanime_title else R.string.signin_form_r34_title
                 ui.onNode(hasText(app.getString(title)) and hasAnyAncestor(sheet)).assertIsDisplayed()
                 ui.onNodeWithTag("signin-${Site.entries.first { it != site }.name}").assertDoesNotExist()
@@ -5906,7 +5907,7 @@ class NativeUiTest {
             val sheet = hasTestTag("signin-${site.name}")
             awaitNode(sheet)
             ui.onNode(sheet).assertIsDisplayed()
-            ui.onAllNodes(hasSetTextAction()).assertCountEquals(2)
+            ui.onAllNodes(hasSetTextAction()).assertCountEquals(if (site == Site.HANIME) 0 else 2)
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             ui.waitUntil(5000) { ui.onAllNodes(sheet).fetchSemanticsNodes().isEmpty() }
             ui.onNode(tab).assertIsSelected()
@@ -6663,7 +6664,7 @@ class NativeUiTest {
         val sheet = hasTestTag("signin-${site.name}")
         awaitNode(sheet)
         ui.onNode(sheet).assertIsDisplayed()
-        ui.onAllNodes(hasSetTextAction()).assertCountEquals(2)
+        ui.onAllNodes(hasSetTextAction()).assertCountEquals(if (site == Site.HANIME) 0 else 2)
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         ui.waitUntil(5000) { ui.onAllNodes(sheet).fetchSemanticsNodes().isEmpty() }
         ui.onNodeWithText("Comment 29").assertIsDisplayed()
@@ -6887,31 +6888,28 @@ class NativeUiTest {
                 }
             }
             val play = hasContentDescription(app.getString(R.string.player_play))
-            val expand = hasText(app.getString(R.string.player_expand))
             awaitNode(play)
+            val viewport = ui.onNodeWithTag("detail-player-viewport")
+            fun height() = viewport.getUnclippedBoundsInRoot().let { it.bottom - it.top }
+            val full = height()
             val list = ui.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("paused-overview")))
-            ui.waitUntil(10_000) {
-                if (ui.onAllNodes(expand).fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty()) {
-                    list.performTouchInput { swipeUp(durationMillis = 500) }
-                }
-                ui.onAllNodes(expand).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
-            }
+            list.performTouchInput { swipe(center, center.copy(y = center.y - 80.dp.toPx()), 400) }
+            check(height() > 0.dp && height() < full)
+            list.performTouchInput { swipeUp(durationMillis = 500) }
+            check(height() == 0.dp)
             ui.onNodeWithText(app.getString(R.string.account_comments)).performClick()
-            ui.waitForIdle()
             ui.onNodeWithText("Reply 0").assertIsDisplayed()
-            ui.onNode(expand).assertIsDisplayed()
+            check(height() == 0.dp)
             captureOfflineReview("paused-comments-folded")
             ui.onNodeWithText(app.getString(R.string.vdetail_intro)).performClick()
-            ui.waitForIdle()
-            list.assertIsDisplayed()
-            ui.onNode(expand).assertIsDisplayed().performClick()
-            awaitNode(play)
-            ui.onNode(play).assertIsDisplayed()
-            ui.onNode(expand).assertDoesNotExist()
+            list.performScrollToIndex(0)
+            check(height() == 0.dp)
+            list.performTouchInput { swipeDown(durationMillis = 500) }
+            check(height() == full)
             list.performScrollToIndex(70)
             ui.onNodeWithContentDescription(app.getString(R.string.feed_top)).assertIsDisplayed().performClick()
             ui.onNodeWithText("Row 0").assertIsDisplayed()
-            ui.onNode(play).assertIsDisplayed()
+            check(height() == full)
         } finally {
             app.prefs.edit().putBoolean("autoplay", original).apply()
             file.delete()

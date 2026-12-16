@@ -4,7 +4,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
-import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.ManageSearch
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import android.content.ActivityNotFoundException
@@ -40,8 +39,6 @@ import android.os.Build
 import android.content.Intent
 import androidx.core.content.edit
 import androidx.core.net.toUri
-import com.hanestl.flule34.account.accountApi
-import com.hanestl.flule34.account.rememberTasks
 import com.hanestl.flule34.downloads.NotificationSettingsRow
 import com.hanestl.flule34.downloads.permissionGate
 import com.hanestl.flule34.feed.ContentOrientation
@@ -256,27 +253,8 @@ internal fun SettingsOrderEditor(orderKey: String, order: List<String>, save: (L
 }
 
 @Composable
-internal fun PrivacyLogout(owner: String?, enabled: Boolean, confirm: (String) -> Unit) {
-    if (owner.isNullOrBlank()) return
-    var prompting by remember(owner) { mutableStateOf(false) }
-    val currentOwner by rememberUpdatedState(owner)
-    Spacer(Modifier.height(12.dp))
-    OutlinedButton(onClick = { prompting = true }, modifier = Modifier.fillMaxWidth(), enabled = enabled) {
-        Icon(Icons.AutoMirrored.Outlined.Logout, null)
-        Spacer(Modifier.width(8.dp))
-        Text(stringResource(R.string.hub_privacy_logout, Site.R34.label))
-    }
-    if (prompting && enabled) ProfileLogoutDialog(Site.R34, { prompting = false }) {
-        if (prompting && currentOwner == owner) {
-            prompting = false
-            confirm(owner)
-        }
-    }
-}
-
-@Composable
 internal fun SettingsScreen(
-    group: SettingsGroup, values: Map<String, *>, onSignedOut: () -> Unit = {}, navigate: (String) -> Unit,
+    group: SettingsGroup, values: Map<String, *>, navigate: (String) -> Unit,
 ) {
     val application = app()
     val prefs = application.prefs
@@ -403,20 +381,7 @@ internal fun SettingsScreen(
                 }
                 Spacer(Modifier.height(12.dp))
                 DiagnosticLogPanel()
-                val logoutApi = accountApi(Site.R34)
-                val logoutTasks = rememberTasks()
-                val ownerKey = "account_${Site.R34.name}_id"
-                PrivacyLogout(values[ownerKey] as? String, !busy && pending == null && !logoutTasks.busy) { owner ->
-                    logoutTasks.launchTask {
-                        if (prefs.getString(ownerKey, null) != owner) return@launchTask
-                        logoutApi.logout()
-                        if (prefs.getString(ownerKey, null).isNullOrBlank()) onSignedOut()
-                    }
-                }
-                if (logoutTasks.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (logoutTasks.error != 0) Text(stringResource(logoutTasks.error), color = MaterialTheme.colorScheme.error)
                 Spacer(Modifier.height(12.dp))
-                toggle("incognito", R.string.haru_incognito)
                 action(stringResource(R.string.diag_title), Icons.Outlined.MonitorHeart,
                     stringResource(R.string.support_diagnostics_hint)) { navigate("diagnostics") }
             }

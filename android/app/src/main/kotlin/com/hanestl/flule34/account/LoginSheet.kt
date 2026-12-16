@@ -87,6 +87,7 @@ internal fun LoginSheet(site: Site, onDismiss: () -> Unit, onLoggedIn: () -> Uni
     val tasks = rememberTasks()
     val loggedIn by rememberUpdatedState(onLoggedIn)
     var webLogin by remember(site) { mutableStateOf(false) }
+    var showForm by remember(site) { mutableStateOf(!hanime) }
     val draft = rememberLoginDraft(site)
     if (webLogin) {
         OfficialPage(site, if (hanime) "/login" else "/login/", true, { webLogin = false }, onLoggedIn)
@@ -108,6 +109,19 @@ internal fun LoginSheet(site: Site, onDismiss: () -> Unit, onLoggedIn: () -> Uni
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         dragHandle = null,
     ) {
+        if (!showForm) {
+            HanimeLoginOptions(tasks.busy, tasks.error, onWeb = { webLogin = true },
+                onRegister = { openWebsite("/register") },
+                onContinue = {
+                    tasks.launchTask {
+                        val native = api.canUseNativeLogin()
+                        currentCoroutineContext().ensureActive()
+                        if (native) showForm = true else webLogin = true
+                    }
+                },
+            )
+            return@ModalBottomSheet
+        }
         LoginForm(site, tasks.busy, tasks.error, clearError = { tasks.error = 0 },
             draft = draft,
             modifier = Modifier.imePadding(),
@@ -118,6 +132,46 @@ internal fun LoginSheet(site: Site, onDismiss: () -> Unit, onLoggedIn: () -> Uni
                 loggedIn()
             }
         }
+    }
+}
+
+@Composable
+private fun LoginHeading(site: Site) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        BrandMark(site, size = 28)
+        Spacer(Modifier.width(10.dp))
+        Text(stringResource(if (site == Site.HANIME) R.string.signin_form_hanime_title else R.string.signin_form_r34_title),
+            style = MaterialTheme.typography.headlineSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+    Spacer(Modifier.height(16.dp))
+}
+
+@Composable
+private fun HanimeLoginOptions(
+    busy: Boolean, error: Int, onWeb: () -> Unit, onRegister: () -> Unit, onContinue: () -> Unit,
+) {
+    Column(
+        Modifier.testTag("signin-HANIME").fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        LoginHeading(Site.HANIME)
+        Text(stringResource(R.string.signin_web_hint), style = MaterialTheme.typography.bodyMedium)
+        if (error != 0) {
+            Spacer(Modifier.height(12.dp))
+            Text(stringResource(error), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = MaterialTheme.colorScheme.error)
+        }
+        Spacer(Modifier.height(24.dp))
+        Button(onClick = onContinue, modifier = Modifier.fillMaxWidth().testTag("signin-submit"), enabled = !busy) {
+            Text(stringResource(if (busy) R.string.signin_form_busy else R.string.account_login))
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = onWeb, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
+            Icon(Icons.Outlined.Language, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.signin_form_web))
+        }
+        TextButton(onClick = onRegister, enabled = !busy) { Text(stringResource(R.string.signin_form_register)) }
     }
 }
 
@@ -161,6 +215,17 @@ internal fun LoginForm(
     val focus = LocalFocusManager.current
     val emailFocus = remember { FocusRequester() }
     val passwordFocus = remember { FocusRequester() }
+    val verify = !busy && error == R.string.account_verify
+    val webRequired = hanime && verify
+    fun openWebLogin() {
+        if (busy) return
+        focus.clearFocus()
+        if (!hanime) draft.password = ""
+        visible = false
+        attempts = 0
+        clearError()
+        onWeb()
+    }
     fun openAccountLink(path: String) {
         if (busy) return
         focus.clearFocus()
@@ -170,6 +235,7 @@ internal fun LoginForm(
     }
     fun submit() {
         if (busy) return
+        if (webRequired) return openWebLogin()
         if (error != 0) clearError()
         attempts++
         draft.submit({ emailFocus.requestFocus() }, { passwordFocus.requestFocus() }) { email, password ->
@@ -186,13 +252,7 @@ internal fun LoginForm(
             .verticalScroll(scroll).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            BrandMark(site, size = 28)
-            Spacer(Modifier.width(10.dp))
-            Text(stringResource(if (hanime) R.string.signin_form_hanime_title else R.string.signin_form_r34_title),
-                style = MaterialTheme.typography.headlineSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        }
-        Spacer(Modifier.height(16.dp))
+        LoginHeading(site)
         val fieldColors = TextFieldDefaults.colors(
             focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
             disabledContainerColor = Color.Transparent, errorContainerColor = Color.Transparent,
@@ -234,7 +294,6 @@ internal fun LoginForm(
                 }
             },
         )
-        val verify = !busy && error == R.string.account_verify
         val feedback = remember { BringIntoViewRequester() }
         Column(Modifier.fillMaxWidth().bringIntoViewRequester(feedback)) {
             if (!busy && error != 0) {
@@ -251,18 +310,11 @@ internal fun LoginForm(
                         contentDescription = progress
                         liveRegion = LiveRegionMode.Polite
                     }, strokeWidth = 2.dp)
-                } else Text(stringResource(R.string.account_login))
+                } else Text(stringResource(if (webRequired) R.string.signin_form_web else R.string.account_login))
             }
-            if (hanime || verify) {
+            if (!webRequired && (hanime || verify)) {
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(onClick = {
-                    focus.clearFocus()
-                    if (!hanime) draft.password = ""
-                    visible = false
-                    attempts = 0
-                    clearError()
-                    onWeb()
-                }, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
+                OutlinedButton(onClick = ::openWebLogin, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
                     Icon(Icons.Outlined.Language, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(if (hanime) R.string.signin_form_web else R.string.account_verify))

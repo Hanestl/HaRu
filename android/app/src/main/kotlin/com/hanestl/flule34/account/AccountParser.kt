@@ -225,7 +225,8 @@ internal object AccountParser {
                 doc.flag("subscribe-status"),
             )
         }
-        val fav = doc.selectFirst("#tab_video_info a.button_fav, .video-info a.button_fav, .video-holder a.button_fav")
+        val fav = doc.select("#tab_video_info .button_fav, .video-info .button_fav, .video-holder .button_fav")
+            .firstOrNull { it.attr("data-fav-type") in setOf("", "0") && it.closest(".hidden, [hidden], .item") == null }
         val lists = doc.select("li.hidden a[data-fav-type=10][data-playlist-id][href=#add_to_playlist]:not(.delete)")
             .map { it.attr("data-playlist-id") }.filter { it.toLongOrNull() != null }.toSet()
         val targets = mutableListOf<FollowTarget>()
@@ -244,7 +245,10 @@ internal object AccountParser {
             val name = a.label("span").ifEmpty { a.selectFirst("img")?.attr("alt").orEmpty() }.ifEmpty { a.text() }
             targets += FollowTarget(type, chip.attr("data-item-id"), name, path.trimEnd('/') + "/")
         }
-        val selected = fav?.hasClass("delete") == true || fav?.text()?.contains("from favorites", true) == true
+        val selected = fav != null && (fav.hasClass("delete") ||
+            listOf(fav.text(), fav.attr("title"), fav.attr("aria-label")).any {
+                it.contains("from favorites", true) || it.contains("from favourites", true)
+            })
         return Actions(favorite = selected, playlists = lists, targets = targets.distinctBy { it.path })
     }
 }

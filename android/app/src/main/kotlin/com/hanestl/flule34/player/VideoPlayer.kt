@@ -13,14 +13,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.media3.common.Player
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -162,37 +165,33 @@ internal fun VideoPlayer(
         }
     }
     if (collapse != null) {
-        val eligible = !fullscreen && !disconnected && service != null && !service.error && !service.recovering
-        DisposableEffect(service, eligible, collapse) {
+        val eligible = !disconnected && service != null && !service.error && !service.recovering
+        DisposableEffect(service, eligible, fullscreen, collapse) {
             val player = service?.player
             fun update() {
-                collapse.allow(eligible && player != null && !player.playWhenReady &&
-                    player.playbackState == Player.STATE_READY)
+                val paused = eligible && player != null && !player.playWhenReady &&
+                    player.playbackState == Player.STATE_READY
+                collapse.updatePlayback(paused, fullscreen)
             }
             val observer = object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) = update()
             }
             player?.addListener(observer)
             update()
-            onDispose {
-                player?.removeListener(observer)
-                collapse.allow(false)
-            }
+            onDispose { player?.removeListener(observer) }
         }
     }
-    if (collapse?.collapsed == true && !fullscreen) {
-        Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (onBack != null) IconButton(onBack) { Icon(Icons.Default.ArrowBack, stringResource(R.string.haru_go_back)) }
-            TextButton(onClick = collapse::expand, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Default.ExpandMore, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.player_expand))
-            }
+    val viewport = if (collapse == null) modifier else modifier
+        .testTag("detail-player-viewport").clipToBounds()
+        .layout { measurable, constraints ->
+            // Move the full-size surface; resizing the decoder or controls on each drag causes jitter.
+            val child = measurable.measure(constraints)
+            val hidden = collapse.hiddenPx.roundToInt().coerceIn(0, child.height)
+            layout(child.width, child.height - hidden) { child.placeRelative(0, -hidden) }
         }
-    } else {
-        Box(modifier.fillMaxWidth().aspectRatio(16f / 9).background(Color.Black), Alignment.Center) {
-            if (!fullscreen) content()
-        }
+        .onSizeChanged { collapse.resize(it.height.toFloat()) }
+    Box(viewport.fillMaxWidth().aspectRatio(16f / 9).background(Color.Black), Alignment.Center) {
+        if (!fullscreen) content()
     }
     if (fullscreen) {
         DisposableEffect(activity) {
