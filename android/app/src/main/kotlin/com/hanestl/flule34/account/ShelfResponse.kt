@@ -89,6 +89,21 @@ internal fun parseShelfPage(site: Site, shelf: Shelf, child: CollectionItem?, pa
     // must never replace the requested shelf, even when it contains valid cards.
     if (selector != null && section == null && ("mode=async" !in path || doc.head().childrenSize() != 0 ||
             doc.selectFirst("header, footer, nav, [id$=_items]") != null)) rejected()
+    // Hanime returns a full account page with one empty row when there are no lists.
+    // The surrounding navigation is not list content, and other tabs also reuse this class.
+    if (site == Site.HANIME && directory && shelf == Shelf.PLAYLISTS) {
+        val body = doc.body()
+        if (body.selectFirst("#shareBtn-title, video#player, .search-rows-wrapper, .subscriptions-nav, form[action*=login] input[type=password]") != null) rejected()
+        val rows = body.select(".horizontal-row").filter {
+            it.closest("header, footer, nav, aside, .recommendations, #related-tabcontent") == null
+        }
+        if (rows.size > 1) rejected()
+        val row = rows.singleOrNull()
+        if (row != null && row.childrenSize() == 0 && row.text().isBlank()) {
+            if (body.selectFirst(".user-tab-item-wrapper, a[href*=list=], .pagination, [rel=next]") != null) rejected()
+            return Page()
+        }
+    }
     val root = section ?: doc
     val page = when {
         directory && shelf == Shelf.PLAYLISTS -> Page(AccountParser.playlists(site, root))

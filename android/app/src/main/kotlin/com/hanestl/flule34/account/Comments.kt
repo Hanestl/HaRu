@@ -88,6 +88,27 @@ internal class TopLevelVotes {
     }
 }
 
+// Keep the warm read independent of the write queue. Once superseded, neither a late
+// result nor its retry prompt belongs to the current discussion.
+internal class CachedDiscussionRead {
+    private var active by mutableStateOf<Tasks?>(null)
+    val failure get() = active?.takeIf { it.error != 0 }
+
+    fun start(scope: CoroutineScope, fetch: suspend () -> List<Comment>, publish: (List<Comment>) -> Unit) {
+        val read = Tasks(scope)
+        active = read
+        read.launchRead {
+            val fresh = fetch()
+            if (active === read) {
+                retire()
+                publish(fresh)
+            }
+        }
+    }
+
+    fun retire() { active = null }
+}
+
 internal class ReplyThreads {
     private val cached = mutableStateMapOf<String, List<Comment>>()
     private val collapsed = mutableStateMapOf<String, Boolean>()
@@ -201,17 +222,21 @@ private fun OwnerComments(api: AccountApi, video: Video, initialRows: List<Comme
         input.requestFocus()
         keyboard?.show()
     }
+    val background = remember(initialRows) { CachedDiscussionRead() }
     suspend fun load(refreshReplies: Boolean = false) {
+        background.retire()
         rows = votes.read { fetch(null) } ?: return
         loaded = true
         if (refreshReplies) replies.refreshExpanded(rows, replyScope, fetch) else replies.retain(rows)
     }
     val refresh = { tasks.launchRead { load(refreshReplies = true) } }
     // A cached empty discussion is a hit too. Keep the manual refresh and write queue free.
-    val background = rememberTasks()
     LaunchedEffect(initialRows, pendingActions) {
         if (initialRows == null && pendingActions == null) {
-            if (restored == null) refresh() else background.launchRead { load() }
+            if (restored == null) refresh() else background.start(replyScope, { fetch(null) }) { fresh ->
+                rows = fresh
+                replies.retain(fresh)
+            }
         }
     }
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) focus.clearFocus() }
@@ -227,9 +252,10 @@ private fun OwnerComments(api: AccountApi, video: Video, initialRows: List<Comme
     }
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        val request = pendingActions ?: tasks
+        val request = pendingActions ?: if (tasks.busy || tasks.error != 0) tasks else background.failure ?: tasks
         val retry = if (pendingActions != null) retryActions else refresh
         val needsAction = request.error == R.string.account_required || request.error == R.string.account_verify
+        val inlineRetry = request.error != 0 && (!loaded || request.canRetryRead)
         val player = LocalCommentPlayer.current
         PullToRefreshBox(isRefreshing = tasks.busy && rows.isNotEmpty(), onRefresh = retry,
             modifier = Modifier.weight(1f).fillMaxWidth().pointerInput(focus) {
@@ -244,7 +270,7 @@ private fun OwnerComments(api: AccountApi, video: Video, initialRows: List<Comme
                         Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
                             when {
                                 needsAction -> request.Status(api.site, retry)
-                                request.error != 0 && !loaded -> OutlinedButton(onClick = { request.retryOr(retry) }) {
+                                inlineRetry -> OutlinedButton(onClick = { request.retryOr(retry) }) {
                                     Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
                                     Text(stringResource(R.string.discussion_retry))
@@ -278,8 +304,8 @@ private fun OwnerComments(api: AccountApi, video: Video, initialRows: List<Comme
                 }
             }
         }
-        if (tasks.error != 0 && (rows.isNotEmpty() || (loaded && !needsAction))) {
-            tasks.Status(api.site, refresh)
+        if (request.error != 0 && (rows.isNotEmpty() || (!inlineRetry && !needsAction))) {
+            request.Status(api.site, retry)
         }
         Spacer(Modifier.height(6.dp))
         if (!signedIn()) {
@@ -313,6 +339,7 @@ private fun OwnerComments(api: AccountApi, video: Video, initialRows: List<Comme
                         focus.clearFocus()
                         if (hanime) {
                             if (reply == null) load() else {
+                                background.retire()
                                 rows = reply.afterSend(rows)
                                 replies.reload(reply.rootId, replyScope, fetch)
                             }

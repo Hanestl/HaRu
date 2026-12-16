@@ -113,6 +113,30 @@ class ShelfResponseTest {
         assertTrue(pages.content.empty && pages.end)
     }
 
+    @Test fun hanimeEmptyDirectoryWorksForShelfAndPickerButNotAnAmbiguousPage() = runTest {
+        val empty = "<div class=horizontal-row>  </div>"
+        val card = "<div class=user-tab-item-wrapper><a href=/playlist?list=a></a><div class=title>List</div></div>"
+        val chrome = "<header>Navigation</header><nav>Tabs</nav>"
+        for (mode in listOf(Site.HANIME, null)) {
+            var contents = "<div class=horizontal-row>$card</div>"
+            val pages = ShelfPages(playlistSite = mode) { page ->
+                val path = pagePath(Site.HANIME, "7", Shelf.PLAYLISTS, page, null, "latest")
+                parseShelfPage(Site.HANIME, Shelf.PLAYLISTS, null, path, chrome + if (page == 1) contents else empty)
+            }
+            pages.load(1)
+            for (unknown in listOf("", "<aside>$empty</aside>", "$empty$empty", "$empty$card",
+                "<div class=horizontal-row><i>Unknown</i></div>", "<div class=search-rows-wrapper>$empty</div>",
+                "$empty<a rel=next>Next</a>")) {
+                contents = unknown
+                assertTrue(runCatching { pages.load(1) }.exceptionOrNull() is AccountError)
+                assertEquals("a", pages.content.items.single().id)
+            }
+            contents = empty
+            pages.load(1)
+            assertTrue(pages.end && pages.content.empty)
+        }
+    }
+
     @Test fun unrelatedBlocksCannotPopulateDirectoriesOrUpdates() {
         val playlist = """<div class=item><a href="/playlists/42/name/">List</a></div>"""
         val member = """<div class=item><a href="/members/42/">Member</a></div>"""

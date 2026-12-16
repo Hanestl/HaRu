@@ -1,6 +1,24 @@
 package com.hanestl.flule34.account
 
+import com.hanestl.flule34.Site
 import com.hanestl.flule34.Video
+import org.jsoup.Jsoup
+
+// An empty page, even page one, may be an unpopulated shell. Only trust a zero
+// total on the unique, owner-verified favorites list itself. Never stitch together
+// pages from independent readers or treat a pagination 404 as an inventory.
+internal fun confirmsEmptyFavorites(user: String, number: Int, html: String): Boolean {
+    if (number != 1 || !html.contains("data-total", ignoreCase = true)) return false
+    val doc = Jsoup.parse(html, Site.R34.base)
+    val list = doc.select("[id=list_videos_my_favourite_videos_items]").singleOrNull() ?: return false
+    if (list.attr("data-total") != "0" || AccountParser.profile(Site.R34, doc)?.id != user) return false
+    val paging = "#list_videos_my_favourite_videos_pagination, .pagination, [rel=next], a[href*=/my/favourites/videos/2/]"
+    if (doc.selectFirst(paging) != null || list.ownText().isNotBlank()) return false
+    if (list.childrenSize() == 0) return true
+    val message = list.children().singleOrNull() ?: return false
+    return message.childrenSize() == 0 && message.`is`(".no-results, .no-videos, .empty-results, .no_results, .no_videos") &&
+        !message.`is`(".item, [data-url], [data-video-card-id], [href], [data-total]")
+}
 
 // A shelf hit establishes favorite membership, not the contents of the playlist picker.
 internal data class R34Buttons(val actions: Actions? = null, val favorite: Boolean? = actions?.favorite)
@@ -51,14 +69,33 @@ internal class R34Favorites(
         return Snapshot(revision, nowMillis())
     }
 
-    @Synchronized fun listed(user: String, before: Snapshot, videos: List<Video>) {
+    // A complete empty shelf and a positive page may race even in the same millisecond.
+    @Synchronized fun beginShelf(user: String): Snapshot {
+        val before = session(user)
+        revision = ++sequence
+        return before.copy(stamp = revision)
+    }
+
+    @Synchronized fun listed(user: String, before: Snapshot, videos: List<Video>, confirmedEmpty: Boolean = false) {
         if (owner != user) requireLogin()
         // Never restore a removal from a page request started before the write.
         if (before.stamp < shelfStart) rejected()
+        if (confirmedEmpty && videos.isEmpty()) {
+            // Block late pages even for ids that were not yet cached. Preserve newer
+            // controls, shelf hits and local writes still in their propagation window.
+            shelfStart = before.stamp
+            val removed = Membership(false, before.stamp)
+            fun reconcile(state: Membership?) =
+                if (state != null && (state.stamp > before.stamp || state.protectedAt(before.startedAt))) state else removed
+            for (entry in known.entries) entry.setValue(reconcile(entry.value))
+            for ((id, slot) in details) {
+                if (id !in known) slot.control = reconcile(slot.control)
+            }
+            return
+        }
         for (video in videos) {
             val state = membership(video.id)
-            // Equal stamps mean the shelf started after that detail began. A page
-            // only proves inclusion. Use request start, not arrival, to exclude lagging pages.
+            // Ordinary pages prove inclusion only. Use request start, not arrival.
             if (state != null && (before.stamp < state.stamp || state.protectedAt(before.startedAt))) continue
             known[video.id] = Membership(true, before.stamp)
         }
@@ -103,8 +140,6 @@ internal class R34Favorites(
             before = session(user)
             slot = entry(id)
             request = ++sequence
-            // session() snapshots this stamp for shelf requests. Multiple pages
-            // between detail starts carry equivalent positive-only evidence.
             revision = request
             startedAt = before.startedAt
         }

@@ -342,12 +342,14 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
             }
             val path = pagePath(site, uid, shelf, number, item, sort)
             val favorites = !hanime && shelf == Shelf.FAVORITES && item == null
-            val revision = if (favorites) r34Favorites.session(uid) else null
+            val revision = if (favorites) r34Favorites.beginShelf(uid) else null
             val html = request(path, shelfPage = number, token = token)
             checkSession(token)
             val result = parseShelfPage(site, shelf, item, path, html)
+            val confirmedEmpty = favorites && result.empty && confirmsEmptyFavorites(uid, number, html)
+            ensureActive()
             checkSession(token)
-            if (revision != null) r34Favorites.listed(uid, revision, result.videos)
+            if (revision != null) r34Favorites.listed(uid, revision, result.videos, confirmedEmpty)
             result
         }
 
@@ -370,7 +372,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         return r34Favorites.load(video.id, { app.prefs.getString(accountKey, null) }) {
             withContext(Dispatchers.IO) {
                 val doc = document(video.url)
-                AccountParser.actions(site, doc).copy(comments = AccountParser.comments(site, doc))
+                AccountParser.ruleDetail(doc)
             }
         }
     }

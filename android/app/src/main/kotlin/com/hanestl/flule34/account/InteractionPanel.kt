@@ -186,7 +186,8 @@ internal fun DetailInteractions(
         val loaded = api.actions(video)
         if (!current()) return
         buttons = R34Buttons(loaded)
-        if (!hanime) initialRows = loaded.comments
+        // Only seed the discussion once. A later button read must not roll back a manual refresh.
+        if (!hanime && initialRows == null) initialRows = loaded.comments
     }
     val refresh = {
         tasks.error = 0
@@ -247,7 +248,10 @@ internal fun DetailInteractions(
         if (pending == null) tasks.Status(video.site, refresh)
         if (buttons.favorite == null) reads.Status(video.site, refresh)
     }, { list ->
-        Comments(api, video, initialRows, list, pendingActions = reads.takeIf { !hanime && initialRows == null },
+        // A malformed embedded discussion still leaves the buttons usable. Fetch it independently on visit.
+        Comments(api, video, initialRows, list, pendingActions = reads.takeIf {
+            !hanime && initialRows == null && (actions == null || it.busy || it.error != 0)
+        },
             retryActions = refresh, owner = owner, revision = revision)
     }, artistMenuAction(detail, owner != null, subscription) { login = true }, marks, { item, dismiss ->
         val target = actions?.collectionTarget(item)
@@ -268,7 +272,8 @@ internal fun DetailInteractions(
     })
     if (login) LoginDialog(video.site, { login = false }) { login = false; revision++; if (current()) refresh() }
     picker?.let { shelf ->
-        CollectionPicker(api, video, shelf, actions ?: Actions(), onVideo, onFollowChanged = marks::confirm) {
+        CollectionPicker(api, video, shelf, actions ?: Actions(), onVideo, onFollowChanged = marks::confirm,
+            detailLoading = reads.busy) {
             picker = null
             val updated = api.cachedButtons(video, owner)
             buttons = updated
@@ -403,7 +408,7 @@ internal fun FollowPicker(
 internal class PlaylistMembershipEdits(initial: Set<String>) {
     private val confirmed = mutableStateMapOf<String, Boolean>()
     private var refreshed by mutableStateOf<Set<String>?>(initial)
-    private var created = false
+    private var followDetail = true
 
     val selected: Set<String>? get() = refreshed?.let { base ->
         if (confirmed.isEmpty()) base else base.toMutableSet().apply {
@@ -412,16 +417,31 @@ internal class PlaylistMembershipEdits(initial: Set<String>) {
     }
 
     fun detailUpdated(playlists: Set<String>) {
-        // After creation only the dedicated post-create read knows about the new list.
-        if (!created) refreshed = playlists
+        if (followDetail) refreshed = playlists
     }
 
     fun playlistCreated(hanime: Boolean) {
-        created = true
+        followDetail = false
         if (hanime) refreshed = null
     }
 
-    fun reloadAfterCreation(playlists: Set<String>) { refreshed = playlists }
+    fun needsRecheck(pages: ShelfPages): Boolean {
+        // Missing IDs may simply be on the next page. A confirmed write outranks a stale count.
+        if (!followDetail || pages.number == 0) return false
+        val pending = refreshed.orEmpty() - confirmed.keys
+        if (pending.isEmpty()) return false
+        val items = pages.content.items
+        return items.any { it.videoCount == 0 && it.id in pending } ||
+            (pages.end && !items.mapTo(mutableSetOf()) { it.id }.containsAll(pending))
+    }
+
+    suspend fun refresh(loadSelection: suspend () -> Set<String>, reloadDirectory: suspend () -> Unit = {}) {
+        val selection = loadSelection()
+        // ShelfPages publishes only on success. Keep the old pair visible if either read fails.
+        reloadDirectory()
+        followDetail = false
+        refreshed = selection
+    }
 
     suspend fun change(id: String, include: Boolean, write: suspend () -> Unit) {
         if (refreshed == null) rejected()
@@ -445,7 +465,7 @@ internal fun rememberPlaylistEdits(video: Video, initial: Set<String>): Playlist
 @Composable
 internal fun CollectionPicker(api: AccountApi, video: Video, shelf: Shelf, state: Actions,
                              onVideo: (Video) -> Unit, onFollowChanged: (String, Boolean) -> Unit = { _, _ -> },
-                             onPlaylistRemoved: (String) -> Unit = {}, close: () -> Unit) {
+                             onPlaylistRemoved: (String) -> Unit = {}, detailLoading: Boolean = false, close: () -> Unit) {
     if (shelf == Shelf.FOLLOWING) {
         FollowPicker(state.targets, load = { api.page(shelf, it).items }, write = { target, enable ->
             api.follow(video, target, enable)
@@ -456,22 +476,30 @@ internal fun CollectionPicker(api: AccountApi, video: Video, shelf: Shelf, state
     val tasks = rememberTasks()
     val pages = rememberShelfPages(tasks) { api.page(shelf, it) }
     val edits = rememberPlaylistEdits(video, state.playlists)
+    var create by remember { mutableStateOf(false) }
+    val selection = edits.selected
+    val loadSelection: suspend () -> Set<String> = { api.actions(video).playlists }
+    fun refresh() {
+        tasks.launchRead { edits.refresh(loadSelection) { pages.load(1) } }
+    }
+    val canRecheck = !detailLoading && !create && !tasks.busy && tasks.error == 0
+    LaunchedEffect(pages.content, pages.end, selection, canRecheck) {
+        if (canRecheck && edits.needsRecheck(pages)) {
+            tasks.launchRead { edits.refresh(loadSelection) }
+        }
+    }
     fun finish() {
         edits.finish(onPlaylistRemoved)
         close()
     }
-    var create by remember { mutableStateOf(false) }
     var browse by remember { mutableStateOf<CollectionItem?>(null) }
-    PlaylistMembershipDialog(api.site, tasks, pages, edits.selected, write = { id, include ->
+    PlaylistMembershipDialog(api.site, tasks, pages, selection, refresh = ::refresh, write = { id, include ->
         edits.change(id, include) { api.membership(video, include, id) }
     }, browse = { browse = it }, create = { create = true }, close = ::finish)
     if (create) PlaylistEditor(api, null, PlaylistForm(), video, { create = false }) {
         create = false
         edits.playlistCreated(api.site == Site.HANIME)
-        tasks.launchRead {
-            pages.load(1)
-            edits.reloadAfterCreation(api.actions(video).playlists)
-        }
+        refresh()
     }
     browse?.let { list -> key(list.id) {
         val preview = rememberTasks()
@@ -500,12 +528,21 @@ internal fun CollectionPicker(api: AccountApi, video: Video, shelf: Shelf, state
 internal fun PlaylistMembershipDialog(
     site: Site, tasks: Tasks, pages: ShelfPages, selected: Set<String>?,
     write: suspend (String, Boolean) -> Unit, browse: (CollectionItem) -> Unit, create: () -> Unit, close: () -> Unit,
+    refresh: () -> Unit = { tasks.launchRead { pages.load(1) } },
 ) {
     fun dismiss() { if (!tasks.writing) close() }
-    AlertDialog(onDismissRequest = ::dismiss, title = { Text(stringResource(Shelf.PLAYLISTS.label)) },
+    AlertDialog(onDismissRequest = ::dismiss, title = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(Shelf.PLAYLISTS.label), Modifier.weight(1f))
+            Tool(Icons.Default.Refresh, R.string.account_refresh, !tasks.busy, refresh)
+        }
+    },
         text = {
             Column {
-                tasks.Status(site) { tasks.launchRead { pages.load(1) } }
+                tasks.Status(site, refresh)
+                if (pages.end && pages.content.items.isEmpty() && !tasks.busy && tasks.error == 0) {
+                    Text(stringResource(if (site == Site.HANIME) R.string.libscope_han_directory_empty else R.string.account_empty))
+                }
                 LazyColumn(Modifier.heightIn(max = 400.dp)) {
                     items(pages.content.items, key = { it.id }) { item ->
                         Row(verticalAlignment = Alignment.CenterVertically) {

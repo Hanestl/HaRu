@@ -29,7 +29,8 @@ internal data class Actions(
     val favorite: Boolean = false, val liked: Boolean = false, val disliked: Boolean = false,
     val likes: Int = 0, val dislikes: Int = 0, val playlists: Set<String> = emptySet(),
     val targets: List<FollowTarget> = emptyList(), val subscribed: Boolean = false,
-    val comments: List<Comment> = emptyList(),
+    // null means the discussion fragment failed validation, not an empty discussion.
+    val comments: List<Comment>? = emptyList(),
     // A public R34 page without a membership button supplies no negative evidence.
     val hasFavoriteControl: Boolean = false,
 )
@@ -158,19 +159,50 @@ internal object AccountParser {
         }.take(6),
     )
 
+    private val emptyDiscussion = Regex(
+        """(?:no (?:comments|replies)(?: found| yet)?|(?:尚無|暫無|還沒有|目前沒有|暂无|尚无|还没有)(?:任何)?(?:留言|評論|评论|回覆|回复))[.!。！]?""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun emptyComments(root: Element): List<Comment> {
+        if (root.selectFirst("[data-comment-id], .item.row, .comment-info, .comment-index-text, [data-reportable-id], .load-replies-btn") != null) rejected()
+        if (root.childrenSize() == 0 && root.text().isBlank()) return emptyList()
+        if (root.selectFirst(".no-comments, .no_comments, .no-data, .no_data, .no-results, .no_results, [data-total=0]") != null ||
+            emptyDiscussion.matches(root.text())) return emptyList()
+        rejected()
+    }
+
+    fun ruleDetail(doc: Document): Actions {
+        val buttons = actions(Site.R34, doc)
+        val discussion = try { comments(Site.R34, doc) } catch (_: AccountError) { null }
+        return buttons.copy(comments = discussion)
+    }
+
     fun comments(site: Site, doc: Document): List<Comment> {
         if (site == Site.R34) {
-            return doc.select("#video_comments_video_comments_items .item.row[data-comment-id]").mapNotNull { row ->
-                val info = row.selectFirst(".comment-info") ?: return@mapNotNull null
-                val text = info.label(".coment-text, .comment-text").ifEmpty { return@mapNotNull null }
-                Comment(row.attr("data-comment-id"), info.label(".inner a"), text,
+            val block = doc.getElementById("video_comments_video_comments_items") ?: rejected()
+            val rows = block.select(".item.row")
+            if (rows.isEmpty()) return emptyComments(block)
+            return rows.map { row ->
+                val id = row.attr("data-comment-id").trim().ifBlank { rejected() }
+                val info = row.selectFirst(".comment-info") ?: rejected()
+                val text = info.label(".coment-text, .comment-text").ifBlank { rejected() }
+                Comment(id, info.label(".inner a"), text,
                     info.label(".date span"), row.image(".user-logo img"))
             }
         }
+        val messages = doc.select(".report-btn-wrapper")
+        if (messages.isEmpty()) {
+            // The JSON field can contain an empty fragment or an empty thread wrapper.
+            val body = doc.body()
+            if (doc.head().childrenSize() != 0) rejected()
+            val thread = body.children().singleOrNull()?.takeIf { it.id().startsWith("reply-start-") && body.ownText().isBlank() }
+            return emptyComments(thread ?: body)
+        }
         // Repeated IDs are normal here. Only bind an action form to its own preceding message.
-        return doc.select(".report-btn-wrapper").mapNotNull { info ->
+        return messages.map { info ->
             val texts = info.select(".comment-index-text")
-            val text = texts.getOrNull(1)?.text()?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val text = texts.getOrNull(1)?.text()?.trim()?.takeIf { it.isNotBlank() } ?: rejected()
             val date = texts[0].label("span")
             val name = texts[0].text().removeSuffix(date).trim()
             val report = info.selectFirst("[data-reportable-id]")
