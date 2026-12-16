@@ -1,5 +1,6 @@
 package com.hanestl.flule34.feed
 
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.view.drawToBitmap
 import com.hanestl.flule34.R
 import com.hanestl.flule34.Site
 import kotlin.math.abs
@@ -83,6 +85,15 @@ class HomeChannelSwipeTest {
         val end = ui.onNodeWithText("C")
         // Sample the empty leading padding, away from both the label and the outline.
         fun fill(tab: SemanticsNodeInteraction): Float {
+            // PixelCopy.request(Window, ...) used by captureToImage starts at API 26.
+            if (Build.VERSION.SDK_INT < 26) {
+                val bounds = tab.fetchSemanticsNode().boundsInWindow
+                return ui.runOnIdle {
+                    val image = ui.activity.window.decorView.drawToBitmap()
+                    val pixel = image.getPixel((bounds.left + bounds.width / 5).toInt(), bounds.center.y.toInt())
+                    android.graphics.Color.red(pixel) / 255f
+                }
+            }
             val image = tab.captureToImage().toPixelMap()
             return image[image.width / 5, image.height / 2].red
         }

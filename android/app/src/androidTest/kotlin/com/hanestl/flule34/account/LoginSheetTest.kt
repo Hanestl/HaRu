@@ -6,6 +6,7 @@ import android.webkit.WebViewClient
 import androidx.compose.ui.viewinterop.AndroidView
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -56,7 +57,6 @@ class LoginSheetTest {
         val verification = HanimeVerification(draft)
         val page = Site.HANIME.base + "/login"
         val loaded = CountDownLatch(1)
-        val filled = CountDownLatch(1)
         lateinit var web: WebView
         ui.setContent {
             AndroidView(factory = { context ->
@@ -68,16 +68,13 @@ class LoginSheetTest {
                         override fun onPageFinished(view: WebView, url: String) {
                             if (url == page) loaded.countDown()
                         }
-                        override fun doUpdateVisitedHistory(view: WebView, url: String, reload: Boolean) {
-                            if (url == "$page#filled") filled.countDown()
-                        }
                     }
                     val html = """
                         <form action="https://example.invalid/login" method="post">
                           <input name=email><input name=password type=password>
                         </form>
                         <form action="/login" method="post" onsubmit="window.sent=true;return false">
-                          <input name=email><input name=password type=password oninput="location.hash='filled'">
+                          <input name=email><input name=password type=password oninput="window.filled=true">
                         </form>
                     """
                     loadDataWithBaseURL(page, html, "text/html", "UTF-8", page)
@@ -86,7 +83,16 @@ class LoginSheetTest {
         }
         check(loaded.await(10, TimeUnit.SECONDS))
         ui.runOnIdle { verification.prepare(web) { true } }
-        check(filled.await(10, TimeUnit.SECONDS))
+        // Same-document hash changes do not reliably trigger WebView history callbacks.
+        val filled = AtomicBoolean()
+        ui.waitUntil(timeoutMillis = 10_000) {
+            if (!filled.get()) {
+                ui.runOnUiThread {
+                    web.evaluateJavascript("window.filled === true") { filled.set(it == "true") }
+                }
+            }
+            filled.get()
+        }
         val verified = CountDownLatch(1)
         ui.runOnIdle {
             web.evaluateJavascript("""

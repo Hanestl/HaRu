@@ -12,6 +12,7 @@ import com.hanestl.flule34.account.PlaylistOrder
 import com.hanestl.flule34.account.storedPublication
 import com.hanestl.flule34.account.viewCount
 import com.hanestl.flule34.*
+import java.io.Closeable
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,11 +58,12 @@ private fun Cursor.video(library: Boolean): Video {
         publishedLabel = if (library) libraryPublication() else "")
 }
 
+// SQLiteOpenHelper only implements AutoCloseable from API 29; use needs it on older devices too.
 class LocalStore internal constructor(context: Context, path: String) :
     SQLiteOpenHelper(context.applicationContext, path, null, DriftSchema.VERSION, {
         // Android’s default corruption handler deletes the DB. Leave it intact for recovery.
         throw android.database.sqlite.SQLiteDatabaseCorruptException("Cannot open local database")
-    }) {
+    }), Closeable {
     // drift_flutter default: getApplicationDocumentsDirectory()/flule34.sqlite.
     constructor(context: Context) : this(context,
         File(context.getDir("flutter", Context.MODE_PRIVATE), "flule34.sqlite").absolutePath)

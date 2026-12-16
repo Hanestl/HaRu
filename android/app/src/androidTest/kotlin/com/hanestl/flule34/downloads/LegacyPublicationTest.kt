@@ -1,8 +1,10 @@
 package com.hanestl.flule34.downloads
 
 import android.net.Uri
+import android.os.Build
 import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hanestl.flule34.HaruApp
@@ -55,7 +57,28 @@ class LegacyPublicationTest {
         check(directory.mkdir())
         try {
             val source = app.partial(row)
-            app.publishLegacyFile(row, source, source.length(), DownloadMedia.MP4, directory)
+            try {
+                app.publishLegacyFile(row, source, source.length(), DownloadMedia.MP4, directory)
+            } catch (e: ErrnoException) {
+                // Modern Android can mount external cache and files separately. Only pre-Q
+                // uses this publisher in production, so it must pass with the default cache.
+                if (Build.VERSION.SDK_INT < 29 || e.errno != OsConstants.EXDEV) throw e
+                val interrupted = checkNotNull(app.findDownload(row.id))
+                assertFalse(interrupted.complete)
+                assertTrue(directory.list()!!.isEmpty())
+                assertFalse(app.stageReceipt(row).exists())
+                assertArrayEquals(data, source.readBytes())
+
+                // Retry a real directory rename between siblings on the destination mount.
+                val cache = File(external, "cache-${row.id}")
+                check(cache.mkdir())
+                try {
+                    app.publishLegacyFile(interrupted, source, source.length(), DownloadMedia.MP4, directory, cache)
+                    assertTrue(cache.list()!!.isEmpty())
+                } finally {
+                    cache.deleteRecursively()
+                }
+            }
             val saved = checkNotNull(app.findDownload(row.id))
             assertTrue(saved.complete && app.validFile(saved))
             val uri = Uri.parse(saved.path)

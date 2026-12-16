@@ -32,6 +32,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.activity.ComponentActivity
+import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
@@ -105,6 +106,11 @@ class NativeUiTest {
         private lateinit var original: Options
 
         override fun before() {
+            // Before API 28 a non-touch window can refocus its first focusable child
+            // on clearFocus(). A semantics click alone does not enter touch mode.
+            if (android.os.Build.VERSION.SDK_INT < 28) {
+                InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+            }
             val options = Translations.get(app).options
             original = options.value
             options.value = original.copy(automatic = emptySet())
@@ -149,6 +155,32 @@ class NativeUiTest {
         ui.waitUntil(10_000) { ui.onAllNodes(matcher).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
     }
 
+    private fun SemanticsNodeInteraction.hostView() =
+        (fetchSemanticsNode().root as androidx.compose.ui.platform.ViewRootForTest).view
+
+    private fun pressDialogBack(target: SemanticsMatcher) {
+        // Both ModalBottomSheet and the fullscreen player own a ComponentDialog. Send
+        // Back to that window, even while system bars or the IME are changing focus.
+        val view = ui.onNode(target).assertIsDisplayed().hostView()
+        ui.runOnIdle {
+            val owner = checkNotNull(view.rootView.findViewTreeOnBackPressedDispatcherOwner())
+            check(owner !== ui.activity)
+            owner.onBackPressedDispatcher.onBackPressed()
+        }
+    }
+
+    private fun captureRoot(): android.graphics.Bitmap {
+        val root = ui.onRoot().assertIsDisplayed()
+        if (android.os.Build.VERSION.SDK_INT >= 26) return root.captureToImage().asAndroidBitmap()
+        // PixelCopy.request(Window, ...) is API 26+. Drawing the Compose host keeps
+        // bitmap coordinates aligned with boundsInRoot and excludes other windows.
+        val view = root.hostView()
+        return ui.runOnIdle {
+            android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+                .also { view.draw(android.graphics.Canvas(it)) }
+        }
+    }
+
     @androidx.compose.runtime.Composable
     private fun OfflineReviewTheme(
         dark: Boolean = false, content: @androidx.compose.runtime.Composable () -> Unit,
@@ -164,8 +196,7 @@ class NativeUiTest {
         val args = InstrumentationRegistry.getArguments()
         if (args.getString("haruCaptureOffline") != "true") return
         check(app.packageName in setOf("com.hanestl.flule34.nativedebug", "com.hanestl.flule34.regression.nativedebug"))
-        val root = ui.onRoot().assertIsDisplayed()
-        saveOfflineImage(name, root.captureToImage().asAndroidBitmap())
+        saveOfflineImage(name, captureRoot())
     }
 
     private fun capturePlaylistOverlay(name: String, window: SemanticsMatcher) {
@@ -778,7 +809,7 @@ class NativeUiTest {
         ui.onNodeWithText(app.getString(R.string.account_follow)).performClick()
         awaitNode(hasTestTag("signin-R34"))
         ui.onNodeWithTag("signin-HANIME").assertDoesNotExist()
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        pressDialogBack(hasTestTag("signin-R34"))
         ui.waitUntil(5000) { ui.onAllNodes(hasTestTag("signin-R34")).fetchSemanticsNodes().isEmpty() }
         ui.onNodeWithText("Sky profile").assertIsDisplayed()
         ui.onNodeWithText(app.getString(R.string.account_follow)).assertIsEnabled()
@@ -1961,7 +1992,7 @@ class NativeUiTest {
         ui.runOnIdle { check(dismissed && original.privateList) }
     }
 
-    @Test fun hanimePlaylistEditorLimitsWholeCharactersAndSavesTrimmedFields() {
+    @Test fun hanimePlaylistEditorLimitsWholeCharactersAndPreservesDescriptionWhitespace() {
         val form = com.hanestl.flule34.account.PlaylistForm("Sample", "Original")
         var submitted: com.hanestl.flule34.account.PlaylistForm? = null
         ui.setContent {
@@ -1990,7 +2021,23 @@ class NativeUiTest {
         fields[1].performTextReplacement("  First\nSecond  ")
         save.assertIsEnabled().performClick()
         ui.waitUntil(5000) { submitted != null }
-        ui.runOnIdle { check(submitted == form.copy(title = "Edited", description = "First\nSecond")) }
+        ui.runOnIdle { check(submitted == form.copy(title = "Edited", description = "  First\nSecond  ")) }
+    }
+
+    @Test fun hanimePlaylistCreationTrimsBothFields() {
+        val form = com.hanestl.flule34.account.PlaylistForm("", "")
+        var submitted: com.hanestl.flule34.account.PlaylistForm? = null
+        ui.setContent {
+            OfflineReviewTheme {
+                com.hanestl.flule34.account.PlaylistFormDialog(Site.HANIME, true, form, {}) { submitted = it }
+            }
+        }
+        val fields = ui.onAllNodes(hasSetTextAction())
+        fields[0].performTextReplacement("  Created  ")
+        fields[1].performTextReplacement("  First\nSecond  ")
+        ui.onNodeWithText(app.getString(R.string.account_save)).assertIsEnabled().performClick()
+        ui.waitUntil(5000) { submitted != null }
+        ui.runOnIdle { check(submitted == form.copy(title = "Created", description = "First\nSecond")) }
     }
 
     @Test fun hanimePlaylistEditorPreservesLongPrefillAndCancelsWithoutSaving() {
@@ -2731,7 +2778,7 @@ class NativeUiTest {
         ui.onNodeWithTag("profile-R34").performScrollTo().performClick()
         awaitNode(hasTestTag("signin-R34"))
         ui.onNodeWithTag("signin-HANIME").assertDoesNotExist()
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        pressDialogBack(hasTestTag("signin-R34"))
         ui.waitUntil(5000) { ui.onAllNodes(hasTestTag("signin-R34")).fetchSemanticsNodes().isEmpty() }
         ui.onNodeWithText("Demo H").assertIsDisplayed()
         ui.runOnIdle { check(destinations.size == 3) }
@@ -3059,7 +3106,7 @@ class NativeUiTest {
         ui.onNodeWithText("1", useUnmergedTree = true).assertIsDisplayed()
         check(kotlin.math.abs(ui.onNode(item).fetchSemanticsNode().boundsInRoot.top - y) < 3f)
         if (InstrumentationRegistry.getArguments().getString("haruCaptureLibrary") == "true") {
-            val image = ui.onRoot().captureToImage().asAndroidBitmap()
+            val image = captureRoot()
             File(app.getExternalFilesDir(null), "library-review.png").outputStream().use { stream ->
                 image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
             }
@@ -3611,7 +3658,7 @@ class NativeUiTest {
             ui.onAllNodes(hasSetTextAction() and hasAnyAncestor(sheet)).assertCountEquals(2)
             ui.onNodeWithTag("signin-${other.name}").assertDoesNotExist()
             ui.onNodeWithText(app.getString(R.string.haru_share)).assertDoesNotExist()
-            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            pressDialogBack(sheet)
             ui.waitUntil(5000) { !visible.value }
             ui.waitForIdle()
             ui.onNode(sheet).assertDoesNotExist()
@@ -3916,7 +3963,7 @@ class NativeUiTest {
         val first = covers[0].assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         fun captureHome(name: String) {
             // Sample the empty inset between the cover and the title, before any navigation ripples.
-            val image = ui.onRoot().captureToImage().asAndroidBitmap()
+            val image = captureRoot()
             val color = image.getPixel(first.center.x.toInt(), first.bottom.toInt() + 2)
             val expected = if (dark.value) 0xff242529.toInt() else 0xfff1f2f4.toInt()
             check(color == expected) { "$name card: ${color.toUInt().toString(16)}" }
@@ -3997,8 +4044,8 @@ class NativeUiTest {
         select()
         enter(R.string.feed_tag)
         select()
-        ui.onNodeWithText("North").assertIsDisplayed()
-        action(R.string.feed_add_kind, R.string.feed_model).performClick()
+        ui.onNodeWithText("North").performScrollTo().assertIsDisplayed()
+        action(R.string.feed_add_kind, R.string.feed_model).performScrollTo().performClick()
         awaitNode(hasSetTextAction())
         ui.onNodeWithContentDescription(app.getString(R.string.feed_back)).performClick()
         label(R.string.feed_exclude).performScrollTo().performClick()
@@ -4051,7 +4098,7 @@ class NativeUiTest {
         awaitNode(hasText(title))
         label(R.string.feed_clear_all).performClick()
         label(R.string.feed_apply_all).assertIsDisplayed()
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        pressDialogBack(hasText(title))
         ui.waitUntil(5000) { ui.onAllNodesWithText(title).fetchSemanticsNodes().isEmpty() }
         ui.runOnIdle { check(applied == null); visible.value = true }
         awaitNode(hasText(title))
@@ -4361,7 +4408,7 @@ class NativeUiTest {
         ui.runOnIdle { check(fetches == listOf("No")) }
         if (InstrumentationRegistry.getArguments().getString("haruCaptureSearch") == "true") {
             check(app.packageName.endsWith(".nativedebug"))
-            val image = ui.onRoot().captureToImage().asAndroidBitmap()
+            val image = captureRoot()
             File(app.getExternalFilesDir(null), "search-review.png").outputStream().use { stream ->
                 image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
             }
@@ -5767,7 +5814,7 @@ class NativeUiTest {
                 ui.onNodeWithTag("signin-${Site.entries.first { it != site }.name}").assertDoesNotExist()
                 val mode = if (night) "dark" else "light"
                 captureEmptyLoginSheet("signin-${site.name.lowercase()}-sheet-$mode")
-                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                pressDialogBack(sheet)
                 ui.waitUntil(5000) { ui.onAllNodes(sheet).fetchSemanticsNodes().isEmpty() }
                 ui.onAllNodes(hasSetTextAction()).assertCountEquals(0)
                 for (target in Site.entries) ui.onNodeWithTag("profile-${target.name}").assertExists()
@@ -6060,7 +6107,7 @@ class NativeUiTest {
             awaitNode(sheet)
             ui.onNode(sheet).assertIsDisplayed()
             ui.onAllNodes(hasSetTextAction()).assertCountEquals(2)
-            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            pressDialogBack(sheet)
             ui.waitUntil(5000) { ui.onAllNodes(sheet).fetchSemanticsNodes().isEmpty() }
             ui.onNode(tab).assertIsSelected()
         }
@@ -6611,15 +6658,27 @@ class NativeUiTest {
         val comments = ui.onNodeWithText(app.getString(R.string.account_comments))
         val reply = app.getString(R.string.account_reply)
         val field = ui.onNode(hasSetTextAction())
+        fun tapComment(text: String) {
+            // The IME resizes the pager and can clip the list. Keep focus until the
+            // tap; scrolling to the comment would itself trigger a blur.
+            val view = field.hostView()
+            val ime = androidx.core.view.WindowInsetsCompat.Type.ime()
+            ui.runOnIdle { androidx.core.view.WindowCompat.getInsetsController(ui.activity.window, view).hide(ime) }
+            ui.waitUntil(5000) {
+                ui.runOnUiThread { androidx.core.view.ViewCompat.getRootWindowInsets(view)?.isVisible(ime) == false }
+            }
+            field.assertIsFocused()
+            ui.onNodeWithText(text).assertIsDisplayed().performTouchInput { click() }
+            field.assertIsNotFocused()
+        }
         comments.performClick()
         awaitNode(hasText(root.text))
         ui.onNodeWithText(reply).performClick()
         field.assertIsFocused().performTextInput("Offline draft")
-        ui.onNodeWithText(root.text).performTouchInput { click() }
-        field.assertIsNotFocused()
+        tapComment(root.text)
         ui.onNodeWithText(reply).performClick()
         field.assertIsFocused().assertTextContains("Offline draft")
-        ui.onNodeWithText(root.text).performTouchInput { click() }
+        tapComment(root.text)
         ui.onNodeWithText(viewReplies(1)).performClick()
         awaitNode(hasText(child.text))
         ui.onAllNodesWithText(reply)[1].performScrollTo().performClick()
@@ -6631,8 +6690,7 @@ class NativeUiTest {
         ui.onNodeWithText("$reply ${child.author}").assertIsDisplayed()
         ui.onAllNodesWithText(reply)[1].performScrollTo().performClick()
         field.assertIsFocused().assertTextContains("Offline draft")
-        ui.onNodeWithText(child.text).performTouchInput { click() }
-        field.assertIsNotFocused()
+        tapComment(child.text)
         captureOfflineReview("detail-reply-restored")
         ui.runOnIdle { check(requests == listOf(root.id)) }
     }
@@ -6794,7 +6852,7 @@ class NativeUiTest {
         awaitNode(sheet)
         ui.onNode(sheet).assertIsDisplayed()
         ui.onAllNodes(hasSetTextAction()).assertCountEquals(2)
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        pressDialogBack(sheet)
         ui.waitUntil(5000) { ui.onAllNodes(sheet).fetchSemanticsNodes().isEmpty() }
         ui.onNodeWithText("Comment 29").assertIsDisplayed()
     }
@@ -6947,7 +7005,7 @@ class NativeUiTest {
             ui.onNode(lock).assertDoesNotExist()
             ui.onNode(full).performClick()
             awaitNode(fullscreen)
-            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            pressDialogBack(fullscreen)
             awaitNode(full)
             ui.onNode(button(R.string.player_play)).assertIsDisplayed()
             ui.runOnIdle { check(!returned) }
