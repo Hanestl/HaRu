@@ -3862,8 +3862,11 @@ class NativeUiTest {
             ui.runOnIdle { dark.value = false }
             channel.performClick()
             duration.assertDoesNotExist()
-            ui.onNodeWithText(app.getString(R.string.feed_latest)).performClick()
-            duration.assertIsDisplayed()
+            ui.onNodeWithText(app.getString(R.string.feed_latest)).performClick().assertIsSelected()
+            // A pager can retain neighbouring pages. Only one duration filter may be visible.
+            val durations = ui.onAllNodesWithText(app.getString(R.string.feed_home_duration))
+            val visible = durations.fetchSemanticsNodes().indices.count { durations[it].isDisplayed() }
+            check(visible == 1) { "Expected one visible duration filter, found $visible" }
         } else {
             duration.assertDoesNotExist()
             val second = covers[1].assertIsDisplayed().fetchSemanticsNode().boundsInRoot
