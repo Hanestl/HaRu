@@ -290,27 +290,53 @@ class TranslationTest {
         assertEquals(legacy, router.load().first())
         val rows = listOf(Entry(key, learned = api.copy(provider = original.name), user = user),
             Entry(key.copy(canonical = "other"), learned = api.copy(provider = valid.name)))
-        val bytes = CatalogArchive.prepare(rows, "1.0").toByteArray()
+        val bytes = ByteArrayOutputStream().apply { CatalogArchive.write(rows, this, "1.0") }.toByteArray()
         val learned = JSONObject(bytes.decodeToString()).getJSONArray("entries").getJSONObject(0).getJSONObject("learned")
         assertEquals("名".repeat(499), learned.getString("providerName"))
         assertEquals(rows, CatalogArchive.parse(bytes.inputStream()))
     }
 
-    @Test fun archiveChecksEncodedBytesAndRowsBeforeWritingAnything() {
+    @Test fun multipartArchiveRoundTripsMergedUtf8LayersAndChecksPreview() {
+        val entry = Entry(key, "内置", learned = api.copy(value = "字".repeat(8000), protected = true), user = user)
+        val rows = List(450) { entry.copy(term = key.copy(canonical = "tag $it")) }
+        val output = ByteArrayOutputStream()
+        CatalogArchive.write(rows, output, "1.0")
+        val bytes = output.toByteArray()
+        assertTrue(bytes.size > 10 * 1024 * 1024)
+        val preview = CatalogArchive.scan(bytes.inputStream())
+        assertEquals(rows.size, preview.users)
+        assertEquals(rows.size, preview.learned)
+        assertEquals(rows.size, preview.builtIns)
+        var index = 0
+        val restored = CatalogArchive.scan(bytes.inputStream()) { assertEquals(rows[index++], it) }
+        assertEquals(rows.size, index)
+        assertEquals(preview, restored)
+        assertThrows(Exception::class.java) { CatalogArchive.scan(bytes.inputStream(0, bytes.size - 1)) }
+    }
+
+    @Test fun multipartArchivePreservesEveryRowOverLegacyLimit() {
+        val rows = object : AbstractList<Entry>() {
+            override val size = 100_001
+            override fun get(index: Int) = Entry(key.copy(canonical = "tag $index"), builtIn = "标签")
+        }
+        val output = Buffer()
+        CatalogArchive.write(rows, output.outputStream(), "1.0")
+        var index = 0
+        val preview = CatalogArchive.scan(output.inputStream()) { assertEquals(rows[index++], it) }
+        assertEquals(rows.size, index)
+        assertEquals(rows.size, preview.builtIns)
+    }
+
+    @Test fun archiveValidatesLateRowsBeforeWritingAnythingAndKeepsSmallFilesV2() {
         val output = ByteArrayOutputStream()
         val entry = Entry(key, learned = api.copy(value = "字".repeat(8000)))
-        // Below 10 MiB in characters, but above it when encoded as UTF-8.
+        val invalid = Entry(key, learned = api.copy(providerId = "x".repeat(501)))
         assertThrows(IllegalArgumentException::class.java) {
-            CatalogArchive.write(List(450) { entry }, output, "1.0")
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            CatalogArchive.write(List(100_001) { entry }, output, "1.0")
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            CatalogArchive.write(listOf(Entry(key, learned = api.copy(providerId = "x".repeat(501)))), output, "1.0")
+            CatalogArchive.write(List(450) { entry } + invalid, output, "1.0")
         }
         assertEquals(0, output.size())
         CatalogArchive.write(listOf(entry), output, "1.0")
+        assertEquals(2, JSONObject(output.toString("UTF-8")).getInt("schemaVersion"))
         assertEquals(entry, CatalogArchive.parse(output.toByteArray().inputStream()).single())
     }
 

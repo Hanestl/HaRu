@@ -52,9 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.hanestl.flule34.*
 import com.hanestl.flule34.R
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 internal fun LocalLibraryScreen(
@@ -105,10 +103,7 @@ internal fun LocalLibraryScreen(
     }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) mutate {
-            val json = store.exportLibraries()
-            withContext(Dispatchers.IO) {
-                requireNotNull(app.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(json) }
-            }
+            store.writeBackup(app.contentResolver, uri, app.cacheDir)
             Toast.makeText(context, R.string.storage_exported, Toast.LENGTH_SHORT).show()
         }
     }

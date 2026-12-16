@@ -242,16 +242,20 @@ internal class Translations private constructor(private val app: HaruApp) {
         db.replaceOrThrow(table, null, values)
     }
 
-    private suspend fun modify(terms: List<Term>, change: (Entry, Int) -> Entry) = withContext(Dispatchers.IO) {
+    private suspend fun modify(terms: List<Term>, change: (Entry, Int) -> Entry) = updateCatalog { update ->
+        terms.forEachIndexed { index, term -> update(term) { change(it, index) } }
+    }
+
+    private suspend fun updateCatalog(block: ((Term, (Entry) -> Entry) -> Unit) -> Unit) = withContext(Dispatchers.IO) {
         lock.withLock {
             check(!failed.value)
             val current = checkNotNull(catalog.snapshots.value).rows
             val changes = mutableMapOf<Term, Entry>()
             val db = app.store.writableDatabase
             db.transaction {
-                terms.forEachIndexed { index, term ->
+                block { term, change ->
                     val before = changes[term] ?: current[term] ?: Entry(term)
-                    val after = change(before, index)
+                    val after = change(before)
                     if (before.learned != after.learned) persist(db, term, API, after.learned)
                     if (before.user != after.user) persist(db, term, USER, after.user)
                     if (after != before) changes[term] = after
@@ -262,23 +266,36 @@ internal class Translations private constructor(private val app: HaruApp) {
     }
     suspend fun edit(term: Term, layer: Layer?) = modify(listOf(term)) { item, _ -> item.copy(user = layer) }
     suspend fun clear(terms: List<Term>) = modify(terms) { item, _ -> item.copy(learned = null) }
-    suspend fun mergeArchive(rows: List<Entry>, replace: Boolean): Int {
+
+    data class Import(val uri: Uri, val preview: CatalogArchive.Preview)
+
+    suspend fun parse(uri: Uri) = withContext(Dispatchers.IO) {
+        val preview = requireNotNull(app.contentResolver.openInputStream(uri)).use { CatalogArchive.scan(it) }
+        Import(uri, preview)
+    }
+
+    suspend fun mergeArchive(archive: Import, replace: Boolean): Int {
         var count = 0
-        modify(rows.map { it.term }) { item, index ->
-            val incoming = rows[index]
-            if (incoming.user != null && (replace || item.user == null)) count++
-            if (incoming.learned != null && (replace || item.learned == null)) count++
-            item.merge(incoming, replace)
+        updateCatalog { update ->
+            val actual = requireNotNull(app.contentResolver.openInputStream(archive.uri)).use { stream ->
+                CatalogArchive.scan(stream) { incoming ->
+                    update(incoming.term) { item ->
+                        if (incoming.user != null && (replace || item.user == null)) count++
+                        if (incoming.learned != null && (replace || item.learned == null)) count++
+                        item.merge(incoming, replace)
+                    }
+                }
+            }
+            // A changed document must roll back the entire merge, including earlier parts.
+            require(actual == archive.preview)
         }
         return count
     }
-    suspend fun parse(uri: Uri) = withContext(Dispatchers.IO) {
-        requireNotNull(app.contentResolver.openInputStream(uri)).use(CatalogArchive::parse)
-    }
+
     suspend fun export(uri: Uri, rows: Collection<Entry>) = withContext(Dispatchers.IO) {
         val version = app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
         val archive = CatalogArchive.prepare(rows, version)
-        requireNotNull(app.contentResolver.openOutputStream(uri, "wt")).use { archive.writeTo(it) }
+        requireNotNull(app.contentResolver.openOutputStream(uri, "wt")).buffered().use { archive.writeTo(it) }
     }
 
     suspend fun online(term: Term, text: String, slug: String?, automatic: Boolean = false): String {

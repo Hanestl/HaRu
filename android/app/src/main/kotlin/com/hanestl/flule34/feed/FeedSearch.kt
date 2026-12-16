@@ -246,7 +246,7 @@ internal fun rememberLocalTagAction(
         pending = scope.launch {
             val item = resolveLocalTag(site, original, lookup)
             ensureActive()
-            if (item == null) submit(original) else state.open(item)
+            if (item == null) submit(original) else state.openLocalTag(item)
         }
     }
     select

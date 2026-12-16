@@ -4,7 +4,11 @@ import android.content.ContentResolver
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
+import android.util.JsonReader
+import android.util.JsonToken
 import com.hanestl.flule34.account.storedPublication
+import java.io.File
+import java.io.FilterReader
 import java.io.Reader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -26,9 +30,74 @@ internal fun Reader.readLibraryArchive(): String {
     }
 }
 
+// V2 is one JSON document. A name record starts a library, followed by its videos in
+// insertion order. The fixed prefix distinguishes this stream from arbitrary legacy manifests.
+private const val STREAM_HEADER = """{"version":2,"records":["""
+
 internal suspend fun LocalStore.readBackup(resolver: ContentResolver, uri: Uri): Int = withContext(Dispatchers.IO) {
-    val json = requireNotNull(resolver.openInputStream(uri)).bufferedReader().use { it.readLibraryArchive() }
-    importLibraries(json)
+    requireNotNull(resolver.openInputStream(uri)).bufferedReader().use { input ->
+        input.mark(STREAM_HEADER.length + 1)
+        val streaming = STREAM_HEADER.all { input.read() == it.code }
+        input.reset()
+        if (!streaming) importLibraries(input.readLibraryArchive())
+        else libraryTransaction<Int>(changed = { it > 0 }) { db -> db.restoreRecords(input) }
+    }
+}
+
+// Limit individual records, including whitespace, even while JsonReader is scanning a string.
+private class RecordReader(input: Reader) : FilterReader(input) {
+    private var remaining = LIBRARY_ARCHIVE_CHARS + 8192 // allow parser read-ahead
+    fun nextRecord() { remaining = LIBRARY_ARCHIVE_CHARS + 8192 }
+    override fun read(buffer: CharArray, offset: Int, length: Int): Int {
+        require(remaining > 0)
+        return super.read(buffer, offset, minOf(length, remaining)).also { if (it > 0) remaining -= it }
+    }
+}
+
+private fun SQLiteDatabase.restoreRecords(input: Reader): Int {
+    val source = RecordReader(input)
+    val reader = JsonReader(source)
+    reader.beginObject()
+    require(reader.nextName() == "version" && reader.nextInt() == 2 && reader.nextName() == "records")
+    reader.beginArray()
+    val names = ImportNames(this, bundled = false)
+    var libraryId: Long? = null
+    var imported = 0
+    while (reader.hasNext()) {
+        val row = JSONObject()
+        reader.beginObject()
+        while (reader.hasNext()) {
+            val field = reader.nextName()
+            require(!row.has(field))
+            when (field) {
+                in numberFields -> {
+                    require(reader.peek() == JsonToken.NUMBER)
+                    row.put(field, reader.nextString().toLong())
+                }
+                "name", in archiveTextFields -> {
+                    require(reader.peek() == JsonToken.STRING)
+                    row.put(field, reader.nextString())
+                }
+                else -> throw IllegalArgumentException()
+            }
+        }
+        reader.endObject()
+        if (row.has("name")) {
+            require(row.length() == 1)
+            libraryId = newLibrary(names.reserve(row.required("name")))
+            imported++
+        } else {
+            val values = row.entry()
+            values.put("library_id", requireNotNull(libraryId))
+            // The composite primary key rejects duplicate video IDs within each library.
+            insertOrThrow("local_library_videos", null, values)
+        }
+        source.nextRecord()
+    }
+    reader.endArray()
+    reader.endObject()
+    require(reader.peek() == JsonToken.END_DOCUMENT)
+    return imported
 }
 
 private val textFields = mapOf(
@@ -153,23 +222,65 @@ internal suspend fun LocalStore.importLibraries(json: String, bundled: Boolean =
 
 private val archiveTextFields = textFields + mapOf("id" to "video_id", "title" to "title", "slug" to "slug")
 
-// Finish validation before the document provider is opened for writing. Keep only one JSON row
-// in memory besides the bounded output, even for a library too large to export.
+// The string API remains bounded for callers that explicitly request a legacy manifest.
 internal suspend fun LocalStore.exportLibraries(): String = transaction { db ->
-    val output = StringBuilder()
-    fun emit(part: String) {
-        require(part.length <= LIBRARY_ARCHIVE_CHARS - output.length)
-        output.append(part)
+    buildString {
+        db.writeArchive(streaming = false) { part ->
+            require(part.length <= LIBRARY_ARCHIVE_CHARS - length)
+            append(part)
+        }
     }
-    emit("""{"version":1,"libraries":[""")
-    db.rawQuery("SELECT id,name FROM local_libraries ORDER BY id", null).use { libraries ->
+}
+
+private class NeedsStream : Exception()
+
+// Validate and stage a consistent snapshot before truncating the destination. If the legacy
+// representation overflows, restart inside the same transaction with bounded V2 records.
+internal suspend fun LocalStore.writeBackup(resolver: ContentResolver, uri: Uri, cacheDir: File) =
+    withContext(Dispatchers.IO) {
+        val snapshot = File.createTempFile("library-", ".json", cacheDir)
+        try {
+            transaction { db ->
+                try {
+                    snapshot.bufferedWriter().use { output ->
+                        var remaining = LIBRARY_ARCHIVE_CHARS
+                        db.writeArchive(streaming = false) { part ->
+                            if (part.length > remaining) throw NeedsStream()
+                            remaining -= part.length
+                            output.write(part)
+                        }
+                    }
+                } catch (_: NeedsStream) {
+                    snapshot.bufferedWriter().use { output ->
+                        db.writeArchive(streaming = true) { part ->
+                            require(part.length <= LIBRARY_ARCHIVE_CHARS)
+                            output.write(part)
+                        }
+                    }
+                }
+            }
+            snapshot.inputStream().use { input ->
+                requireNotNull(resolver.openOutputStream(uri, "wt")).use { input.copyTo(it) }
+            }
+            Unit
+        } finally {
+            snapshot.delete()
+        }
+    }
+
+private fun SQLiteDatabase.writeArchive(streaming: Boolean, emit: (String) -> Unit) {
+    emit(if (streaming) STREAM_HEADER else """{"version":1,"libraries":[""")
+    rawQuery("SELECT id,name FROM local_libraries ORDER BY id", null).use { libraries ->
         while (libraries.moveToNext()) {
             val id = libraries.getLong(0)
             val name = libraries.getString(1)
             require(name.isNotBlank())
             if (!libraries.isFirst) emit(",")
-            emit("""{"key":"local_$id","name":${JSONObject.quote(name)},"videos":[""")
-            db.rawQuery("SELECT * FROM local_library_videos WHERE library_id=? ORDER BY added_at DESC,rowid DESC",
+            if (streaming) emit(JSONObject().put("name", name).toString())
+            else emit("""{"key":"local_$id","name":${JSONObject.quote(name)},"videos":[""")
+            // Restore inserts stream rows immediately, so ties must arrive oldest first.
+            val order = if (streaming) "added_at,rowid" else "added_at DESC,rowid DESC"
+            rawQuery("SELECT * FROM local_library_videos WHERE library_id=? ORDER BY $order",
                 arrayOf(id.toString())).use { cursor ->
                 while (cursor.moveToNext()) {
                     val item = JSONObject()
@@ -182,13 +293,12 @@ internal suspend fun LocalStore.exportLibraries(): String = transaction { db ->
                     }
                     // Reject legacy rows that would fail import or collide after ID normalization.
                     require(item.entry().getAsString("video_id") == item.getString("id"))
-                    if (!cursor.isFirst) emit(",")
+                    if (streaming || !cursor.isFirst) emit(",")
                     emit(item.toString())
                 }
             }
-            emit("]}")
+            if (!streaming) emit("]}")
         }
     }
     emit("]}")
-    output.toString()
 }

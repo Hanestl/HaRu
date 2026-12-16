@@ -247,10 +247,8 @@ internal fun DetailInteractions(
         if (pending == null) tasks.Status(video.site, refresh)
         if (buttons.favorite == null) reads.Status(video.site, refresh)
     }, { list ->
-        key(revision) {
-            Comments(api, video, initialRows, list,
-                pendingActions = reads.takeIf { !hanime && initialRows == null }, retryActions = refresh, owner = owner)
-        }
+        Comments(api, video, initialRows, list, pendingActions = reads.takeIf { !hanime && initialRows == null },
+            retryActions = refresh, owner = owner, revision = revision)
     }, artistMenuAction(detail, owner != null, subscription) { login = true }, marks, { item, dismiss ->
         val target = actions?.collectionTarget(item)
         if (!hanime && target != null) {
@@ -273,8 +271,9 @@ internal fun DetailInteractions(
         CollectionPicker(api, video, shelf, actions ?: Actions(), onVideo, onFollowChanged = marks::confirm) {
             picker = null
             val updated = api.cachedButtons(video, owner)
-            if (!hanime || updated.actions != null) buttons = updated
-            if (!hanime || updated.actions == null) refresh()
+            buttons = updated
+            if (!hanime) refresh()
+            else if (updated.actions == null) reads.launchRefresh { loadActions() }
         }
     }
 }
@@ -365,7 +364,8 @@ internal fun FollowPicker(
         tasks.launchRead { statuses = lookup.next(load) + confirmed }
     }
     LaunchedEffect(paths) { refresh() }
-    AlertDialog(onDismissRequest = close, title = { Text(stringResource(Shelf.FOLLOWING.label)) },
+    fun dismiss() { if (!tasks.writing) close() }
+    AlertDialog(onDismissRequest = ::dismiss, title = { Text(stringResource(Shelf.FOLLOWING.label)) },
         text = {
             Column {
                 tasks.Status(Site.R34, ::refresh)
@@ -393,7 +393,9 @@ internal fun FollowPicker(
                 }
             }
         },
-        confirmButton = { TextButton(close) { Text(stringResource(R.string.account_done)) } })
+        confirmButton = {
+            TextButton(::dismiss, enabled = !tasks.writing) { Text(stringResource(R.string.account_done)) }
+        })
 }
 
 @Composable
@@ -409,16 +411,21 @@ internal fun CollectionPicker(api: AccountApi, video: Video, shelf: Shelf, state
     }
     val tasks = rememberTasks()
     val pages = rememberShelfPages(tasks) { api.page(shelf, it) }
-    var selected by remember { mutableStateOf(state.playlists) }
+    var selected by remember { mutableStateOf<Set<String>?>(state.playlists) }
     var create by remember { mutableStateOf(false) }
     var browse by remember { mutableStateOf<CollectionItem?>(null) }
     PlaylistMembershipDialog(api.site, tasks, pages, selected, write = { id, include ->
+        val current = selected ?: rejected()
         api.membership(video, include, id)
-        selected = if (include) selected + id else selected - id
+        selected = if (include) current + id else current - id
     }, browse = { browse = it }, create = { create = true }, close = close)
     if (create) PlaylistEditor(api, null, PlaylistForm(), video, { create = false }) {
         create = false
-        tasks.launchRead { pages.load(1); selected = api.actions(video).playlists }
+        if (api.site == Site.HANIME) selected = null
+        tasks.launchRead {
+            pages.load(1)
+            selected = api.actions(video).playlists
+        }
     }
     browse?.let { list -> key(list.id) {
         val preview = rememberTasks()
@@ -445,7 +452,7 @@ internal fun CollectionPicker(api: AccountApi, video: Video, shelf: Shelf, state
 
 @Composable
 internal fun PlaylistMembershipDialog(
-    site: Site, tasks: Tasks, pages: ShelfPages, selected: Set<String>,
+    site: Site, tasks: Tasks, pages: ShelfPages, selected: Set<String>?,
     write: suspend (String, Boolean) -> Unit, browse: (CollectionItem) -> Unit, create: () -> Unit, close: () -> Unit,
 ) {
     fun dismiss() { if (!tasks.writing) close() }
@@ -456,7 +463,7 @@ internal fun PlaylistMembershipDialog(
                 LazyColumn(Modifier.heightIn(max = 400.dp)) {
                     items(pages.content.items, key = { it.id }) { item ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(item.id in selected, enabled = !tasks.busy, onCheckedChange = { include ->
+                            if (selected != null) Checkbox(item.id in selected, enabled = !tasks.busy, onCheckedChange = { include ->
                                 tasks.launchTask { write(item.id, include) }
                             })
                             Text(item.name, Modifier.weight(1f).clickable(enabled = !tasks.writing) {
@@ -476,6 +483,8 @@ internal fun PlaylistMembershipDialog(
             TextButton(::dismiss, enabled = !tasks.writing) { Text(stringResource(R.string.account_done)) }
         },
         dismissButton = {
-            TextButton({ if (!tasks.busy) create() }, enabled = !tasks.busy) { Text(stringResource(R.string.account_new)) }
+            TextButton({ if (!tasks.busy && selected != null) create() }, enabled = !tasks.busy && selected != null) {
+                Text(stringResource(R.string.account_new))
+            }
         })
 }

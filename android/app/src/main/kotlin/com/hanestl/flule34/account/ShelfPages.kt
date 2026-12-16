@@ -144,10 +144,15 @@ internal class ShelfPages(
         number = lastPage
     }
 
-    fun requestNext(tasks: Tasks) {
+    fun requestNext(tasks: Tasks, onLoaded: () -> Unit = {}) {
         if (number == 0 || end || needsRefill || tasks.busy || tasks.error != 0) return
-        val next = number + 1
-        tasks.launchRead { load(next) }
+        tasks.launchRead {
+            // The queue can advance this shelf before Tasks replays a failed append.
+            if (!end && !needsRefill) {
+                load(number + 1)
+                onLoaded()
+            }
+        }
     }
 
     fun searchMore(tasks: Tasks, filter: PlaylistFilter) {
@@ -159,7 +164,12 @@ internal class ShelfPages(
     fun pageRead(first: Int, filter: PlaylistFilter?): suspend () -> Unit {
         // Tasks reuses this block on retry, including after a partial refresh.
         var next = first
-        return {
+        return read@{
+            if (next > 1 && next <= number) {
+                // Count pages supplied by the queue against the original fill limit.
+                next = number + 1
+                if (end || next >= first + 3) return@read
+            }
             do {
                 load(next)
                 next++

@@ -291,6 +291,12 @@ internal class FeedState(private val home: HomeChannels = HomeChannels()) : View
     }
     val hasResults get() = query.isNotBlank() || searchFilters.count > 0
 
+    fun openLocalTag(item: DiscoveryItem) {
+        // Returning from the tag restores the previous results, not the autocomplete draft.
+        if (hasResults) input = query
+        open(item)
+    }
+
     fun openDirectorySearch(key: String, value: String) {
         returnToDirectory = discovery
         discovery = false
@@ -333,6 +339,7 @@ internal class FeedState(private val home: HomeChannels = HomeChannels()) : View
         searchTimeline = Timeline()
         typing = !hasResults
         if (!hasResults) scope = ""
+        else if (scope in searchResults.groups) scope = "video"
     }
 
     fun changeSearchSite(target: Site) {

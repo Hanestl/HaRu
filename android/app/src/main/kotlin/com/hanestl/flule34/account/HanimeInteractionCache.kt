@@ -69,7 +69,7 @@ internal class HanimeInteractionCache(private val capacity: Int = 48) {
         }
     }
 
-    private fun <T : Any> Slot<T>.change(transform: (T) -> T) {
+    private fun <T : Any> Slot<T>.change(transform: (T) -> T?) {
         value = value?.let(transform)
         published = ++sequence
     }
@@ -87,6 +87,12 @@ internal class HanimeInteractionCache(private val capacity: Int = 48) {
                 entry.buttons.change { it.copy(subscribed = enable) }
             }
         }
+    }
+
+    @Synchronized fun playlistCreated(expected: Session, firstVideo: String) {
+        checkSession(expected)
+        // The create response has no playlist ID. Retire older reads as well as the warm value.
+        entries[firstVideo]?.buttons?.change { null }
     }
 
     @Synchronized fun deletePlaylist(expected: Session, playlist: String) {

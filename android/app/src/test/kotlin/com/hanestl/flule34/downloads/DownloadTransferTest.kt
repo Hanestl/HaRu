@@ -47,6 +47,44 @@ class DownloadTransferTest {
         assertEquals(6L to 6L, progress.last())
     }
 
+    @Test fun boundedResumeRequestsTheNextOffsetWithoutPublishingTheSegment() {
+        seed()
+        server.enqueue(ranged(validator.readText()).setHeader("Content-Range", "bytes 3-5/9")
+            .setChunkedBody("def", 2))
+        server.enqueue(ranged(validator.readText()).setHeader("Content-Range", "bytes 6-8/9").setBody("ghi"))
+        fetch()
+        assertEquals(2, server.requestCount)
+        assertEquals("bytes=3-", server.takeRequest().getHeader("Range"))
+        val next = server.takeRequest()
+        assertEquals("bytes=6-", next.getHeader("Range"))
+        assertEquals(validator.readText(), next.getHeader("If-Range"))
+        assertEquals("abcdefghi", file.readText())
+        assertTrue(progress.contains(6L to 9L))
+        assertTrue(progress.all { it.second == 9L })
+        assertEquals(9L to 9L, progress.last())
+    }
+
+    @Test fun boundedResumeRejectsShortOrExcessChunkedBodies() {
+        seed()
+        for (body in listOf("de", "defghi")) {
+            server.enqueue(ranged(validator.readText()).setHeader("Content-Range", "bytes 3-5/9")
+                .setChunkedBody(body, 2))
+            assertThrows(IOException::class.java) { fetch() }
+            assertEquals("abc", file.readText())
+            assertTrue(progress.none { (bytes, total) -> bytes >= total })
+        }
+    }
+
+    @Test fun changedTotalBetweenSegmentsRequiresCleanRestart() {
+        seed()
+        server.enqueue(ranged(validator.readText()).setHeader("Content-Range", "bytes 3-5/9"))
+        server.enqueue(ranged(validator.readText()).setHeader("Content-Range", "bytes 6-7/8").setBody("gh"))
+        assertThrows(IOException::class.java) { fetch() }
+        assertFalse(file.exists())
+        assertFalse(validator.exists())
+        assertTrue(progress.none { (bytes, total) -> bytes >= total })
+    }
+
     @Test fun ignoredRangeReplacesOldBytes() {
         seed()
         server.enqueue(MockResponse().setBody("replaced"))

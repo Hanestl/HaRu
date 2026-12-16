@@ -86,6 +86,7 @@ class PlaybackService : MediaSessionService() {
     private var owner: Any? = null
     private var detail: Detail? = null
     private var queueItem = false
+    private var queueHandle: PlaybackPauseHandle? = null
     private var load: Job? = null
     private var awaitingPosition = false
     private var orphanCleanup: Job? = null
@@ -170,16 +171,17 @@ class PlaybackService : MediaSessionService() {
 
     // The queue retains one binding across episodes, even while its window is stopped.
     internal fun selectQueueItem(token: Any, item: Detail, repeat: Boolean) {
-        if (owner === token) attach(token, item, visible, repeat)
+        if (owner === token) attach(token, item, visible, repeat, queueHandle = queueHandle)
     }
 
     internal fun attach(token: Any, item: Detail, isVisible: Boolean, queueRepeat: Boolean? = null,
-                        returning: QueueReturn? = null) {
+                        returning: QueueReturn? = null, queueHandle: PlaybackPauseHandle? = null) {
         orphanCleanup?.cancel()
         orphanCleanup = null
         owner = token
         visible = isVisible
         if (selected != null && updateDetail(token, item)) {
+            this.queueHandle = queueHandle
             if (!canPlay) player.pause()
             return
         }
@@ -190,6 +192,7 @@ class PlaybackService : MediaSessionService() {
         player.clearMediaItems()
         detail = item
         queueItem = queueRepeat != null
+        this.queueHandle = queueHandle
         streams = item.streams.filter { it.url.isNotBlank() }
         failed.clear()
         retries = 0
@@ -276,6 +279,8 @@ class PlaybackService : MediaSessionService() {
         if (manual) {
             retries = 0
             failed.clear()
+            // Retry requests playback now; a pause while refreshing must still win.
+            player.playWhenReady = canPlay
         }
         val remote = previous.url.startsWith("http://", true) || previous.url.startsWith("https://", true)
         if (!manual && (!remote || retries >= 3)) {
@@ -304,7 +309,7 @@ class PlaybackService : MediaSessionService() {
                 ensureActive()
                 if (refreshed.isNotEmpty()) streams = refreshed
                 val next = recoveryStream(streams, previous, failed) ?: previous.takeIf { manual }
-                if (next == null) error = true else start(next, at, manual || player.playWhenReady)
+                if (next == null) error = true else start(next, at, player.playWhenReady)
             } finally {
                 if (isActive) recovering = false
             }
@@ -317,7 +322,8 @@ class PlaybackService : MediaSessionService() {
         if (preparing || duration <= 0 || !rememberProgress) return
         val at = player.currentPosition.coerceIn(0, duration)
         // Queue items start at zero. A quick skip must not erase an existing standalone resume point.
-        if (queueItem && at < RESUME_MIN_MS && player.playbackState != Player.STATE_ENDED) return
+        if (queueItem && (queueHandle?.quickSkipPending == true ||
+                at < RESUME_MIN_MS && player.playbackState != Player.STATE_ENDED)) return
         val store = app.store
         historyScope.launch {
             try {
@@ -358,6 +364,7 @@ class PlaybackService : MediaSessionService() {
         load?.cancel()
         detail = null
         selected = null
+        queueHandle = null
         player.pause()
         player.stop()
         player.clearMediaItems()

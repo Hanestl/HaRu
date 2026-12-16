@@ -43,10 +43,23 @@ import androidx.media3.ui.PlayerView
 import com.hanestl.flule34.Detail
 import com.hanestl.flule34.HaruApp
 import com.hanestl.flule34.R
+import com.hanestl.flule34.storage.RESUME_MIN_MS
 
 internal class PlaybackPauseHandle {
     internal var current: Player? = null
     internal var selectQueueItem: ((Detail, Boolean) -> Unit)? = null
+    internal var quickSkipPending = false
+        private set
+
+    fun beginQueueSwitch() {
+        // The old source can keep playing during pagination and detail loading.
+        quickSkipPending = current?.let {
+            it.playbackState != Player.STATE_ENDED && it.currentPosition < RESUME_MIN_MS
+        } == true
+    }
+
+    fun endQueueSwitch() { quickSkipPending = false }
+
     // A selection can finish before the initial service connection or its next UI frame.
     internal var queueDetail: Detail? = null
         set(value) {
@@ -119,7 +132,7 @@ internal fun VideoPlayer(
                     val service = (binder as PlaybackService.LocalBinder).service
                     val item = pauseHandle?.queueDetail ?: latestDetail
                     service.attach(token, item, lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
-                        currentRepeat, pauseHandle?.takeQueueReturn())
+                        currentRepeat, pauseHandle?.takeQueueReturn(), queueHandle = pauseHandle)
                     bound = service
                     if (currentRepeat != null) {
                         service.player.addListener(observer)

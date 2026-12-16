@@ -1,7 +1,11 @@
 package com.hanestl.flule34.translate
 
+import okio.ByteString.Companion.encodeUtf8
+import okio.buffer
+import okio.source
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import java.io.InputStream
 import java.io.OutputStream
 import java.text.SimpleDateFormat
@@ -91,21 +95,55 @@ internal object CatalogArchive {
     private fun JSONObject.field(name: String, limit: Int): String? = (opt(name) as? String)?.trim()
         ?.also { require(it.length <= limit) }?.ifEmpty { null }
 
-    fun parse(input: InputStream): List<Entry> {
-        var bytes = ByteArray(8192)
-        var size = 0
-        while (true) {
-            if (size == bytes.size) bytes = bytes.copyOf(minOf(bytes.size * 2, LIMIT + 1))
-            val n = input.read(bytes, size, bytes.size - size)
-            if (n < 0) break
-            require(n > 0 && size + n <= LIMIT)
-            size += n
+    // A v3 file frames complete v2 documents, one per line, so the JSON tree stays bounded.
+    private val header = "{\"format\":\"$FORMAT\",\"schemaVersion\":3,\"parts\":[\n".encodeUtf8()
+    private const val PART_SIZE = 512 * 1024
+
+    data class Preview(val users: Int, val learned: Int, val builtIns: Int, val digest: List<Byte>)
+
+    fun parse(input: InputStream): List<Entry> = buildList { CatalogArchive.scan(input) { add(it) } }
+
+    fun scan(input: InputStream, accept: (Entry) -> Unit = {}): Preview {
+        var users = 0
+        var learned = 0
+        var builtIns = 0
+        val digest = MessageDigest.getInstance("SHA-256")
+        val source = DigestInputStream(input, digest).source().buffer()
+        fun consume(bytes: ByteArray, part: Boolean) {
+            for (item in decode(bytes, part)) {
+                if (item.user != null) users++
+                if (item.learned != null) learned++
+                if (item.builtIn != null) builtIns++
+                accept(item)
+            }
         }
-        val root = JSONObject(bytes.decodeToString(0, size, throwOnInvalidSequence = true).removePrefix("\uFEFF"))
+        if (!source.rangeEquals(0, header)) {
+            require(!source.request(LIMIT + 1L))
+            consume(source.readByteArray(), false)
+        } else {
+            source.skip(header.size.toLong())
+            while (true) {
+                val end = source.indexOf('\n'.code.toByte(), 0L, LIMIT + 2L)
+                require(end > 0)
+                val more = source.buffer[end - 1] == ','.code.toByte()
+                val length = if (more) end - 1 else end
+                require(length <= LIMIT)
+                consume(source.readByteArray(length), true)
+                source.skip(if (more) 2L else 1L)
+                if (!more) break
+            }
+            require(source.readUtf8(2) == "]}" && source.exhausted())
+        }
+        return Preview(users, learned, builtIns, digest.digest().toList())
+    }
+
+    private fun decode(bytes: ByteArray, part: Boolean): List<Entry> {
+        val root = JSONObject(bytes.decodeToString(throwOnInvalidSequence = true).removePrefix("\uFEFF"))
         require(root.getString("format") == FORMAT)
         val legacy = when (root.get("schemaVersion")) { 1 -> true; 2 -> false; else -> error("schema") }
         val items = root.getJSONArray("entries")
         require(items.length() <= MAX_ROWS)
+        if (part) require(!legacy && items.length() > 0)
         val parser = timestamp("yyyy-MM-dd'T'HH:mm:ssXXX")
         val fraction = Regex("\\.\\d+(?=Z|[+-])")
         fun seconds(value: String?) = value?.let {
@@ -142,6 +180,7 @@ internal object CatalogArchive {
                 }
                 add(Entry(Term(site, target, kind, canonical), layer("builtIn")?.value, layer("learned"), layer("userOverride")))
             }
+            if (part) require(size == items.length())
         }
     }
 
@@ -149,45 +188,71 @@ internal object CatalogArchive {
         prepare(entries, version).writeTo(output)
     }
 
-    // Validate UTF-8 bytes before opening (and potentially truncating) the destination.
-    fun prepare(entries: Collection<Entry>, version: String): ByteArrayOutputStream {
-        require(entries.size <= MAX_ROWS)
-        val bytes = object : ByteArrayOutputStream(8192) {
-            override fun write(b: ByteArray, off: Int, len: Int) {
-                require(len <= LIMIT - size())
-                super.write(b, off, len)
-            }
-        }
+    fun interface Prepared { fun writeTo(output: OutputStream) }
+
+    // The caller holds an immutable catalog snapshot. Validate all rows before opening the
+    // destination, then replay the snapshot without keeping a second copy of the archive.
+    fun prepare(entries: Collection<Entry>, version: String): Prepared {
         val date = timestamp("yyyy-MM-dd'T'HH:mm:ss'Z'")
         val meta = JSONObject().put("format", FORMAT).put("schemaVersion", 2).put("appVersion", version)
             .put("exportedAt", date.format(Date()))
-        val writer = bytes.bufferedWriter(Charsets.UTF_8)
-        writer.write(meta.toString().dropLast(1) + ",\"entries\":[")
-        entries.forEachIndexed { index, item ->
-            if (index > 0) writer.write(",")
-            val term = item.term
-            require((item.builtIn?.length ?: 0) <= 8000)
-            require((item.learned?.providerId?.length ?: 0) <= 500)
-            val row = JSONObject().put("siteId", term.site).put("targetLanguage", term.target)
-                .put("kind", term.kind).put("canonicalName", term.canonical).put("sourceText", item.original.ifBlank { term.canonical })
-                .put("sourceLanguage", item.user?.language ?: item.learned?.language ?: "en")
-                .put("videoSlug", item.user?.slug ?: item.learned?.slug)
-            item.builtIn?.let { row.put("builtIn", JSONObject().put("translation", it)) }
-            fun Layer.json() = JSONObject().put("translation", value).put("updatedAt", date.format(Date(updated * 1000)))
-                .put("sourceText", original).put("sourceLanguage", language).put("videoSlug", slug ?: JSONObject.NULL)
-            item.user?.let { row.put("userOverride", it.json()) }
-            item.learned?.let {
-                // Older readers accept only 500 UTF-16 units. Keep any legacy overflow losslessly.
-                val prefix = it.provider?.providerPrefix()
-                val suffix = it.provider?.takeIf { name -> name.length > MAX_PROVIDER_NAME }?.drop(prefix.orEmpty().length)
-                row.put("learned", it.json().put("providerName", prefix).put("providerNameSuffix", suffix)
-                    .put("providerId", it.providerId)
-                    .put("createdAt", date.format(Date(it.created * 1000))).put("preferOverBuiltIn", it.protected))
-            }
-            writer.write(row.toString())
+        val prefix = (meta.toString().dropLast(1) + ",\"entries\":[").encodeToByteArray()
+        val suffix = "]}".encodeToByteArray()
+        val overhead = prefix.size + suffix.size
+        var size = overhead.toLong() + (entries.size - 1).coerceAtLeast(0)
+        for (item in entries) {
+            val length = encode(item, date).size
+            require(length <= LIMIT - overhead)
+            size += length
         }
-        writer.write("]}")
-        writer.close()
-        return bytes
+        val multipart = size > LIMIT || entries.size > MAX_ROWS
+        return Prepared { output ->
+            if (multipart) output.write(header.toByteArray())
+            output.write(prefix)
+            var bytes = overhead
+            var rows = 0
+            for (item in entries) {
+                val row = encode(item, date)
+                if (multipart && rows > 0 && (rows == MAX_ROWS || bytes + 1 + row.size > PART_SIZE)) {
+                    output.write(suffix)
+                    output.write(",\n".encodeToByteArray())
+                    output.write(prefix)
+                    bytes = overhead
+                    rows = 0
+                }
+                if (rows > 0) {
+                    output.write(','.code)
+                    bytes++
+                }
+                output.write(row)
+                bytes += row.size
+                rows++
+            }
+            output.write(suffix)
+            if (multipart) output.write("\n]}".encodeToByteArray())
+        }
+    }
+
+    private fun encode(item: Entry, date: SimpleDateFormat): ByteArray {
+        val term = item.term
+        require((item.builtIn?.length ?: 0) <= 8000)
+        require((item.learned?.providerId?.length ?: 0) <= 500)
+        val row = JSONObject().put("siteId", term.site).put("targetLanguage", term.target)
+            .put("kind", term.kind).put("canonicalName", term.canonical).put("sourceText", item.original.ifBlank { term.canonical })
+            .put("sourceLanguage", item.user?.language ?: item.learned?.language ?: "en")
+            .put("videoSlug", item.user?.slug ?: item.learned?.slug)
+        item.builtIn?.let { row.put("builtIn", JSONObject().put("translation", it)) }
+        fun Layer.json() = JSONObject().put("translation", value).put("updatedAt", date.format(Date(updated * 1000)))
+            .put("sourceText", original).put("sourceLanguage", language).put("videoSlug", slug ?: JSONObject.NULL)
+        item.user?.let { row.put("userOverride", it.json()) }
+        item.learned?.let {
+            // Older readers accept only 500 UTF-16 units. Keep any legacy overflow losslessly.
+            val prefix = it.provider?.providerPrefix()
+            val suffix = it.provider?.takeIf { name -> name.length > MAX_PROVIDER_NAME }?.drop(prefix.orEmpty().length)
+            row.put("learned", it.json().put("providerName", prefix).put("providerNameSuffix", suffix)
+                .put("providerId", it.providerId)
+                .put("createdAt", date.format(Date(it.created * 1000))).put("preferOverBuiltIn", it.protected))
+        }
+        return row.toString().encodeToByteArray()
     }
 }

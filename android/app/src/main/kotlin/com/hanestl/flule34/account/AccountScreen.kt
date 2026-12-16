@@ -295,10 +295,7 @@ private fun ShelfResults(
         if (!active || !queuePlayback || refill) return@LaunchedEffect
         if (!localFilter.active) extraPages = 0
         if (number > 0 && !tasks.busy && tasks.error == 0 && session == null && localFilter.shouldLoadMore(extraPages, end)) {
-            tasks.launchRead {
-                pages.load(number + 1)
-                extraPages++
-            }
+            pages.requestNext(tasks) { extraPages++ }
         }
     }
     if (searchHint != null) {

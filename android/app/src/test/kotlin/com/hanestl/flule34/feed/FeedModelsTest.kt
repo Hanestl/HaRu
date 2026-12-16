@@ -214,6 +214,39 @@ class FeedModelsTest {
         assertTrue(!state.hasResults && state.typing)
     }
 
+    @Test fun applyingVideoFiltersLeavesSuggestionTabsAndKeepsTheirCachedResults() {
+        for (section in listOf("tag", "category", "model")) {
+            val state = FeedState().apply { search = true; commitSearch("Sample"); scope = section }
+            val suggestions = state.searchResults
+            state.searchTimeline.next = 4
+            val chosen = Filters().set("duration_from", "60")
+            assertNull(state.confirmSearchFilters(chosen))
+            assertEquals("video", state.scope)
+            assertEquals(chosen, state.searchFilters)
+            assertEquals(1, state.searchTimeline.next)
+            assertSame(suggestions, state.searchResults)
+            state.scope = section
+            state.applySearchFilters(Filters())
+            assertEquals("video", state.scope)
+        }
+    }
+
+    @Test fun returningFromLocalTagRestoresCommittedTextAndResults() {
+        val state = FeedState().apply { search = true; commitSearch("A"); scope = "tag" }
+        val results = state.searchTimeline.apply { next = 5 }
+        state.input = "B"
+        val item = com.hanestl.flule34.network.DiscoveryItem("7", "Original", "/tags/original/", "tag")
+        state.openLocalTag(item)
+        assertEquals(item, state.collection)
+        state.back()
+        assertNull(state.collection)
+        assertEquals("A", state.input)
+        assertEquals("A", state.query)
+        assertEquals("tag", state.scope)
+        assertSame(results, state.searchTimeline)
+        assertEquals(5, results.next)
+    }
+
     @Test fun submittingAgainOrChangingFiltersStartsAtTheFirstVideoPage() {
         val state = FeedState().apply { search = true }
         assertTrue(state.commitSearch("Sample"))
@@ -381,19 +414,22 @@ class FeedModelsTest {
         val listing = search.copy(filters = Filters().set("duration_from", "60"))
         val missing = video.copy(id = "2", title = "Missing")
         val direct = video.copy(id = "3", title = "Direct")
-        val timeline = Timeline()
-        timeline.loadPage(1) { page ->
-            listing.loadFeedResult(page, { listOf(missing, video) }) { _, text, number, _ ->
-                when (text) {
-                    listing.query -> FeedPage(if (number == 1) listOf(direct) else emptyList())
-                    missing.title -> throw HttpFailure(404)
-                    else -> FeedPage(listOf(video))
+        for (failure in listOf(HttpFailure(404), javax.net.ssl.SSLException("offline"),
+            com.hanestl.flule34.network.VerificationRequired("https://example.org/"))) {
+            val timeline = Timeline()
+            timeline.loadPage(1) { page ->
+                listing.loadFeedResult(page, { listOf(missing, video) }) { _, text, number, _ ->
+                    when (text) {
+                        listing.query -> FeedPage(if (number == 1) listOf(direct) else emptyList())
+                        missing.title -> throw failure
+                        else -> FeedPage(listOf(video))
+                    }
                 }
             }
+            assertEquals(listOf(video, direct), timeline.videos)
+            assertEquals(0, timeline.failed)
+            assertEquals(3, timeline.next)
         }
-        assertEquals(listOf(video, direct), timeline.videos)
-        assertEquals(0, timeline.failed)
-        assertEquals(3, timeline.next)
     }
 
     @Test fun translatedHitAloneDoesNotStartPageTwoWithoutRatingFilters() = runTest {
@@ -515,7 +551,7 @@ class FeedModelsTest {
                 runBlocking { search.loadFeedPage(1, { listOf(video) }) { _, _, _, _ -> throw failure } }
             }
             assertEquals(failure.message, thrown.message)
-            if (failure !is HttpFailure) {
+            if (failure is kotlinx.coroutines.CancellationException) {
                 assertThrows(failure.javaClass) {
                     runBlocking {
                         search.loadFeedPage(1, { listOf(video) }) { _, text, _, _ ->

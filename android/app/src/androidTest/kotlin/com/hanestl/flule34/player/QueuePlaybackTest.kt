@@ -164,14 +164,38 @@ class QueuePlaybackTest {
     }
 
     @Test fun skippingQueueItemPreservesPreviousStandalonePosition() = withQueue(history = true) { service, videos, _ ->
-        val app = ui.activity.application as HaruApp
-        val first = videos.first()
         ui.runOnUiThread {
             service.player.pause()
             service.player.seekTo(1_000)
         }
         ui.onNodeWithContentDescription(ui.activity.getString(R.string.queue_next)).performScrollTo().performClick()
         service.awaitPlaying(videos[1])
+        assertStandalonePosition(service, videos.first())
+    }
+
+    @Test fun quickSkipWhilePlayingPreservesResumeAcrossSlowDetailLoad() {
+        val release = CompletableDeferred<Unit>()
+        withQueue(history = true, nextDetail = release) { service, videos, _ ->
+            ui.runOnUiThread {
+                service.player.setPlaybackSpeed(1f)
+                service.player.seekTo(1_000)
+            }
+            ui.onNodeWithContentDescription(ui.activity.getString(R.string.queue_next)).performScrollTo().performClick()
+            // Keep the outgoing item playing beyond the resume threshold before B is ready.
+            runBlocking {
+                withContext(Dispatchers.Main) {
+                    withTimeout(12_000) { while (service.player.currentPosition < 7_000) delay(40) }
+                    check(service.player.isPlaying)
+                    release.complete(Unit)
+                }
+            }
+            service.awaitPlaying(videos[1])
+            assertStandalonePosition(service, videos.first())
+        }
+    }
+
+    private fun assertStandalonePosition(service: PlaybackService, first: Video) {
+        val app = ui.activity.application as HaruApp
         // A standalone attach serializes the resume read behind the outgoing queue save.
         val owner = Any()
         try {
@@ -281,6 +305,7 @@ class QueuePlaybackTest {
     private lateinit var mountQueue: () -> Unit
 
     private fun withQueue(history: Boolean = false, failNext: Boolean = false,
+                          nextDetail: CompletableDeferred<Unit>? = null,
                           test: (PlaybackService, List<Video>, List<Video>) -> Unit) = withPlayback(history) { service, videos, open ->
         val loads = mutableListOf<Video>()
         val pages = ShelfPages { n -> Page(videos = listOf(videos[n - 1])) }
@@ -301,6 +326,7 @@ class QueuePlaybackTest {
                                 loadDetail = { video ->
                                     loads.add(video)
                                     if (failNext && loads.size == 2) throw IOException("Offline")
+                                    if (video == videos[1]) nextDetail?.await()
                                     item(video)
                                 }, queuePages = pages, session = session)
                         }

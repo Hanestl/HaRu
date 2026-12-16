@@ -32,8 +32,12 @@ internal data class DetailSearch(val query: String, val filters: Filters = Filte
 // Keep the two source parameters together in the existing URI-encoded query route.
 internal fun Detail.searchMetadata(kind: String, name: String, navigate: (String, String) -> Unit) {
     val tag = if (video.site == Site.HANIME && kind == "tag") hanimeTags[name] else null
-    if (tag == null) navigate(kind, name)
-    else navigate("hanime-tag", JSONArray(listOf(tag.value, tag.genre)).toString())
+    val artist = if (video.site == Site.HANIME && kind == "model") hanimeArtistSearches[name] else null
+    when {
+        tag != null -> navigate("hanime-tag", JSONArray(listOf(tag.value, tag.genre)).toString())
+        artist != null -> navigate("hanime-artist", JSONArray(listOf(artist.query, artist.genre)).toString())
+        else -> navigate(kind, name)
+    }
 }
 
 internal fun detailSearch(site: Site, kind: String, name: String): DetailSearch {
@@ -43,6 +47,10 @@ internal fun detailSearch(site: Site, kind: String, name: String): DetailSearch 
         "hanime-tag" -> {
             val tag = JSONArray(value)
             DetailSearch("", Filters().set("tags[]", tag.getString(0)).set("genre", tag.getString(1)))
+        }
+        "hanime-artist" -> {
+            val artist = JSONArray(value)
+            DetailSearch(artist.getString(0), Filters().set("genre", artist.getString(1)))
         }
         "category" -> DetailSearch("", Filters().set("genre", value))
         "model" -> DetailSearch("", Filters().set("brands[]", value))
@@ -150,11 +158,11 @@ internal suspend fun Listing.loadFeedResult(
         .distinctBy { it.id }.take(6).toList()
     if (matches.isEmpty()) return fetch(site, query, page, params)
 
-    suspend fun search(text: String): Result<FeedPage> = try {
+    suspend fun search(text: String, optional: Boolean = false): Result<FeedPage> = try {
         Result.success(fetch(site, text, 1, params))
     } catch (e: java.io.IOException) {
         currentCoroutineContext().ensureActive()
-        if (e is VerificationRequired || e is javax.net.ssl.SSLException) throw e
+        if (!optional && (e is VerificationRequired || e is javax.net.ssl.SSLException)) throw e
         Result.failure(e)
     }
 
@@ -166,7 +174,7 @@ internal suspend fun Listing.loadFeedResult(
     val originals = matches.map { it.title }.distinct().filter { it.isNotBlank() && it != query }
     val reverse = coroutineScope {
         originals.associateWith { text ->
-            async { reverseSearchSlots.withPermit { search(text) } }
+            async { reverseSearchSlots.withPermit { search(text, optional = byId.isNotEmpty()) } }
         }.mapValues { it.value.await() }
     }
     val merged = buildList {

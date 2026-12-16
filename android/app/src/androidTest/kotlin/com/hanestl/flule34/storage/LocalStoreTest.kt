@@ -445,7 +445,73 @@ class LocalStoreTest {
         assertEquals("1", source.page(filter.copy(query = ""), 1, 0).single().id)
     }
 
-    @Test fun archiveUsesTheSameCharacterLimitForReadingImportAndExport() = isolated { store ->
+    @Test fun mergedLegacyBackupsStreamThroughDocumentPickerAndRestoreInOrder() = isolated { store ->
+        val backup = File.createTempFile("library-test-", ".json", context.cacheDir)
+        val uri = android.net.Uri.fromFile(backup)
+        val resolver = context.contentResolver
+        try {
+            val title = "x".repeat(256 * 1024)
+            for (name in listOf("一", "二")) {
+                backup.bufferedWriter().use { out ->
+                    out.write("""{"version":1,"libraries":[{"key":"a","name":"$name","videos":[""")
+                    for (i in 1..20) {
+                        if (i > 1) out.write(",")
+                        out.write("""{"id":"$i","slug":"s","title":"$title","addedAt":10,"views":3000000000}""")
+                    }
+                    out.write("]}]}")
+                }
+                assertEquals(1, store.readBackup(resolver, uri))
+            }
+            store.createLibrary("Empty")
+            store.writeBackup(resolver, uri, context.cacheDir)
+            assertTrue(backup.length() > LIBRARY_ARCHIVE_CHARS.toLong())
+            val revision = store.libraryRevision.value
+            assertEquals(3, store.readBackup(resolver, uri))
+            assertEquals(revision + 1, store.libraryRevision.value)
+            store.withDb { db ->
+                val copies = db.rows("SELECT id,name FROM local_libraries ORDER BY id") {
+                    it.getLong(0) to it.getString(1)
+                }.drop(3)
+                assertEquals(listOf("一 (2)", "二 (2)", "Empty (2)"), copies.map { it.second })
+                for ((id, name) in copies) {
+                    val rows = db.rows("""SELECT video_id,length(title),views,added_at FROM local_library_videos
+                        WHERE library_id=? ORDER BY added_at DESC,rowid DESC""", id.toString()) {
+                        assertEquals(title.length, it.getInt(1))
+                        assertEquals(3000000000L, it.getLong(2))
+                        assertEquals(10L, it.getLong(3))
+                        it.getString(0)
+                    }
+                    if (name == "Empty (2)") assertTrue(rows.isEmpty())
+                    else assertEquals((1..20).map { it.toString() }, rows)
+                }
+            }
+        } finally { backup.delete() }
+    }
+
+    @Test fun documentBackupPreservesSmallFormatAndRollsBackTruncatedStream() = isolated { store ->
+        val backup = File.createTempFile("library-test-", ".json", context.cacheDir)
+        val uri = android.net.Uri.fromFile(backup)
+        try {
+            val id = store.createLibrary("Small")
+            store.addToLibrary(id, video)
+            store.writeBackup(context.contentResolver, uri, context.cacheDir)
+            assertEquals(store.exportLibraries(), backup.readText())
+            val revision = store.libraryRevision.value
+            backup.writeText("""{"version":2,"records":[{"name":"Copy"},{"id":"42","slug":"s","title":"T"}]""")
+            assertTrue(runCatching { store.readBackup(context.contentResolver, uri) }.isFailure)
+            assertEquals(revision, store.libraryRevision.value)
+            assertEquals(setOf(id), store.libraryIds(video))
+            assertEquals(listOf("Small"), store.withDb { db ->
+                db.rows("SELECT name FROM local_libraries") { it.getString(0) }
+            })
+            store.addToLibrary(id, video.copy(preview = "invalid"))
+            backup.writeText("previous")
+            assertTrue(runCatching { store.writeBackup(context.contentResolver, uri, context.cacheDir) }.isFailure)
+            assertEquals("previous", backup.readText())
+        } finally { backup.delete() }
+    }
+
+    @Test fun legacyStringArchiveKeepsItsCharacterLimit() = isolated { store ->
         val id = store.createLibrary("备份 \"一\"")
         store.addToLibrary(id, video)
         val backup = store.exportLibraries()

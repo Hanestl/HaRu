@@ -126,9 +126,31 @@ internal class ReplyThreads {
 @Composable
 internal fun Comments(api: AccountApi, video: Video, initialRows: List<Comment>?, list: LazyListState,
                       pendingActions: Tasks? = null, retryActions: () -> Unit = {},
-                      owner: String? = null, sessionActive: (() -> Boolean)? = null,
+                      owner: String? = null, sessionActive: (() -> Boolean)? = null, revision: Int = 0,
+                      send: suspend (DiscussionDraft) -> Unit = {
+                          api.comment(video, it.text, it.reply?.target, it.reply?.rootId)
+                      },
                       fetch: suspend (String?) -> List<Comment> = { parent -> api.comments(video, parent) }) =
-    key(video.site, video.id, owner) {
+    key(video.site, video.id) {
+        // Expiry can remove the owner before the failed send resumes. Keep just the draft
+        // across that gap; a different signed-in owner starts with a clean editor.
+        var lastOwner by rememberSaveable { mutableStateOf(owner) }
+        if (owner != null && owner != lastOwner) SideEffect { lastOwner = owner }
+        val draftState = key(owner ?: lastOwner) {
+            rememberSaveable(stateSaver = discussionDraftSaver) { mutableStateOf(DiscussionDraft()) }
+        }
+        key(owner, revision) {
+            OwnerComments(api, video, initialRows, list, pendingActions, retryActions, owner, sessionActive,
+                draftState, send, fetch)
+        }
+    }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OwnerComments(api: AccountApi, video: Video, initialRows: List<Comment>?, list: LazyListState,
+                          pendingActions: Tasks?, retryActions: () -> Unit, owner: String?, sessionActive: (() -> Boolean)?,
+                          draftState: MutableState<DiscussionDraft>, send: suspend (DiscussionDraft) -> Unit,
+                          fetch: suspend (String?) -> List<Comment>) {
     val context = LocalContext.current
     val hanime = api.site == Site.HANIME
     val prefs = (context.applicationContext as HaruApp).prefs
@@ -138,13 +160,14 @@ internal fun Comments(api: AccountApi, video: Video, initialRows: List<Comment>?
     var loaded by remember(initialRows) { mutableStateOf(restored != null) }
     val replyScope = rememberCoroutineScope()
     val replies = remember { ReplyThreads() }
-    var draft by rememberSaveable(stateSaver = discussionDraftSaver) { mutableStateOf(DiscussionDraft()) }
+    var draft by draftState
     var report by remember { mutableStateOf<Comment?>(null) }
     var login by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val input = remember { FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-    fun signedIn() = sessionActive?.invoke() ?: !prefs.getString("account_${api.site.name}_id", null).isNullOrBlank()
+    fun signedIn() = !owner.isNullOrBlank() &&
+        (sessionActive?.invoke() ?: (prefs.getString("account_${api.site.name}_id", null) == owner))
     fun requireAccount(action: () -> Unit) { if (signedIn()) action() else login = true }
     fun startReply(target: CommentReply) = requireAccount {
         draft = draft.copy(reply = target)
@@ -253,8 +276,9 @@ internal fun Comments(api: AccountApi, video: Video, initialRows: List<Comment>?
                     val submitted = draft
                     val reply = submitted.reply
                     tasks.launchTask {
-                        api.comment(video, submitted.text, reply?.target, reply?.rootId)
-                        draft = DiscussionDraft()
+                        if (!signedIn()) requireLogin()
+                        send(submitted)
+                        if (draft == submitted) draft = DiscussionDraft()
                         focus.clearFocus()
                         if (hanime) {
                             if (reply == null) load() else {

@@ -55,6 +55,24 @@ class SiteParserTest {
         assertEquals("1:25", item.duration)
     }
 
+    @Test fun commentsAreNeverAViewCountEvenWithoutViews() {
+        val cards = ruleVideos(html(Site.R34, """
+            <div class="item thumb" data-url="/video/1/" data-views="761"><div class="thumb_info">
+              <span class="views video-comments-count">15</span></div></div>
+            <div class="item thumb" data-url="/video/2/"><div class="thumb_info">
+              <span class="views video-card-meta__comments">22</span></div></div>
+        """))
+        assertEquals(listOf("761", ""), cards.map { it.views })
+    }
+
+    @Test fun backgroundOnlyCardCanAcquireCoverFromDuplicateWithoutTakingAvatar() {
+        val cards = hanimeVideos(html(Site.HANIME, """
+            <article><a href="/watch?v=1"><img src="/card_doujin_background.jpg?v=1"></a></article>
+            <article><a href="/watch?v=1"><img data-src="/cover.jpg"></a><img src="/avatar.jpg"></article>
+        """))
+        assertEquals("${Site.HANIME.base}/cover.jpg", cards.single().thumbnail)
+    }
+
     @Test fun hanimeHomeKeepsSiblingTitlesAndMergesRepeatedLinks() {
         val root = html(Site.HANIME, """
             <h3>Top<span>查看更多</span>arrow_forward_ios</h3>

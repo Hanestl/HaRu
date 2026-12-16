@@ -132,15 +132,17 @@ private fun HaruApp.createTarget(name: String, media: DownloadMedia): Uri {
         ?: throw IOException("Cannot create download")
 }
 
-private suspend fun HaruApp.finishFile(row: Download, uri: Uri, size: Long) {
+private suspend fun HaruApp.finishFile(
+    row: Download, uri: Uri, size: Long, expectedName: String, publishPending: Boolean,
+) {
     val (name, bytes) = metadata(uri) ?: throw IOException("File missing")
-    if (size != bytes || bytes <= 0) throw IOException("Size mismatch")
+    if (name != expectedName || size != bytes || bytes <= 0) throw IOException("Download metadata changed")
     currentCoroutineContext().ensureActive()
     withContext(NonCancellable) {
         downloadPublications.withLock(row.id) {
             val current = findDownload(row.id)
             if (current == null || current.task != row.task || !current.active) return@withLock
-            if (Build.VERSION.SDK_INT >= 29 && uri.authority == MediaStore.AUTHORITY) {
+            if (Build.VERSION.SDK_INT >= 29 && publishPending) {
                 val values = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
                 if (contentResolver.update(uri, values, null, null) <= 0) throw IOException("Cannot publish")
             }
@@ -175,9 +177,10 @@ internal suspend fun HaruApp.publish(row: Download, tree: String?) {
     if (tree != null) return publishDocument(row, tree.toUri(), source, size, media)
     if (Build.VERSION.SDK_INT < 29) return publishLegacyFile(row, source, size, media)
     val target = createTarget(row.video.filename(row.quality, media), media)
+    val name: String
     try {
         // Persist the exact URI before copying, so recovery never has to guess by file name.
-        val name = metadata(target)?.first ?: throw IOException("Cannot verify destination")
+        name = metadata(target)?.first ?: throw IOException("Cannot verify destination")
         check(updateDownload(row) {
             put("file_path", target.toString()); put("file_name", name); put("total_bytes", size)
         })
@@ -189,7 +192,8 @@ internal suspend fun HaruApp.publish(row: Download, tree: String?) {
         }
         throw error
     }
-    finishFile(row, target, size)
+    if (!contentResolver.matchesSource(target, source, size)) throw IOException("Cannot verify download copy")
+    finishFile(row, target, size, name, publishPending = true)
 }
 
 internal suspend fun HaruApp.copyInto(source: File, target: Uri) {
@@ -218,28 +222,25 @@ internal suspend fun HaruApp.recoverPublished(row: Download, tree: String? = dow
     if (uri.scheme == "content" && uri.authority != MediaStore.AUTHORITY) {
         return recoverDocument(row, uri, tree?.toUri())
     }
-    if (uri.scheme == "file") {
-        // Old direct copies and replaced files can have the expected length but different bytes.
-        val source = partial(row)
-        if (row.name.isBlank() || !source.isFile || source.length() != row.total || !validFile(row) ||
-            !contentResolver.matchesSource(uri, source, row.total)) return false
-        finishFile(row, uri, row.total)
-        return true
-    }
+    if (uri.scheme != "file" && !isDownloadItem(uri)) return false
+    val source = partial(row)
     if (validFile(row)) {
-        finishFile(row, uri, row.total)
+        // A visible copy may have been replaced after publication but before the database commit.
+        if (row.name.isBlank() || !source.isFile || source.length() != row.total ||
+            !contentResolver.matchesSource(uri, source, row.total)) return false
+        finishFile(row, uri, row.total, row.name, publishPending = ownedPending(uri, row))
         return true
     }
     // Process death between persisting the URI and finishing the copy. Keep the URI on
     // failure so the next attempt can repair the same pending entry.
     if (!ownedPending(uri, row)) return false
-    val source = partial(row)
     if (source.length() != row.total) {
         if (!removeFile(row.path)) throw IOException("Cannot remove unfinished download")
         check(updateDownload(row) { putNull("file_path") })
         return false
     }
     copyInto(source, uri)
-    finishFile(row, uri, row.total)
+    if (!contentResolver.matchesSource(uri, source, row.total)) throw IOException("Cannot verify repaired copy")
+    finishFile(row, uri, row.total, row.name, publishPending = true)
     return true
 }

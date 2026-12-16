@@ -230,8 +230,15 @@ class DownloadRulesTest {
         assertEquals(ByteRange(256, 1024), responseRange(206, "bytes 256-1023/1024", 768, 256))
     }
 
-    @Test fun incompleteOrOverlappingRangesAreRejected() {
-        for (range in listOf(null, "bytes 0-1023/1024", "bytes 256-800/1024", "bytes 256-1023/*")) {
+    @Test fun boundedRangesUseSegmentLengthAndKeepTheResourceTotal() {
+        assertEquals(ByteRange(3, 9, 6), responseRange(206, "bytes 3-5/9", 3, 3))
+        assertEquals(ByteRange(3, 9, 6), responseRange(206, "bytes 3-5/9", -1, 3))
+        assertThrows(IOException::class.java) { responseRange(206, "bytes 3-5/9", 6, 3) }
+    }
+
+    @Test fun inconsistentOrOverlappingRangesAreRejected() {
+        for (range in listOf(null, "bytes 0-1023/1024", "bytes 256-255/1024", "bytes 256-1024/1024",
+            "bytes 256-1023/*", "bytes 256-9223372036854775807/1024")) {
             assertThrows(IOException::class.java) { responseRange(206, range, -1, 256) }
         }
         assertThrows(IOException::class.java) { responseRange(206, "bytes 256-1023/1024", 767, 256) }

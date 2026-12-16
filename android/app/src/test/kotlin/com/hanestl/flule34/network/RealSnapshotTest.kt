@@ -2,6 +2,8 @@ package com.hanestl.flule34.network
 
 import com.hanestl.flule34.Site
 import com.hanestl.flule34.Video
+import com.hanestl.flule34.feed.detailSearch
+import com.hanestl.flule34.feed.searchMetadata
 import org.jsoup.Jsoup
 import org.junit.Assert.*
 import org.junit.Test
@@ -17,6 +19,8 @@ class RealSnapshotTest {
     @Test fun lazyCoversRemainUsablePastFirstRow() {
         val items = ruleVideos(page("rule34_latest_snapshot", Site.R34))
         assertTrue(items.size > 4)
+        assertEquals("2.7K", items[2].views)
+        assertEquals("13K", items.single { it.id == "4665750" }.views)
         assertTrue(items.all { it.thumbnail.startsWith("${Site.R34.base}/") })
     }
 
@@ -28,6 +32,8 @@ class RealSnapshotTest {
         assertEquals("11.8萬", items.first().views)
         assertEquals(100, items.first().rating)
         assertEquals(1, items.count { it.id == "114377" })
+        assertEquals(59, items.size)
+        assertTrue(items.all { it.thumbnail.substringBefore('?').endsWith("/${it.id}l.jpg") })
     }
 
     @Test fun genreCardsHaveTitlesAndCovers() {
@@ -43,12 +49,31 @@ class RealSnapshotTest {
         val expected = setOf("404990", "404989", "157878", "157877")
         assertEquals(expected, detail.series.map { it.id }.toSet())
         assertEquals(4, detail.series.size)
+        assertEquals(listOf("16:14", "16:03", "16:17", "16:19"), detail.series.map { it.duration })
+        assertEquals(listOf(98, 99, 99, 99), detail.series.map { it.rating })
+        assertEquals(listOf("488.3萬", "500.4萬", "777.8萬", "732.2萬"), detail.series.map { it.views })
+        val cards = page("hanime_watch_snapshot").selectFirst("#playlist-scroll")!!
+        assertEquals(cards.select(".card-mobile-title").eachText(), detail.series.map { it.title })
+        assertTrue(detail.series.all { it.thumbnail.substringBefore('?').endsWith("/${it.id}l.jpg") })
         assertTrue(detail.related.isNotEmpty())
         assertTrue(detail.related.none { it.id in expected })
     }
 
     @Test(expected = IOException::class) fun archiveDoesNotMatchAnotherVideo() {
         watch("404991")
+    }
+
+    @Test fun artistNavigationPreservesThePageQueryAndGenre() {
+        val detail = watch()
+        val requests = mutableListOf<okhttp3.HttpUrl>()
+        detail.searchMetadata("model", detail.artists.single()) { kind, name ->
+            val target = detailSearch(Site.HANIME, kind, name)
+            requests.add(feedUrl(Site.HANIME, target.query, 1, target.filters.params()))
+        }
+        val request = requests.single()
+        assertEquals(detail.artists.single(), request.queryParameter("query"))
+        assertEquals("裏番", request.queryParameter("genre"))
+        assertNull(request.queryParameter("brands[]"))
     }
 
     @Test fun newerPageIncludesSourcesAndRelatedCard() {

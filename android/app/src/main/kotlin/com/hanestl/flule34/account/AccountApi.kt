@@ -563,7 +563,9 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
             val data = mapOf("playlist-title" to form.title.trim(), "playlist-description" to form.description.trim())
             if (item == null) {
                 val first = video ?: rejected()
-                hanimePost(first.url, "/createPlaylist", data + ("create-playlist-video-id" to first.id))
+                hanimePost(first.url, "/createPlaylist", data + ("create-playlist-video-id" to first.id)) { session ->
+                    hanimeInteractions.playlistCreated(session, first.id)
+                }
             } else hanimePost(item.path, "/playlist/${item.id}", data + ("_method" to "PUT"))
         } else {
             val path = if (item == null) "/create-playlist/" else "/edit-playlist/${item.id}/"

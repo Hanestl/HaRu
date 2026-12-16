@@ -308,7 +308,7 @@ internal fun TranslationCatalogScreen() {
     var site by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf("updated") }
     var editing by remember { mutableStateOf<Term?>(null) }
-    var incoming by remember { mutableStateOf<List<Entry>?>(null) }
+    var incoming by remember { mutableStateOf<Translations.Import?>(null) }
     var deleting by remember { mutableStateOf<List<Term>?>(null) }
     var busy by remember { mutableStateOf(false) }
     val results by produceState<List<Entry>?>(null, data, query, kind, language, source, site, sort) {
@@ -404,8 +404,8 @@ internal fun TranslationCatalogScreen() {
         AlertDialog(onDismissRequest = { incoming = null }, title = { Text(stringResource(R.string.translate_import)) },
             text = {
                 Column {
-                    Text(stringResource(R.string.translate_preview, rowsToImport.count { it.user != null },
-                        rowsToImport.count { it.learned != null }, rowsToImport.count { it.builtIn != null }))
+                    val preview = rowsToImport.preview
+                    Text(stringResource(R.string.translate_preview, preview.users, preview.learned, preview.builtIns))
                     TextButton(onClick = { merge(true) }) { Text(stringResource(R.string.translate_replace)) }
                 }
             }, confirmButton = { TextButton(onClick = { merge(false) }) { Text(stringResource(R.string.translate_merge)) } },

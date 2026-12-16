@@ -20,7 +20,10 @@ import org.junit.runner.RunWith
 class DownloadRecoveryTest {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as HaruApp
 
-    private fun sample(pending: Boolean, test: suspend (Download) -> Unit) = runBlocking(Dispatchers.IO) {
+    private fun sample(
+        pending: Boolean, contents: ByteArray = byteArrayOf(1, 2), active: Boolean = pending,
+        test: suspend (Download) -> Unit,
+    ) = runBlocking(Dispatchers.IO) {
         check(app.packageName.endsWith(".nativedebug"))
         app.ready.first { it }
         val id = UUID.randomUUID().toString()
@@ -32,7 +35,7 @@ class DownloadRecoveryTest {
             put(MediaStore.Downloads.IS_PENDING, 1)
         }))
         try {
-            checkNotNull(resolver.openOutputStream(target)).use { it.write(byteArrayOf(1, 2)) }
+            checkNotNull(resolver.openOutputStream(target)).use { it.write(contents) }
             if (!pending) resolver.update(target, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
             app.store.transaction { db ->
                 db.execSQL("INSERT OR IGNORE INTO user_accounts(user_id) VALUES(?)", arrayOf(OWNER))
@@ -40,7 +43,7 @@ class DownloadRecoveryTest {
                     INSERT INTO download_records (id, user_id, video_id, title, quality, state, task_id,
                         file_path, file_name, bytes_downloaded, total_bytes)
                     VALUES (?, ?, ?, 'Test', '720p', ?, ?, ?, ?, 4, 4)
-                """, arrayOf(id, OWNER, id, if (pending) "running" else "complete", "native:$id", target.toString(), name))
+                """, arrayOf(id, OWNER, id, if (active) "running" else "complete", "native:$id", target.toString(), name))
             }
             val row = checkNotNull(app.findDownload(id))
             try {
@@ -72,6 +75,33 @@ class DownloadRecoveryTest {
         assertTrue(checkNotNull(app.findDownload(row.id)).path.isBlank())
         assertFalse(app.removeFile(row.path))
     }
+
+    @Test fun replacedVisibleCopyKeepsBothFilesAndDoesNotComplete() =
+        sample(false, byteArrayOf(1, 2, 3, 9), active = true) { row ->
+            assertTrue(app.validFile(row))
+            assertFalse(app.recoverPublished(row))
+            assertTrue(checkNotNull(app.findDownload(row.id)).active)
+            assertArrayEquals(byteArrayOf(1, 2, 3, 4), app.partial(row).readBytes())
+            assertArrayEquals(byteArrayOf(1, 2, 3, 9),
+                app.contentResolver.openInputStream(android.net.Uri.parse(row.path))!!.use { it.readBytes() })
+        }
+
+    @Test fun visibleCopyWithoutSourceCannotBeVerifiedOrRemoved() =
+        sample(false, byteArrayOf(1, 2, 3, 4), active = true) { row ->
+            app.clearPartial(row)
+            assertFalse(app.recoverPublished(row))
+            assertTrue(checkNotNull(app.findDownload(row.id)).active)
+            assertTrue(app.validFile(row))
+        }
+
+    @Test fun matchingVisibleCopyCompletesWithoutRecopying() =
+        sample(false, byteArrayOf(1, 2, 3, 4), active = true) { row ->
+            assertTrue(app.recoverPublished(row))
+            val done = checkNotNull(app.findDownload(row.id))
+            assertTrue(done.complete)
+            assertEquals(row.path, done.path)
+            assertFalse(app.partial(row).exists())
+        }
 
     @Test fun visiblePartialIsNeverOverwritten() = sample(false) { row ->
         assertFalse(app.recoverPublished(row.copy(state = "running")))

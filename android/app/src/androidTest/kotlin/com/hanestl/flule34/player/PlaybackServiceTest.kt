@@ -68,6 +68,10 @@ class PlaybackServiceTest {
         exercisePlayback(null, legacy = true)
     }
 
+    @Test fun pauseDuringManualRetryKeepsRestoredDownloadPaused() {
+        exercisePlayback(null, legacy = true, pauseDuringRetry = true)
+    }
+
     @Test fun resumeTransferAndPlayOverLoopback() {
         MockWebServer().use { server ->
             server.start(InetAddress.getByName("127.0.0.1"), 0)
@@ -152,7 +156,7 @@ class PlaybackServiceTest {
         })
     }
 
-    private suspend fun PlaybackService.checkLegacyRetry(token: Any, item: Detail, file: File) {
+    private suspend fun PlaybackService.checkLegacyRetry(token: Any, item: Detail, file: File, pauseDuringRetry: Boolean) {
         awaitState { player.playbackState == Player.STATE_READY }
         player.seekTo(12_000)
         player.play()
@@ -169,7 +173,15 @@ class PlaybackServiceTest {
             assertEquals(stream, selected)
             withContext(Dispatchers.IO) { silentWav(restored) }
             recover(manual = true)
-            awaitState { !recovering && player.isPlaying }
+            if (pauseDuringRetry) {
+                // Recovery is posted to Main. A pause before preparation must override Retry.
+                assertTrue(recovering)
+                assertTrue(player.playWhenReady)
+                player.pause()
+                awaitState { !recovering && player.playbackState == Player.STATE_READY }
+                assertFalse(player.playWhenReady)
+                assertFalse(player.isPlaying)
+            } else awaitState { !recovering && player.isPlaying }
             assertEquals(stream, selected)
             assertTrue(player.currentPosition in (paused - 500)..(paused + 2500))
         } finally {
@@ -178,7 +190,8 @@ class PlaybackServiceTest {
         }
     }
 
-    private fun exercisePlayback(server: MockWebServer?, online: Boolean = false, legacy: Boolean = false) = runBlocking {
+    private fun exercisePlayback(server: MockWebServer?, online: Boolean = false, legacy: Boolean = false,
+                                 pauseDuringRetry: Boolean = false) = runBlocking {
         check(app.packageName.endsWith(".nativedebug"))
         withTimeout(10_000) { app.ready.first { it } }
         val file = File.createTempFile("playback-", ".wav", app.cacheDir)
@@ -220,7 +233,7 @@ class PlaybackServiceTest {
                     player.volume = 0f
                     attach(first, item, true)
                     if (legacy) {
-                        checkLegacyRetry(first, item, file)
+                        checkLegacyRetry(first, item, file, pauseDuringRetry)
                         return@with
                     }
                     if (online) {

@@ -201,7 +201,10 @@ internal fun PlaylistDialog(
             session.failure = session.pending ?: request.copy(index = target)
             verify = e is VerificationRequired
         } finally {
-            if (currentCoroutineContext().isActive) session.pending = null
+            if (currentCoroutineContext().isActive) {
+                session.pending = null
+                pause.endQueueSwitch()
+            }
             loading = false
         }
     }
@@ -213,6 +216,7 @@ internal fun PlaylistDialog(
         if (target == currentIndex() && session.detail != null) return
         // Claim synchronously, then leave the Media3 listener before replacing its source.
         loading = true
+        pause.beginQueueSwitch()
         val request = QueueRequest(target, notifyEnd, entries().getOrNull(target)?.id)
         session.pending = request
         scope.launch(Dispatchers.Main) { switch(request) }

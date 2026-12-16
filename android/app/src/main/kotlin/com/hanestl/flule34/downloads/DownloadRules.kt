@@ -98,7 +98,7 @@ internal fun Video.filename(quality: String, media: DownloadMedia = DownloadMedi
 internal fun persistProgress(elapsed: Long, delta: Long, total: Long): Boolean =
     delta > 0 && (elapsed >= 500 || delta >= 1024 * 1024 || total > 0 && delta * 100 >= total)
 
-internal data class ByteRange(val offset: Long, val total: Long)
+internal data class ByteRange(val offset: Long, val total: Long, val endExclusive: Long = total)
 
 // An ignored Range (200) must truncate the partial file, never append a second copy.
 internal fun responseRange(code: Int, header: String?, length: Long, requested: Long): ByteRange {
@@ -108,10 +108,11 @@ internal fun responseRange(code: Int, header: String?, length: Long, requested: 
     if (code != 206 || match == null) throw IOException("Unexpected response range")
     val (first, last, size) = match.destructured
     val total = size.toLongOrNull() ?: throw IOException("Invalid size")
-    if (first.toLongOrNull() != requested || last.toLongOrNull() != total - 1 ||
-        total <= requested || (length >= 0 && length != total - requested)
+    val end = last.toLongOrNull() ?: throw IOException("Invalid range end")
+    if (first.toLongOrNull() != requested || end < requested || end >= total ||
+        (length >= 0 && length != end - requested + 1)
     ) throw IOException("Inconsistent response range")
-    return ByteRange(requested, total)
+    return ByteRange(requested, total, end + 1)
 }
 
 // Playback can tolerate incomplete legacy metadata. File deletion cannot.

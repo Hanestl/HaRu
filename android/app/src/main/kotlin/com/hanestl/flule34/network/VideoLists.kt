@@ -102,7 +102,9 @@ internal fun ruleFeedPage(root: Element, filters: Map<String, String>): FeedPage
         val voteCount = votes.find(score)?.value?.let(::numericCount)
         if ((percent ?: 0) < minRating || (voteCount ?: 0) < minVotes) continue
         val image = card.selectFirst("img.thumb") ?: card.selectFirst("img")
-        val views = firstValue(card.textOf(".thumb_info .views"), card.attr("data-views"),
+        // New cards give both comments and views the legacy .views class.
+        val views = firstValue(card.textOf(".video-views-count, .video-card-meta__views"), card.attr("data-views"),
+            card.textOf(".thumb_info .views:not(.video-comments-count):not(.video-card-meta__comments)"),
             meta.firstOrNull { it.contains("views", ignoreCase = true) })
         items[id] = Video(
             Site.R34, id, firstValue(card.attr("data-title"), card.textOf(".thumb_title, .ma-v__t, .ma-row__t"),
@@ -122,11 +124,20 @@ private fun cardRoot(link: Element): Element {
     var current: Element? = link
     while (current != null && !current.hasClass("home-rows-videos-wrapper")) {
         if (current.normalName() == "article" || current.hasClass("video-item-container") ||
-            current.hasClass("playlist-video-card")) return current
+            current.hasClass("playlist-video-card") || current.hasClass("related-watch-wrap") ||
+            current.hasClass("search-doujin-videos")) return current
+        if (current.id() == "playlist-scroll" || current.hasClass("hover-video-playlist")) break
         if (fallback == null && current.classNames().any { "video" in it || "card" in it }) fallback = current
         current = current.parent()
     }
     return fallback ?: link
+}
+
+// Overlay links can be empty. A shared background may precede the actual lazy cover.
+private fun Element.cardCover(): Element? = select("img").firstOrNull { image ->
+    val url = image.imageUrl()
+    url.isNotBlank() && !url.substringBefore('?').substringBefore('#').substringAfterLast('/')
+        .startsWith("card_doujin_background.", ignoreCase = true)
 }
 
 // Search cards reuse the same class for duration, approval and views in different orders.
@@ -140,7 +151,7 @@ internal fun hanimeVideos(root: Element): List<Video> {
         if (url.encodedPath.trimEnd('/') != "/watch") continue
         val id = url.queryParameter("v")?.trim()?.takeIf { it.isNotEmpty() } ?: continue
         val card = cardRoot(link)
-        val image = link.selectFirst("img") ?: card.selectFirst("img")
+        val image = link.cardCover() ?: card.cardCover()
         fun field(css: String) = link.textOf(css).ifBlank { card.textOf(css) }
         val stats = link.select(".stats-container .stat-item").ifEmpty { card.select(".stats-container .stat-item") }
         val badges = card.getElementsByClass("card-mobile-duration").map { it.text().trim() }
@@ -163,7 +174,7 @@ internal fun hanimeVideos(root: Element): List<Video> {
             field(".subtitle, .video-meta-data").split('•', '·').getOrNull(1))
         // A thumbnail and title can be separate anchors for the same video.
         val previous = items[id]
-        val titles = ".home-rows-videos-title, .title, .video-title"
+        val titles = ".home-rows-videos-title, .title, .video-title, .card-mobile-title"
         items[id] = Video(
             Site.HANIME, id, firstValue(previous?.title?.takeUnless { it == id }, link.textOf(titles),
                 card.attr("title"), card.textOf(titles), link.attr("title"), image?.attr("alt"), link.text(), id),

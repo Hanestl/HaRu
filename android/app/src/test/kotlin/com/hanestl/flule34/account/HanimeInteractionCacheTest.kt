@@ -59,6 +59,30 @@ class HanimeInteractionCacheTest {
         assertEquals(original, cache.loadButtons(session, video) { original })
     }
 
+    @Test fun creatingPlaylistRetiresOnlyFirstVideoButtonsEvenIfPickerRefreshIsCancelled() = runTest {
+        val original = Actions(playlists = setOf("old"))
+        cache.loadButtons(session, video) { original }
+        cache.loadButtons(session, "other") { original }
+        cache.loadComments(session, video) { listOf(row) }
+        val stale = runCatching {
+            cache.loadButtons(session, video) {
+                cache.playlistCreated(session, video)
+                original
+            }
+        }
+        assertTrue(stale.exceptionOrNull() is AccountError)
+        val cancelled = runCatching {
+            cache.loadButtons(session, video) { throw kotlinx.coroutines.CancellationException() }
+        }
+        assertTrue(cancelled.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        assertNull(cache.buttons(owner, video))
+        assertEquals(original, cache.buttons(owner, "other"))
+        assertEquals(listOf(row), cache.comments(owner, video))
+        val fresh = original.withMembership(true, "new")
+        cache.loadButtons(session, video) { fresh }
+        assertEquals(fresh, cache.buttons(owner, video))
+    }
+
     @Test fun artistAndPlaylistChangesReachOtherCachedVideos() = runTest {
         val original = Actions(targets = listOf(target), playlists = setOf("5", "6"))
         cache.loadButtons(session, video) { original }
