@@ -409,38 +409,13 @@ internal fun CollectionPicker(api: AccountApi, video: Video, shelf: Shelf, state
     }
     val tasks = rememberTasks()
     val pages = rememberShelfPages(tasks) { api.page(shelf, it) }
-    val entries = pages.content.items
     var selected by remember { mutableStateOf(state.playlists) }
     var create by remember { mutableStateOf(false) }
     var browse by remember { mutableStateOf<CollectionItem?>(null) }
-    AlertDialog(onDismissRequest = close, title = { Text(stringResource(shelf.label)) },
-        text = {
-            Column {
-                tasks.Status(api.site) { tasks.launchRead { pages.load(1) } }
-                LazyColumn(Modifier.heightIn(max = 400.dp)) {
-                    items(entries, key = { it.id }) { item ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(item.id in selected, enabled = !tasks.busy, onCheckedChange = { include ->
-                                tasks.launchTask {
-                                    api.membership(video, include, item.id)
-                                    selected = if (include) selected + item.id else selected - item.id
-                                }
-                            })
-                            Text(item.name, Modifier.weight(1f).clickable { browse = item }.padding(8.dp))
-                        }
-                    }
-                    if (!pages.end && pages.number > 0 && tasks.error == 0) item {
-                        TextButton({ tasks.launchRead { pages.load(pages.number + 1) } }, enabled = !tasks.busy) {
-                            Text(stringResource(R.string.account_more))
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(close) { Text(stringResource(R.string.account_done)) } },
-        dismissButton = {
-            TextButton({ create = true }, enabled = !tasks.busy) { Text(stringResource(R.string.account_new)) }
-        })
+    PlaylistMembershipDialog(api.site, tasks, pages, selected, write = { id, include ->
+        api.membership(video, include, id)
+        selected = if (include) selected + id else selected - id
+    }, browse = { browse = it }, create = { create = true }, close = close)
     if (create) PlaylistEditor(api, null, PlaylistForm(), video, { create = false }) {
         create = false
         tasks.launchRead { pages.load(1); selected = api.actions(video).playlists }
@@ -454,7 +429,9 @@ internal fun CollectionPicker(api: AccountApi, video: Video, shelf: Shelf, state
                 preview.Status(api.site) { preview.launchRead { previewPages.load(1) } }
                 if (previewPages.end && videos.isEmpty()) Text(stringResource(R.string.account_empty))
                 LazyColumn(Modifier.heightIn(max = 400.dp)) {
-                    items(videos, key = { it.id }) { entry -> VideoRow(entry, { close(); onVideo(it) }) }
+                    items(videos, key = { it.id }) { entry ->
+                        VideoRow(entry, { if (!tasks.writing) { close(); onVideo(it) } })
+                    }
                     if (!previewPages.end && previewPages.number > 0 && preview.error == 0) item {
                         TextButton({ preview.launchRead { previewPages.load(previewPages.number + 1) } }, enabled = !preview.busy) {
                             Text(stringResource(R.string.account_more))
@@ -464,4 +441,41 @@ internal fun CollectionPicker(api: AccountApi, video: Video, shelf: Shelf, state
             }
         }, confirmButton = { TextButton({ browse = null }) { Text(stringResource(R.string.account_close)) } })
     } }
+}
+
+@Composable
+internal fun PlaylistMembershipDialog(
+    site: Site, tasks: Tasks, pages: ShelfPages, selected: Set<String>,
+    write: suspend (String, Boolean) -> Unit, browse: (CollectionItem) -> Unit, create: () -> Unit, close: () -> Unit,
+) {
+    fun dismiss() { if (!tasks.writing) close() }
+    AlertDialog(onDismissRequest = ::dismiss, title = { Text(stringResource(Shelf.PLAYLISTS.label)) },
+        text = {
+            Column {
+                tasks.Status(site) { tasks.launchRead { pages.load(1) } }
+                LazyColumn(Modifier.heightIn(max = 400.dp)) {
+                    items(pages.content.items, key = { it.id }) { item ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(item.id in selected, enabled = !tasks.busy, onCheckedChange = { include ->
+                                tasks.launchTask { write(item.id, include) }
+                            })
+                            Text(item.name, Modifier.weight(1f).clickable(enabled = !tasks.writing) {
+                                if (!tasks.writing) browse(item)
+                            }.padding(8.dp))
+                        }
+                    }
+                    if (!pages.end && pages.number > 0 && tasks.error == 0) item {
+                        TextButton({ tasks.launchRead { pages.load(pages.number + 1) } }, enabled = !tasks.busy) {
+                            Text(stringResource(R.string.account_more))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(::dismiss, enabled = !tasks.writing) { Text(stringResource(R.string.account_done)) }
+        },
+        dismissButton = {
+            TextButton({ if (!tasks.busy) create() }, enabled = !tasks.busy) { Text(stringResource(R.string.account_new)) }
+        })
 }

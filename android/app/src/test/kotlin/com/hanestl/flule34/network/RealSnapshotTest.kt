@@ -24,6 +24,10 @@ class RealSnapshotTest {
         val items = hanimeVideos(page("hanime_search_snapshot"))
         assertEquals("114377", items.first().id)
         assertTrue(items.first().title.contains("中文字幕"))
+        assertEquals("13:15", items.first().duration)
+        assertEquals("11.8萬", items.first().views)
+        assertEquals(100, items.first().rating)
+        assertEquals(1, items.count { it.id == "114377" })
     }
 
     @Test fun genreCardsHaveTitlesAndCovers() {

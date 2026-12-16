@@ -11,6 +11,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import org.json.JSONArray
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -28,10 +29,21 @@ internal enum class ContentOrientation(val key: String, val flag: String) {
 
 internal data class DetailSearch(val query: String, val filters: Filters = Filters())
 
+// Keep the two source parameters together in the existing URI-encoded query route.
+internal fun Detail.searchMetadata(kind: String, name: String, navigate: (String, String) -> Unit) {
+    val tag = if (video.site == Site.HANIME && kind == "tag") hanimeTags[name] else null
+    if (tag == null) navigate(kind, name)
+    else navigate("hanime-tag", JSONArray(listOf(tag.value, tag.genre)).toString())
+}
+
 internal fun detailSearch(site: Site, kind: String, name: String): DetailSearch {
     val value = name.trim()
     if (site != Site.HANIME) return DetailSearch(value)
     return when (kind) {
+        "hanime-tag" -> {
+            val tag = JSONArray(value)
+            DetailSearch("", Filters().set("tags[]", tag.getString(0)).set("genre", tag.getString(1)))
+        }
         "category" -> DetailSearch("", Filters().set("genre", value))
         "model" -> DetailSearch("", Filters().set("brands[]", value))
         else -> DetailSearch(value)

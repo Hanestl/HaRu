@@ -304,13 +304,28 @@ internal class FeedState(private val home: HomeChannels = HomeChannels()) : View
     fun commitSearch(text: String): Boolean {
         val trimmed = text.trim()
         if (trimmed.isEmpty() && searchFilters.count == 0) return false
+        startSearch(trimmed, searchFilters)
+        return true
+    }
+
+    private fun startSearch(trimmed: String, chosen: Filters) {
         searchResults = SearchResults()
-        searchTimeline = Timeline()
         input = trimmed
         query = trimmed
         scope = ""
-        typing = false
-        return true
+        applySearchFilters(chosen)
+    }
+
+    // Confirming the sheet submits an edited draft. Removing a chip only updates the current results.
+    fun confirmSearchFilters(chosen: Filters): String? {
+        val draft = input.trim()
+        if (draft == query) {
+            input = draft
+            applySearchFilters(chosen)
+            return null
+        }
+        startSearch(draft, chosen)
+        return draft.takeIf { it.isNotEmpty() }
     }
 
     fun applySearchFilters(chosen: Filters) {

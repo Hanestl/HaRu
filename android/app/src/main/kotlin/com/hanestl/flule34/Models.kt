@@ -24,6 +24,8 @@ data class Video(
 
 data class Stream(val url: String, val quality: String, val headers: Map<String, String> = emptyMap())
 
+data class HanimeTag(val value: String, val genre: String)
+
 data class Detail(
     val video: Video,
     val streams: List<Stream>,
@@ -41,4 +43,5 @@ data class Detail(
     val descriptionTitle: String = "",
     val collections: List<DiscoveryItem> = emptyList(),
     val tagCounts: Map<String, Int> = emptyMap(),
+    val hanimeTags: Map<String, HanimeTag> = emptyMap(),
 )

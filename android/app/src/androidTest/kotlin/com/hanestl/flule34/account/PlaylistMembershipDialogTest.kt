@@ -1,0 +1,83 @@
+package com.hanestl.flule34.account
+
+import android.view.KeyEvent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.*
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
+import com.hanestl.flule34.R
+import com.hanestl.flule34.Site
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Rule
+import org.junit.Test
+
+class PlaylistMembershipDialogTest {
+    @get:Rule val ui = createComposeRule()
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val item = CollectionItem("7", "Offline playlist", "/list/7")
+    private val done get() = ui.onNodeWithText(instrumentation.targetContext.getString(R.string.account_done))
+
+    @Test fun hanimeWaitsForWriteBeforeAllowingDoneOrPreview() = delayedWrite(Site.HANIME, fail = false)
+    @Test fun ruleUnlocksAfterFailedRemovalWithoutChangingSelection() = delayedWrite(Site.R34, fail = true)
+
+    private fun delayedWrite(site: Site, fail: Boolean) {
+        val gate = CompletableDeferred<Unit>()
+        var writes = 0
+        var previews = 0
+        var open by mutableStateOf(true)
+        ui.setContent {
+            if (open) MaterialTheme {
+                val tasks = rememberTasks()
+                val pages = rememberShelfPages(tasks) { Page(items = listOf(item)) }
+                var selected by remember { mutableStateOf(if (fail) setOf(item.id) else emptySet()) }
+                PlaylistMembershipDialog(site, tasks, pages, selected, write = { id, include ->
+                    check(id == item.id && include != fail)
+                    writes++
+                    gate.await()
+                    if (fail) rejected()
+                    selected = setOf(id)
+                }, browse = { previews++ }, create = {}, close = { open = false })
+            }
+        }
+        val checkbox = ui.onNode(isToggleable())
+        val name = ui.onNodeWithText(item.name)
+        checkbox.performClick()
+        ui.runOnIdle { check(writes == 1) }
+        done.assertIsNotEnabled().performTouchInput { click() }
+        name.assertIsNotEnabled().performTouchInput { click() }
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        checkbox.assertIsNotEnabled()
+        ui.runOnIdle {
+            check(open && previews == 0)
+            gate.complete(Unit)
+        }
+        if (fail) ui.onNodeWithText(instrumentation.targetContext.getString(R.string.account_failure)).assertExists()
+        checkbox.assertIsEnabled().assertIsOn()
+        name.assertIsEnabled().performClick()
+        done.assertIsEnabled().performClick()
+        ui.runOnIdle { check(!open && previews == 1 && writes == 1) }
+    }
+
+    @Test fun backCanDismissWhileTheFirstPageIsStillLoading() {
+        val gate = CompletableDeferred<Unit>()
+        var started = false
+        var open by mutableStateOf(true)
+        ui.setContent {
+            if (open) MaterialTheme {
+                val tasks = rememberTasks()
+                val pages = rememberShelfPages(tasks) {
+                    started = true
+                    gate.await()
+                    Page()
+                }
+                PlaylistMembershipDialog(Site.R34, tasks, pages, emptySet(), write = { _, _ -> },
+                    browse = {}, create = {}, close = { open = false })
+            }
+        }
+        done.assertIsEnabled()
+        ui.runOnIdle { check(started) }
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        ui.runOnIdle { check(!open) }
+    }
+}

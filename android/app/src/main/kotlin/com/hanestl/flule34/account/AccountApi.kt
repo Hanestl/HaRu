@@ -501,12 +501,12 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         val session = hanimeSession()
         val doc = document(video.url, token)
         hanimeInteractions.checkSession(session)
-        val state = AccountParser.actions(site, doc)
-        if ((if (positive) state.liked else state.disliked) == enable) {
+        if (!doc.needsHanimeRatingChange(positive, enable)) {
             hanimeInteractions.update(session, video.id) { it.withRating(positive, enable) }
             invalidateShelfCache(site, Shelf.LIKES)
             return
         }
+        val state = AccountParser.actions(site, doc)
         val fields = mutableMapOf("like-foreign-id" to video.id, "like-user-id" to user,
             "like-is-positive" to if (positive) "1" else "0", "_token" to csrf(doc),
             "like-status" to if (state.liked) "1" else "")

@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hanestl.flule34.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.onEach
 import java.util.UUID
 
 @Composable
@@ -115,26 +116,50 @@ internal fun TranslatedContent(
         content(text, null)
         return
     }
-    val entry by key(service, term) {
-        remember { service.catalog.observe(term) }.collectAsState(initial = service.catalog.current(term))
-    }
-    val translation = entry?.effective(text)
     val slug = video?.url?.trimEnd('/')?.substringAfterLast('/')
+    val requests = remember(service, term, text, slug) {
+        TranslationDisplay(service.catalog, term) { automatic -> service.online(term, text, slug, automatic) }
+    }
+    val entry by key(requests) { requests.entries.collectAsState(initial = requests.initial) }
+    val translation = entry?.effective(text)
     var editing by remember(term, text) { mutableStateOf(false) }
     val failed by service.failed.collectAsState()
     if (!failed && entry != null && translation == null && kind in options.automatic && options.providers.any { it.enabled }) {
-        LaunchedEffect(term, text, options.providers) {
-            delay(350)
-            try { service.online(term, text, slug, automatic = true) }
+        LaunchedEffect(requests, options.providers) {
+            try { requests.automatic() }
             catch (e: CancellationException) { throw e } catch (_: Exception) { /* Keep the original. */ }
         }
     }
     content(display(text, translation, options.mode(kind))) { editing = true }
-    if (editing) entry?.let { EditEntry(service, it, text, slug) { editing = false } }
+    if (editing) entry?.let { EditEntry(service, it, text, slug, requests::manual) { editing = false } }
+}
+
+// Each visible copy observes the committed removal, including deletes from another copy or the catalog.
+internal class TranslationDisplay(catalog: CatalogIndex, term: Term, private val online: suspend (Boolean) -> String) {
+    val initial = catalog.current(term)
+    private var hadApi = initial?.learned != null
+    private var apiDeleted = false
+    val entries = catalog.observe(term).onEach { entry ->
+        if (entry != null) {
+            if (hadApi && entry.learned == null) apiDeleted = true
+            hadApi = entry.learned != null
+        }
+    }
+
+    suspend fun automatic() {
+        if (apiDeleted) return
+        delay(350)
+        if (!apiDeleted) online(true)
+    }
+
+    suspend fun manual() = online(false)
 }
 
 @Composable
-private fun EditEntry(service: Translations, entry: Entry, original: String, slug: String?, close: () -> Unit) {
+private fun EditEntry(
+    service: Translations, entry: Entry, original: String, slug: String?,
+    online: suspend () -> String = { service.online(entry.term, original, slug) }, close: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val term = entry.term
     val config by service.options.collectAsState()
@@ -159,7 +184,7 @@ private fun EditEntry(service: Translations, entry: Entry, original: String, slu
                 OutlinedTextField(text, { if (it.length <= 8000) text = it }, enabled = !busy,
                     label = { Text(stringResource(R.string.translate_translation)) }, maxLines = 6)
                 if (config.providers.any { it.enabled }) TextButton(enabled = !busy, onClick = {
-                    runOp { text = service.online(term, original, slug) }
+                    runOp { text = online() }
                 }) { Text(stringResource(R.string.translate_online)) }
                 if (entry.user != null) TextButton(enabled = !busy, onClick = {
                     runOp { service.edit(term, null); close() }

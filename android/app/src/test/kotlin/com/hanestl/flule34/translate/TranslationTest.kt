@@ -6,6 +6,7 @@ import com.hanestl.flule34.feed.resolveLocalTag
 import com.hanestl.flule34.network.DiscoveryItem
 import com.hanestl.flule34.network.detailUrl
 import kotlinx.coroutines.*
+import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -333,6 +334,56 @@ class TranslationTest {
         assertEquals(listOf(null, saved, Entry(key)), observed)
         assertEquals(mapOf(key to saved), old.rows)
         assertEquals(mapOf(other to unrelated), index.snapshots.value?.rows)
+    }
+
+    @Test fun deletingOnlyApiTranslationSuppressesAutomaticUntilRedisplayButAllowsManual() = runTest {
+        val index = CatalogIndex()
+        val saved = Entry(key, learned = api)
+        index.load(mapOf(key to saved))
+        val calls = mutableListOf<Boolean>()
+        fun display() = TranslationDisplay(index, key) { automatic ->
+            calls.add(automatic)
+            index.commit(mapOf(key to saved))
+            api.value
+        }
+        val current = display()
+        val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+            current.entries.collect { entry ->
+                if (entry != null && entry.effective(api.original) == null) current.automatic()
+            }
+        }
+        index.commit(mapOf(key to Entry(key)))
+        delay(1_000) // Virtual time, past the automatic translation debounce.
+        assertTrue(calls.isEmpty())
+        assertEquals(Entry(key), index.current(key))
+        assertEquals(api.value, current.manual())
+        assertEquals(listOf(false), calls)
+        assertEquals(saved, index.current(key))
+        watcher.cancelAndJoin()
+
+        index.commit(mapOf(key to Entry(key)))
+        val next = display()
+        val request = launch { next.automatic() }
+        delay(349)
+        assertEquals(listOf(false), calls)
+        request.join()
+        assertEquals(listOf(false, true), calls)
+        assertEquals(saved, index.current(key))
+    }
+
+    @Test fun deletingNewlyLearnedTranslationStopsPendingAutomaticRequest() = runTest {
+        val index = CatalogIndex()
+        index.load(emptyMap())
+        val current = TranslationDisplay(index, key) { fail("Deleted translation was requested again"); api.value }
+        val watcher = launch(start = CoroutineStart.UNDISPATCHED) { current.entries.collect { } }
+        val request = launch { current.automatic() }
+        delay(100)
+        index.commit(mapOf(key to Entry(key, learned = api)))
+        delay(100)
+        index.commit(mapOf(key to Entry(key)))
+        request.join()
+        watcher.cancelAndJoin()
+        assertEquals(Entry(key), index.current(key))
     }
 
     @Test fun cooldownExpiresFromLastFailureAndEvictsOldestWithoutExtendingOnRead() {

@@ -137,13 +137,15 @@ fun FeedScreen(
         val listing = if (item != null) state.collectionListing(site)
             else Listing(site, channel, if (searching) state.query else "", filters, "")
         val timeline = if (searching) state.searchTimeline else remember(listing) { state.timeline(listing) }
-        fun submit(text: String) {
-            if (!state.commitSearch(text)) return
-            focus.clearFocus()
-            val query = state.query
+        fun recordHistory(query: String) {
             if (user != null && shouldSaveHistory(user, prefs.getBoolean("saveSearchHistory", true), query)) {
                 scope.launch { runCatching { app.store.recordSearch(query, user) } }
             }
+        }
+        fun submit(text: String) {
+            if (!state.commitSearch(text)) return
+            focus.clearFocus()
+            recordHistory(state.query)
         }
         val back = rememberFeedBack(state, onExit)
         val columns = LayoutColumns.VIDEO.resolve(values[LayoutColumns.VIDEO.key])
@@ -216,7 +218,10 @@ fun FeedScreen(
             sheet = false
             when {
                 item != null -> state.collectionFilters = chosen
-                searching -> state.applySearchFilters(chosen)
+                searching -> {
+                    focus.clearFocus()
+                    state.confirmSearchFilters(chosen)?.let(::recordHistory)
+                }
                 else -> state.filters = chosen
             }
         }

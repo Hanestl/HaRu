@@ -5,6 +5,8 @@ import com.hanestl.flule34.Video
 import com.hanestl.flule34.network.FeedPage
 import com.hanestl.flule34.network.HttpFailure
 import com.hanestl.flule34.network.UnrecognizedFeed
+import com.hanestl.flule34.network.feedUrl
+import com.hanestl.flule34.network.parseDetail
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -12,6 +14,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import java.util.Calendar
 import java.util.GregorianCalendar
+import org.jsoup.Jsoup
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -119,6 +122,26 @@ class FeedModelsTest {
         assertTrue(page.more)
     }
 
+    @Test fun hanimeWatchTagClickKeepsTagGenreAndDisplayCount() {
+        val site = Site.HANIME
+        val page = requireNotNull(javaClass.getResourceAsStream("/hanime_watch_snapshot.html")).use {
+            Jsoup.parse(it, "UTF-8", site.base)
+        }
+        val detail = parseDetail(Video(site, "404990", "", ""), page)
+        assertTrue("偶像" in detail.tags)
+        assertFalse("偶像" in detail.categories)
+        assertEquals(6, detail.tagCounts["偶像"])
+        val requests = mutableListOf<okhttp3.HttpUrl>()
+        detail.searchMetadata("tag", "偶像") { kind, name ->
+            val target = detailSearch(site, kind, name)
+            requests.add(feedUrl(site, target.query, 1, target.filters.params()))
+        }
+        val request = requests.single()
+        assertEquals(listOf("偶像"), request.queryParameterValues("tags[]"))
+        assertEquals("裏番", request.queryParameter("genre"))
+        assertEquals("", request.queryParameter("query"))
+    }
+
     @org.junit.Test fun detailSearchSeparatesHanimeGenreBrandAndText() {
         val site = com.hanestl.flule34.Site.HANIME
         val value = "Sample / A&B"
@@ -144,6 +167,52 @@ class FeedModelsTest {
     private val video = Video(Site.R34, "1", "Title", "https://example.org/video/1/sample-video/?x=1")
 
     private val search = Listing(Site.R34, null, "Translated", Filters(), "")
+
+    @Test fun confirmingFiltersSubmitsFirstOrEditedTextOnBothSites() {
+        for (site in Site.entries) for (previous in listOf("", "A")) {
+            val state = FeedState().apply { search = true; changeSearchSite(site) }
+            if (previous.isNotEmpty()) {
+                assertTrue(state.commitSearch(previous))
+                state.scope = if (site == Site.R34) "tag" else "video"
+            }
+            val oldResults = state.searchResults
+            val oldTimeline = state.searchTimeline.apply { next = 4 }
+            state.input = " B "
+            state.typing = true
+            val (field, value) = if (site == Site.HANIME) "genre" to "裏番" else "flag1" to "2109"
+            val history = state.confirmSearchFilters(Filters().set(field, value))
+            assertEquals("B", history)
+            assertEquals("B", state.input)
+            assertEquals("B", state.query)
+            assertTrue(state.hasResults && !state.typing)
+            assertEquals("", state.scope)
+            assertNotSame(oldResults, state.searchResults)
+            assertNotSame(oldTimeline, state.searchTimeline)
+            assertEquals(1, state.searchTimeline.next)
+            val request = feedUrl(site, state.query, state.searchTimeline.next, state.searchFilters.params())
+            assertEquals("B", if (site == Site.HANIME) request.queryParameter("query") else request.pathSegments[1])
+            assertEquals(value, request.queryParameter(field))
+        }
+    }
+
+    @Test fun confirmingUnchangedTextPreservesScopeAndClearingTextDropsOldQuery() {
+        val state = FeedState().apply { search = true; commitSearch("A"); scope = "video" }
+        val suggestions = state.searchResults
+        val filters = Filters().set("genre", "裏番")
+        state.input = " A "
+        assertNull(state.confirmSearchFilters(filters))
+        assertEquals("video", state.scope)
+        assertSame(suggestions, state.searchResults)
+        state.input = " "
+        assertNull(state.confirmSearchFilters(filters))
+        assertEquals("", state.query)
+        assertEquals("", state.scope)
+        assertTrue(state.hasResults && !state.typing)
+        state.commitSearch("A")
+        state.input = ""
+        assertNull(state.confirmSearchFilters(Filters()))
+        assertTrue(!state.hasResults && state.typing)
+    }
 
     @Test fun submittingAgainOrChangingFiltersStartsAtTheFirstVideoPage() {
         val state = FeedState().apply { search = true }

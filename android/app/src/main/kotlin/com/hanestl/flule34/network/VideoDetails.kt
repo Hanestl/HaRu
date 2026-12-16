@@ -1,6 +1,7 @@
 package com.hanestl.flule34.network
 
 import com.hanestl.flule34.Detail
+import com.hanestl.flule34.HanimeTag
 import com.hanestl.flule34.Site
 import com.hanestl.flule34.Video
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -142,6 +143,7 @@ private fun hanimeDetail(video: Video, root: Document): Detail {
     val artists = linkedSetOf<String>()
     val tags = linkedSetOf<String>()
     val tagCounts = mutableMapOf<String, Int>()
+    val hanimeTags = mutableMapOf<String, HanimeTag>()
     val countPattern = Regex("[0-9]+")
     val links = root.select("a[href*=/tags/], .video-tags a, [class*=tag] a, a[href*=tags%5B], " +
         "a[href*=genre=], .video-info .category, .video-info .genre, a[href*=/artist], a[href*=/brand], #video-artist-name")
@@ -151,17 +153,21 @@ private fun hanimeDetail(video: Video, root: Document): Detail {
         val name = link.text().replace(Regex("""\(\s*\d+\s*\)\s*$"""), "").removePrefix("#").trim()
         if (name.length !in 1..120) continue
         val href = link.attr("href")
+        val url = root.absolute(href).toHttpUrlOrNull()
+        val tag = url?.queryParameter("tags[]")?.trim().orEmpty()
+        val genre = url?.queryParameter("genre")?.trim().orEmpty()
         when {
             link.id() == "video-artist-name" || "/artist" in href || "/brand" in href -> artists.add(name)
-            "genre=" in href || link.hasClass("category") || link.hasClass("genre") -> categories.add(name)
-            href.isNotBlank() -> {
+            // A tag link can constrain the genre too. The chip text is only a display label.
+            tag.isNotEmpty() -> {
                 tags.add(name)
-                if (href.contains("tags%5B", ignoreCase = true)) {
-                    val label = link.textOf("span[style*=color: #aaa], span[style*=color:#aaa]")
-                    val count = countPattern.find(label)?.value?.toIntOrNull()
-                    if (count != null && count > 0) tagCounts[name] = count
-                }
+                hanimeTags[name] = HanimeTag(tag, genre)
+                val label = link.textOf("span[style*=color: #aaa], span[style*=color:#aaa]")
+                val count = countPattern.find(label)?.value?.toIntOrNull()
+                if (count != null && count > 0) tagCounts[name] = count
             }
+            genre.isNotEmpty() || link.hasClass("category") || link.hasClass("genre") -> categories.add(name)
+            href.isNotBlank() -> tags.add(name)
         }
     }
     val wrapper = root.selectFirst("#video-playlist-wrapper")
@@ -172,5 +178,6 @@ private fun hanimeDetail(video: Video, root: Document): Detail {
         .filterNot { it.id in excluded }.distinctBy { it.id }
     return Detail(updated, mediaStreams(root, video.site, emptyMap()), description, tags.toList(), related, episodes,
         categories = categories.toList(), artists = artists.toList(), uploader = uploader,
-        seriesTitle = (wrapper ?: series)?.textOf("h4").orEmpty(), descriptionTitle = heading, tagCounts = tagCounts)
+        seriesTitle = (wrapper ?: series)?.textOf("h4").orEmpty(), descriptionTitle = heading,
+        tagCounts = tagCounts, hanimeTags = hanimeTags)
 }

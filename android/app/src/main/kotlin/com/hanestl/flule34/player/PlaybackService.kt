@@ -200,16 +200,19 @@ class PlaybackService : MediaSessionService() {
         if (!awaitingPosition) return
         player.repeatMode = if (queueRepeat ?: prefs.getBoolean("loop", true)) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         player.setPlaybackSpeed(prefs.getFloat("speed", 1f).coerceIn(0.25f, 3f))
+        // Seed the new item before the history read suspends. Controls and MediaSession can
+        // then change playWhenReady while we wait, including a final pause after play.
+        val play = if (queueRepeat != null) returning?.playWhenReady ?: true else prefs.getBoolean("autoplay", false)
+        player.playWhenReady = play && canPlay
         load = scope.launch {
             val position = initialPlaybackPosition(queueRepeat, rememberProgress, returning) {
                 try {
                     historyLock.withLock { if (rememberProgress) app.store.position(item.video) else 0L }
                 } catch (e: CancellationException) { throw e } catch (_: Exception) { 0L }
             }
-            val play = if (queueRepeat != null) returning?.playWhenReady ?: true else prefs.getBoolean("autoplay", false)
             ensureActive()
             awaitingPosition = false
-            selected?.let { start(it, position, play) }
+            selected?.let { start(it, position, player.playWhenReady) }
         }
     }
 
@@ -339,9 +342,9 @@ class PlaybackService : MediaSessionService() {
         owner = null
         persist()
         if (changingConfiguration) {
-            // A queue can disappear with its account or navigation destination. Do not
-            // leave a foreground session playing indefinitely without a queue listener.
-            if (queueItem) orphanCleanup = scope.launch {
+            // A destination or its media (e.g. a deleted download) may not be restored.
+            // Any replacement owner cancels this grace period in attach().
+            orphanCleanup = scope.launch {
                 delay(10_000)
                 if (owner == null) stopPlayback()
             }

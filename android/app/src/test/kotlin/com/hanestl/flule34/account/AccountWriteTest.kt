@@ -67,6 +67,30 @@ class AccountWriteTest {
         assertEquals(1, reads)
     }
 
+    @Test fun ratingPreflightAndVerificationRequireTheRequestedStatus() {
+        for (positive in listOf(true, false)) {
+            val key = if (positive) "like-status" else "unlike-status"
+            val other = if (positive) "unlike-status" else "like-status"
+            for (enable in listOf(true, false)) {
+                val fields = mapOf("like-is-positive" to (if (positive) "1" else "0"),
+                    key to (if (enable) "" else "1"))
+                for (html in listOf("", "<input name=$other value=0>", "<input name=$key>",
+                    "<input name=$key value=unknown>", "<div id=$key value=0></div>")) {
+                    val doc = Jsoup.parse(html)
+                    val failure = runCatching { doc.needsHanimeRatingChange(positive, enable) }.exceptionOrNull()
+                    assertTrue(html, failure is AccountError)
+                    assertFalse(html, doc.matchesHanimeWrite("/like", fields))
+                }
+                for (value in listOf("", "0", "false", "1", "true")) {
+                    val current = value == "1" || value == "true"
+                    val doc = Jsoup.parse("<input id=$key value='$value'>")
+                    assertEquals(current != enable, doc.needsHanimeRatingChange(positive, enable))
+                    assertEquals(current == enable, doc.matchesHanimeWrite("/like", fields))
+                }
+            }
+        }
+    }
+
     @Test fun removalsRequireTheTargetedControlNotJustAnUncheckedDefault() {
         val empty = Jsoup.parse("<p>unavailable</p>")
         val save = mapOf("input_id" to "7", "is_checked" to "false")

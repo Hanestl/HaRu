@@ -84,16 +84,23 @@ internal suspend fun confirmWrite(result: WriteResult, verify: suspend () -> Boo
     }
 }
 
-// An absent control must not look like a successful removal. Only inspect the requested field.
-internal fun Document.matchesHanimeWrite(path: String, fields: Map<String, String>): Boolean {
-    fun flag(name: String): Boolean? {
-        val input = selectFirst("input[name=$name], input#$name") ?: return null
-        return when (input.attr("value").trim().lowercase()) {
-            "1", "true" -> true
-            "", "0", "false" -> false
-            else -> null
-        }
+// Missing controls and malformed values cannot confirm either a no-op or a removal.
+private fun Document.hanimeFlag(name: String): Boolean? {
+    val input = selectFirst("input[name=$name], input#$name") ?: return null
+    if (!input.hasAttr("value")) return null
+    return when (input.attr("value").trim().lowercase()) {
+        "1", "true" -> true
+        "", "0", "false" -> false
+        else -> null
     }
+}
+
+private fun ratingKey(positive: Boolean) = if (positive) "like-status" else "unlike-status"
+
+internal fun Document.needsHanimeRatingChange(positive: Boolean, enable: Boolean): Boolean =
+    (hanimeFlag(ratingKey(positive)) ?: rejected()) != enable
+
+internal fun Document.matchesHanimeWrite(path: String, fields: Map<String, String>): Boolean {
     return when (path) {
         "/save" -> {
             val id = fields["input_id"] ?: return false
@@ -102,11 +109,11 @@ internal fun Document.matchesHanimeWrite(path: String, fields: Map<String, Strin
             input != null && input.hasAttr("checked").toString() == fields["is_checked"]
         }
         "/like" -> {
-            val key = if (fields["like-is-positive"] == "1") "like-status" else "unlike-status"
-            flag(key) == (fields[key] != "1")
+            val key = ratingKey(fields["like-is-positive"] == "1")
+            hanimeFlag(key) == (fields[key] != "1")
         }
         "/subscribe" -> valueFor("subscribe-artist-id") == fields["subscribe-artist-id"] &&
-            flag("subscribe-status") == (fields["subscribe-status"] != "1")
+            hanimeFlag("subscribe-status") == (fields["subscribe-status"] != "1")
         else -> false
     }
 }

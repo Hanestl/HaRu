@@ -22,8 +22,25 @@ internal val HaruApp.downloadTree get() = prefs.getString(TREE, null)
 
 private fun taskId() = TASK_PREFIX + UUID.randomUUID()
 
+// Only a pinned local document is verification-only. An explicit new copy clears
+// the path before scheduling, and other SAF providers may need network access.
+private fun Download.isLocalDocumentCheck(): Boolean {
+    if (!hasUnverifiedDocument) return false
+    val uri = path.toUri()
+    if (uri.authority != "com.android.externalstorage.documents" &&
+        uri.authority != "com.android.providers.downloads.documents") return false
+    val parts = uri.pathSegments
+    return parts.size == 4 && parts[0] == "tree" && parts[2] == "document"
+}
+
 private suspend fun HaruApp.schedule(id: String, task: String) {
-    val network = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+    val row = findDownload(id) ?: return
+    if (row.task != task || !row.active) return
+    val network = when {
+        row.isLocalDocumentCheck() -> NetworkType.NOT_REQUIRED
+        wifiOnly -> NetworkType.UNMETERED
+        else -> NetworkType.CONNECTED
+    }
     val request = OneTimeWorkRequestBuilder<DownloadWorker>()
         .setConstraints(Constraints.Builder().setRequiredNetworkType(network).build())
         .setInputData(workDataOf("record" to id, "task" to task, "tree" to downloadTree))

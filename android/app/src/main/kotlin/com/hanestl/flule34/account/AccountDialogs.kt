@@ -54,7 +54,8 @@ internal class Tasks(private val scope: CoroutineScope) {
     var error by mutableIntStateOf(0)
     private var retryRead: (() -> Unit)? = null
     val canRetryRead: Boolean get() = retryRead != null
-    private var reading = false
+    var writing by mutableStateOf(false)
+        private set
     private var pendingRefresh: (suspend () -> Unit)? = null
     var refreshing by mutableStateOf(false)
         private set
@@ -65,7 +66,7 @@ internal class Tasks(private val scope: CoroutineScope) {
 
     fun launchRefresh(block: suspend () -> Unit) {
         // Never replace a mutation or its error with a queued read.
-        if (busy && !reading) return
+        if (writing) return
         refreshing = true
         if (busy) pendingRefresh = block else launchRead(block)
     }
@@ -74,7 +75,7 @@ internal class Tasks(private val scope: CoroutineScope) {
         if (busy) return
         retryRead = null
         busy = true
-        reading = retryable
+        writing = !retryable
         error = 0
         scope.launch {
             try {
@@ -97,7 +98,7 @@ internal class Tasks(private val scope: CoroutineScope) {
             } finally {
                 pendingRefresh = null
                 refreshing = false
-                reading = false
+                writing = false
                 busy = false
             }
         }

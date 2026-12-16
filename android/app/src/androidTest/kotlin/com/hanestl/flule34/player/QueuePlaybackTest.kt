@@ -10,7 +10,11 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -30,6 +34,11 @@ import com.hanestl.flule34.account.Page
 import com.hanestl.flule34.account.PlaylistDialog
 import com.hanestl.flule34.account.ShelfPages
 import com.hanestl.flule34.account.rememberPlaylistQueue
+import com.hanestl.flule34.downloads.DownloadsScreen
+import com.hanestl.flule34.downloads.deleteDownload
+import com.hanestl.flule34.downloads.findDownload
+import com.hanestl.flule34.downloads.insertDownload
+import com.hanestl.flule34.downloads.updateDownload
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -179,19 +188,142 @@ class QueuePlaybackTest {
         }
     }
 
+    @Test fun lastPlaybackCommandDuringInitialReadWinsOverAutoplay() = withPlayback(history = true) { service, videos, _ ->
+        val app = ui.activity.application as HaruApp
+        val owner = Any()
+        try {
+            for (autoplay in listOf(false, true)) {
+                val video = if (autoplay) videos.last() else videos.first()
+                runBlocking { app.store.record(video, 23_000, 60_000) }
+                ui.runOnUiThread {
+                    app.prefs.edit().putBoolean("autoplay", autoplay).apply()
+                    service.attach(owner, item(video), true)
+                    // Main cannot complete the IO read until both commands have been issued.
+                    check(service.player.mediaItemCount == 0)
+                    service.player.play()
+                    if (autoplay) service.player.pause()
+                }
+                runBlocking {
+                    withContext(Dispatchers.Main) {
+                        withTimeout(10_000) { while (service.player.playbackState != Player.STATE_READY) delay(40) }
+                        assertEquals(!autoplay, service.player.playWhenReady)
+                        check(service.player.currentPosition in 22_500L..26_000L)
+                    }
+                }
+            }
+        } finally {
+            ui.runOnUiThread { service.detach(owner, false) }
+        }
+    }
+
+    @Test fun recreateRebindsDownloadAndMissingFileStopsUnclaimedPlayback() = withPlayback { service, videos, open ->
+        val app = ui.activity.application as HaruApp
+        val video = videos.first()
+        val file = File(java.net.URI(video.url))
+        val id = UUID.randomUUID().toString()
+        val scenario = ui.activityRule.scenario
+        fun mount() {
+            scenario.onActivity { activity ->
+                activity.setContent { MaterialTheme { if (open.value) DownloadsScreen({}, {}) } }
+            }
+        }
+        runBlocking { check(app.insertDownload(video, "720p", id, "test:$id")) }
+        try {
+            runBlocking {
+                check(app.updateDownload(checkNotNull(app.findDownload(id))) {
+                    put("state", "complete")
+                    put("file_name", file.name)
+                    put("file_path", file.path)
+                    put("bytes_downloaded", file.length())
+                    put("total_bytes", file.length())
+                })
+            }
+            app.prefs.edit().putBoolean("autoplay", true).apply()
+            mount()
+            val play = ui.onNode(hasContentDescription(app.getString(R.string.downloads_play)) and
+                hasAnyAncestor(hasTestTag("download-$id")))
+            ui.waitUntil(10_000) { play.isDisplayed() }
+            play.performClick()
+            val fullscreen = ui.onNodeWithContentDescription(app.getString(R.string.player_full))
+            ui.waitUntil(10_000) { fullscreen.isDisplayed() }
+            service.awaitPlaying(video)
+            val media = ui.runOnIdle {
+                service.player.seekTo(17_500)
+                service.player.currentMediaItem
+            }
+            scenario.recreate()
+            mount()
+            ui.waitUntil(10_000) { fullscreen.isDisplayed() }
+            ui.runOnIdle {
+                assertSame(media, service.player.currentMediaItem)
+                check(service.player.currentPosition >= 17_000 && service.player.playWhenReady)
+            }
+            scenario.recreate()
+            check(file.delete())
+            mount()
+            val settings = ui.onNodeWithContentDescription(app.getString(R.string.downloads_settings))
+            ui.waitUntil(10_000) { settings.isDisplayed() }
+            fullscreen.assertDoesNotExist()
+            // The test binding keeps the service alive even if the UI never reattaches.
+            runBlocking {
+                withContext(Dispatchers.Main) {
+                    withTimeout(15_000) { while (service.player.mediaItemCount != 0) delay(50) }
+                    check(!service.player.playWhenReady && service.selected == null)
+                }
+            }
+        } finally {
+            runBlocking { app.findDownload(id)?.let { app.deleteDownload(it) } }
+        }
+    }
+
     private fun item(video: Video) = Detail(video, listOf(Stream(File(java.net.URI(video.url)).path, "720p")))
 
     private lateinit var mountQueue: () -> Unit
 
     private fun withQueue(history: Boolean = false, failNext: Boolean = false,
-                          test: (PlaybackService, List<Video>, List<Video>) -> Unit) {
+                          test: (PlaybackService, List<Video>, List<Video>) -> Unit) = withPlayback(history) { service, videos, open ->
+        val loads = mutableListOf<Video>()
+        val pages = ShelfPages { n -> Page(videos = listOf(videos[n - 1])) }
+        runBlocking { withContext(Dispatchers.Main) { pages.load(1) } }
+        mountQueue = {
+            ui.activityRule.scenario.onActivity { activity ->
+                activity.setContent {
+                    MaterialTheme {
+                        if (open.value) {
+                            val queue = rememberPlaylistQueue()
+                            val session = queue.session
+                            if (session == null) {
+                                Button({ queue.open(videos.first()) }) {
+                                    Text("Start queue")
+                                }
+                            } else PlaylistDialog(pages.content.videos, session.current, pages.end,
+                                { pages.load(pages.number + 1) }, { queue.close() }, "Queue",
+                                loadDetail = { video ->
+                                    loads.add(video)
+                                    if (failNext && loads.size == 2) throw IOException("Offline")
+                                    item(video)
+                                }, queuePages = pages, session = session)
+                        }
+                    }
+                }
+            }
+        }
+        mountQueue()
+        ui.onNodeWithText("Start queue").performClick()
+        // Let the click mount VideoPlayer before waiting without advancing the frame clock.
+        ui.waitForIdle()
+        service.awaitPlaying(videos.first())
+        ui.waitForIdle()
+        test(service, videos, loads)
+    }
+
+    private fun withPlayback(history: Boolean = false,
+                             test: (PlaybackService, List<Video>, State<Boolean>) -> Unit) {
         val app = ui.activity.application as HaruApp
         check(app.packageName.endsWith(".nativedebug"))
         runBlocking { withTimeout(10_000) { app.ready.first { it } } }
         val files = List(3) { File.createTempFile("queue-", ".wav", app.cacheDir) }
         val videos = files.mapIndexed { i, f -> Video(Site.R34, UUID.randomUUID().toString(), "Item $i", f.toURI().toString()) }
-        val loads = mutableListOf<Video>()
-        val pages = ShelfPages { n -> Page(videos = listOf(videos[n - 1])) }
         val open = mutableStateOf(true)
         val bound = CompletableDeferred<PlaybackService>()
         val connection = object : ServiceConnection {
@@ -207,44 +339,12 @@ class QueuePlaybackTest {
             files.forEach(::silentWav)
             app.prefs.edit().putBoolean("background", true).putBoolean("autoplay", false)
                 .putBoolean("rememberPlaybackProgress", history).putString("fullscreenOrientation", "device").apply()
-            runBlocking {
-                if (history) app.store.record(videos.first(), 23_000, 60_000)
-                withContext(Dispatchers.Main) { pages.load(1) }
-            }
+            if (history) runBlocking { app.store.record(videos.first(), 23_000, 60_000) }
             val intent = Intent(app, PlaybackService::class.java).setAction(PlaybackService.LOCAL_ACTION)
             connected = app.bindService(intent, connection, Context.BIND_AUTO_CREATE)
             check(connected)
             val service = runBlocking { withTimeout(10_000) { bound.await() } }
-            mountQueue = {
-                ui.activityRule.scenario.onActivity { activity ->
-                    activity.setContent {
-                        MaterialTheme {
-                            if (open.value) {
-                                val queue = rememberPlaylistQueue()
-                                val session = queue.session
-                                if (session == null) {
-                                    Button({ queue.open(videos.first()) }) {
-                                        Text("Start queue")
-                                    }
-                                } else PlaylistDialog(pages.content.videos, session.current, pages.end,
-                                    { pages.load(pages.number + 1) }, { queue.close() }, "Queue",
-                                    loadDetail = { video ->
-                                        loads.add(video)
-                                        if (failNext && loads.size == 2) throw IOException("Offline")
-                                        item(video)
-                                    }, queuePages = pages, session = session)
-                            }
-                        }
-                    }
-                }
-            }
-            mountQueue()
-            ui.onNodeWithText("Start queue").performClick()
-            // Let the click mount VideoPlayer before waiting without advancing the frame clock.
-            ui.waitForIdle()
-            service.awaitPlaying(videos.first())
-            ui.waitForIdle()
-            test(service, videos, loads)
+            test(service, videos, open)
         } finally {
             ui.runOnUiThread { open.value = false }
             ui.waitForIdle()

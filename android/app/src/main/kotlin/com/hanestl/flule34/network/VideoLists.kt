@@ -129,6 +129,10 @@ private fun cardRoot(link: Element): Element {
     return fallback ?: link
 }
 
+// Search cards reuse the same class for duration, approval and views in different orders.
+private val mobileTime = Regex("""(?:[0-9]+:)?[0-9]+:[0-5][0-9]""")
+private val mobileViews = Regex("""[0-9][0-9.,]*\s*[KMB萬万亿億]?\s*(?:次(?:觀看|观看)?|views?)""", RegexOption.IGNORE_CASE)
+
 internal fun hanimeVideos(root: Element): List<Video> {
     val items = linkedMapOf<String, Video>()
     for (link in root.select("a[href*=watch]")) {
@@ -139,8 +143,10 @@ internal fun hanimeVideos(root: Element): List<Video> {
         val image = link.selectFirst("img") ?: card.selectFirst("img")
         fun field(css: String) = link.textOf(css).ifBlank { card.textOf(css) }
         val stats = link.select(".stats-container .stat-item").ifEmpty { card.select(".stats-container .stat-item") }
+        val badges = card.getElementsByClass("card-mobile-duration").map { it.text().trim() }
         val views = firstValue(stats.getOrNull(1)?.text(), field(".video-views"),
-            card.selectFirst(".meta-stats")?.takeIf { it.childrenSize() == 0 }?.text())
+            card.selectFirst(".meta-stats")?.takeIf { it.childrenSize() == 0 }?.text(),
+            badges.firstOrNull(mobileViews::matches))
         val author = field(".meta-author a, a.card-mobile-user, .subtitle a, .video-meta-data a").ifBlank {
             field(".subtitle, .video-meta-data").substringBefore('•').substringBefore('·').trim()
         }
@@ -162,7 +168,8 @@ internal fun hanimeVideos(root: Element): List<Video> {
             Site.HANIME, id, firstValue(previous?.title?.takeUnless { it == id }, link.textOf(titles),
                 card.attr("title"), card.textOf(titles), link.attr("title"), image?.attr("alt"), link.text(), id),
             watchUrl(Site.HANIME, id).toString(), firstValue(previous?.thumbnail, image.imageUrl()),
-            firstValue(previous?.duration, field(".duration")), firstValue(previous?.author, author),
+            firstValue(previous?.duration, field(".duration"), badges.firstOrNull(mobileTime::matches)),
+            firstValue(previous?.author, author),
             firstValue(previous?.views, countText(views)),
             previous?.preview.orEmpty().ifBlank { card.hanimePreview() },
             rating = previous?.rating ?: approval, publishedLabel = firstValue(previous?.publishedLabel, published),

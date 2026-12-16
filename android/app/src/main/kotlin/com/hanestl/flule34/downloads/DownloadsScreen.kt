@@ -22,12 +22,14 @@ import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -127,7 +129,13 @@ fun DownloadsScreen(onVideo: (Video) -> Unit, onSettings: () -> Unit, onBack: ((
     var records by remember { mutableStateOf<List<Download>?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
+    // Only save the record identity. A retry can replace the file under the same id.
+    var selection by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
     var playing by remember { mutableStateOf<Download?>(null) }
+    fun select(row: Download?) {
+        selection = row?.let { it.id to it.task }
+        playing = row
+    }
     var deletion by remember { mutableStateOf<DownloadRemoval?>(null) }
     val operations = remember { DownloadOperations() }
     fun perform(row: Download, action: suspend () -> Unit) {
@@ -140,21 +148,31 @@ fun DownloadsScreen(onVideo: (Video) -> Unit, onSettings: () -> Unit, onBack: ((
     LaunchedEffect(refresh) {
         downloadChanges.records.collect {
             try {
-                records = app.downloads()
+                val loaded = app.downloads()
+                records = loaded
+                if (playing == null) selection?.let { (id, task) ->
+                    val row = loaded.firstOrNull { it.id == id && it.task == task && it.complete && it.path.isNotBlank() }
+                    select(row?.takeIf { withContext(Dispatchers.IO) { app.validFile(it) } })
+                }
                 failed = false
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                if (playing == null) selection = null
                 failed = true
             }
         }
     }
     val local = playing
+    if (selection != null && local == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        return
+    }
     if (local != null) {
-        BackHandler { playing = null }
+        BackHandler { select(null) }
         Column(Modifier.fillMaxSize()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { playing = null }) { Icon(Icons.Default.Close, stringResource(android.R.string.cancel)) }
+                IconButton(onClick = { select(null) }) { Icon(Icons.Default.Close, stringResource(android.R.string.cancel)) }
                 Text(local.video.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             val detail = remember(local) { Detail(local.video, listOf(Stream(local.path, local.quality))) }
@@ -213,7 +231,7 @@ fun DownloadsScreen(onVideo: (Video) -> Unit, onSettings: () -> Unit, onBack: ((
                     onPlay = { external ->
                         perform(row) {
                             when (withContext(Dispatchers.IO) { app.fileStatus(row) }) {
-                                DownloadFileStatus.VALID -> if (!external) playing = row else {
+                                DownloadFileStatus.VALID -> if (!external) select(row) else {
                                     val intent = withContext(Dispatchers.IO) { app.externalVideoIntent(row.path, row.name) }
                                     try {
                                         if (intent == null) context.downloadToast(R.string.downloads_external_failed)
@@ -306,7 +324,7 @@ internal fun DownloadCard(
         else -> label + " · " + Formatter.formatShortFileSize(context, row.bytes) + " / " +
             Formatter.formatShortFileSize(context, row.total)
     }
-    Card(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+    Card(Modifier.fillMaxWidth().padding(bottom = 12.dp).testTag("download-${row.id}")) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xff25252d))
             .clickable { onVideo(row.video) }, contentAlignment = Alignment.Center) {
             Icon(Icons.Default.VideoFile, null, Modifier.size(48.dp), tint = Color.White.copy(alpha = .54f))

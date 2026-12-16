@@ -2,6 +2,7 @@ package com.hanestl.flule34.downloads
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.hanestl.flule34.HaruApp
@@ -27,6 +28,42 @@ class DownloadQueueTest {
 
     private fun unfinished(row: Download) = manager.getWorkInfosForUniqueWork(row.task)
         .get(10, TimeUnit.SECONDS).filterNot { it.state.isFinished }
+
+    @Test fun onlyLocalDocumentRechecksCanRunOffline() = runBlocking(Dispatchers.IO) {
+        check(app.packageName.endsWith(".nativedebug"))
+        app.ready.first { it }
+        val video = Video(Site.R34, UUID.randomUUID().toString(), "Recheck", "https://example.invalid/")
+        val id = video.recordId("720p")
+        suspend fun current() = checkNotNull(app.findDownload(id))
+        val normal = if (app.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+        val local = "content://com.android.externalstorage.documents/tree/primary%3AFolder/document/primary%3AFolder%2Ffile"
+        val remote = "content://cloud.example.invalid/tree/folder/document/file"
+        withTimeout(30_000) {
+            occupySlots(app.parallelism) {
+                try {
+                    assertTrue(app.enqueue(video, "720p") { _, _ -> Unit })
+                    suspend fun retry(path: String, expected: NetworkType, newCopy: Boolean = false) {
+                        assertTrue(app.updateDownload(current()) {
+                            put("state", "failed"); put("file_path", path)
+                        })
+                        assertTrue(app.restart(current(), confirmUnavailable = newCopy))
+                        val queued = current()
+                        assertEquals(if (newCopy) "" else path, queued.path)
+                        assertEquals(expected, unfinished(queued).single().constraints.requiredNetworkType)
+                        app.pause(queued)
+                    }
+                    retry(local, NetworkType.NOT_REQUIRED)
+                    retry("content://com.android.providers.downloads.documents/tree/downloads/document/42", NetworkType.NOT_REQUIRED)
+                    retry(remote, normal)
+                    retry(local, normal, newCopy = true)
+                } finally {
+                    withContext(NonCancellable) {
+                        app.findDownload(id)?.let { app.removeDownloads(listOf(it), DeleteMode.RECORDS) }
+                    }
+                }
+            }
+        }
+    }
 
     @Test fun cancellationDuringSchedulingFinishesHandoffAndFailureIsRetryable() = runBlocking(Dispatchers.IO) {
         check(app.packageName.endsWith(".nativedebug"))

@@ -40,6 +40,7 @@ import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.lazy.staggeredgrid.*
 import com.hanestl.flule34.feed.FeedTile
 import com.hanestl.flule34.feed.PreviewDialog
+import com.hanestl.flule34.feed.searchMetadata
 import com.hanestl.flule34.player.PlaybackPauseHandle
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.ui.layout.ContentScale
@@ -200,7 +201,9 @@ private fun VideoDetailContent(
                     EpisodeSelector(data, columns, openRelated)
                 }
                 item(span = StaggeredGridItemSpan.FullLine) {
-                    VideoMetadata(data, subscription, openCollection, collectionAction, marks, search)
+                    VideoMetadata(data, subscription, openCollection, collectionAction, marks) { kind, name ->
+                        data.searchMetadata(kind, name, search)
+                    }
                 }
                 if (data.uploader.isNotBlank()) item(span = StaggeredGridItemSpan.FullLine) {
                     Column(Modifier.fillMaxWidth()) {
