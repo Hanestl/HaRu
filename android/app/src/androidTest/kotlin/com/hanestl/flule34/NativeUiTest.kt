@@ -160,13 +160,16 @@ class NativeUiTest {
         (fetchSemanticsNode().root as androidx.compose.ui.platform.ViewRootForTest).view
 
     private fun pressDialogBack(target: SemanticsMatcher) {
-        // Both ModalBottomSheet and the fullscreen player own a ComponentDialog. Send
-        // Back to that window, even while system bars or the IME are changing focus.
-        val view = ui.onNode(target).assertIsDisplayed().hostView()
+        ui.onNode(target).pressDialogWindowBack()
+    }
+
+    private fun pressPopupBack() {
+        val popup = ui.onNode(isPopup()).assertIsDisplayed().hostView().rootView
         ui.runOnIdle {
-            val owner = checkNotNull(view.rootView.findViewTreeOnBackPressedDispatcherOwner())
-            check(owner !== ui.activity)
-            owner.onBackPressedDispatcher.onBackPressed()
+            check(popup !== ui.activity.window.decorView)
+            val key = android.view.KeyEvent.KEYCODE_BACK
+            popup.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, key))
+            popup.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, key))
         }
     }
 
@@ -740,7 +743,7 @@ class NativeUiTest {
             expect(episodes[index])
         }
         for (prior in listOf(episodes[1], episodes[0], origin)) {
-            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
             expect(prior)
         }
         ui.runOnIdle { check(nav.popBackStack()) }
@@ -1539,7 +1542,7 @@ class NativeUiTest {
         awaitNode(hasText(title))
         ui.onNodeWithText(reset).performScrollTo().performClick()
         ui.runOnIdle { check(selected.value == initial.copy(query = "Other")) }
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        pressDialogBack(isDialog())
         ui.waitUntil(5000) { ui.onAllNodesWithText(title).fetchSemanticsNodes().isEmpty() }
         badge.assertIsDisplayed()
         ui.onNodeWithContentDescription(app.getString(R.string.feed_filter)).performClick()
@@ -2115,7 +2118,7 @@ class NativeUiTest {
         ui.onNode(isDialog()).assertDoesNotExist()
         ui.runOnIdle { check(dismissals == 1); open.value = true }
         awaitNode(title)
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        pressDialogBack(isDialog())
         ui.waitUntil(5000) { ui.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
         ui.runOnIdle { check(dismissals == 2) }
     }
@@ -2244,7 +2247,7 @@ class NativeUiTest {
         ui.onNode(hasText(app.getString(R.string.libscope_han_directory_edit)) and menu).assertIsDisplayed()
         ui.onNode(hasText(app.getString(R.string.libscope_han_directory_delete)) and menu).assertIsDisplayed()
         capturePlaylistOverlay("hanime-directory-menu", isPopup())
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        pressPopupBack()
         ui.waitUntil(5000) { ui.onAllNodes(isPopup()).fetchSemanticsNodes().isEmpty() }
         ui.onAllNodesWithContentDescription(app.getString(R.string.libscope_han_directory_actions))[0].performClick()
         ui.onNodeWithText(app.getString(R.string.libscope_han_directory_delete)).performClick()
@@ -2262,7 +2265,7 @@ class NativeUiTest {
         val top = row.assertIsDisplayed().getUnclippedBoundsInRoot().top
         row.performClick()
         awaitNode(hasText(app.getString(R.string.libscope_empty_han_playlist)))
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
         awaitNode(hasText("List 2-12"))
         check(kotlin.math.abs((row.assertIsDisplayed().getUnclippedBoundsInRoot().top - top).value) < 1.1f)
         ui.runOnIdle { check(calls == listOf(1, 2, 3)) }
@@ -2505,7 +2508,7 @@ class NativeUiTest {
         ui.onNodeWithText(app.getString(R.string.feed_cancel)).performClick()
         awaitClosed()
         prompt(1)
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        pressDialogBack(isDialog())
         awaitClosed()
         ui.runOnIdle { check(confirmed.isEmpty()) }
         prompt(1)
@@ -2537,7 +2540,7 @@ class NativeUiTest {
         more.performClick()
         ui.onNode(action).assertIsDisplayed()
         ui.runOnIdle { check(opened == entries[1] && removed == null) }
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        pressPopupBack()
         ui.waitUntil(5000) { ui.onAllNodes(isPopup()).fetchSemanticsNodes().isEmpty() }
         ui.runOnIdle { check(removed == null) }
         more.performClick()
@@ -3134,7 +3137,7 @@ class NativeUiTest {
         openFilter()
         ui.onNodeWithText(app.getString(R.string.feed_reset)).performScrollTo().performClick()
         ui.runOnIdle { check(filter.value == initial) }
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        pressDialogBack(isDialog())
         ui.waitUntil(5000) { ui.onAllNodesWithText(app.getString(R.string.storage_filter_title)).fetchSemanticsNodes().isEmpty() }
         ui.runOnIdle { check(filter.value == initial) }
         openFilter()
@@ -4854,7 +4857,7 @@ class NativeUiTest {
                 awaitNode(hasText("close-search"))
                 ui.onNode(profile).assertDoesNotExist()
                 if (site == Site.R34) {
-                    InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                    ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
                 } else ui.onNodeWithText("close-search").performClick()
                 awaitNode(profile)
                 ui.onNode(home).assertIsDisplayed()
@@ -5165,7 +5168,7 @@ class NativeUiTest {
                 ui.onNodeWithContentDescription(app.getString(R.string.haru_go_back)).performClick()
             } else {
                 ui.onNodeWithText(app.getString(R.string.haru_default_orientation)).assertIsDisplayed()
-                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
             }
             awaitNode(hasTestTag("profile-R34"))
             ui.waitForIdle()
@@ -6449,7 +6452,7 @@ class NativeUiTest {
         val limit = hasContentDescription(app.getString(R.string.downloads_concurrency))
         awaitNode(limit)
         ui.onNode(limit).performScrollTo().assertHasClickAction()
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
         awaitNode(settings)
         ui.onNode(downloads).assertIsSelected()
         ui.onNode(library).assertIsSelected()
@@ -6569,7 +6572,7 @@ class NativeUiTest {
         awaitNode(quality)
         ui.onNode(quality).assertIsDisplayed().performClick()
         ui.onNodeWithText("2160p / 4K").assertIsDisplayed()
-        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        pressPopupBack()
         ui.onNodeWithText(app.getString(R.string.downloads_notifications)).performScrollTo().assertHasClickAction()
         ui.onNode(back).performClick()
         awaitNode(hasContentDescription(app.getString(R.string.downloads_settings)))

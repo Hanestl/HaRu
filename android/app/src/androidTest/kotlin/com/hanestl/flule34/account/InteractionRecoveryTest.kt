@@ -1,6 +1,6 @@
 package com.hanestl.flule34.account
 
-import android.view.KeyEvent
+import com.hanestl.flule34.pressDialogWindowBack
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
@@ -84,7 +84,7 @@ class InteractionRecoveryTest {
             ui.onNodeWithText(label(R.string.account_favorites)).performClick()
             share.assertIsNotEnabled()
             ui.onNodeWithText(label(R.string.vdetail_local)).assertIsNotEnabled()
-            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            share.pressDialogWindowBack()
             share.assertIsDisplayed()
             ui.runOnIdle { check(open && writes == 1 && !saved); gate.complete(Unit) }
             if (fail) {
@@ -92,7 +92,7 @@ class InteractionRecoveryTest {
                 share.assertIsEnabled()
             }
         }
-        if (pendingRead || fail) instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        if (pendingRead || fail) share.pressDialogWindowBack()
         ui.waitUntil(5000) { !open }
         ui.runOnIdle {
             check(saved == (!pendingRead && !fail))
@@ -179,7 +179,7 @@ class InteractionRecoveryTest {
         val done = ui.onNodeWithText(label(R.string.account_done))
         ui.onNodeWithText(label(R.string.account_follow)).performClick()
         done.assertIsNotEnabled().performTouchInput { click() }
-        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        done.pressDialogWindowBack()
         ui.runOnIdle { check(open && writes == 1); gate.complete(Unit) }
         ui.onNodeWithText(label(if (fail) R.string.account_failure else R.string.account_unfollow)).assertExists()
         done.assertIsEnabled().performClick()

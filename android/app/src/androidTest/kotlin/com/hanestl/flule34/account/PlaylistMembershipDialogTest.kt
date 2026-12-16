@@ -1,6 +1,6 @@
 package com.hanestl.flule34.account
 
-import android.view.KeyEvent
+import com.hanestl.flule34.pressDialogWindowBack
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
@@ -79,7 +79,7 @@ class PlaylistMembershipDialogTest {
         ui.runOnIdle { check(writes == 1) }
         done.assertIsNotEnabled().performTouchInput { click() }
         name.assertIsNotEnabled().performTouchInput { click() }
-        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        done.pressDialogWindowBack()
         checkbox.assertIsNotEnabled()
         ui.runOnIdle {
             check(open && previews == 0)
@@ -123,7 +123,7 @@ class PlaylistMembershipDialogTest {
         }
         done.assertIsEnabled()
         ui.runOnIdle { check(started) }
-        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        done.pressDialogWindowBack()
         ui.runOnIdle { check(!open) }
     }
 }
