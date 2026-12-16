@@ -32,8 +32,13 @@ import com.hanestl.flule34.Stream
 import com.hanestl.flule34.Video
 import com.hanestl.flule34.account.Page
 import com.hanestl.flule34.account.PlaylistDialog
+import com.hanestl.flule34.account.Shelf
+import com.hanestl.flule34.account.ShelfKey
 import com.hanestl.flule34.account.ShelfPages
+import com.hanestl.flule34.account.invalidateShelfCache
 import com.hanestl.flule34.account.rememberPlaylistQueue
+import com.hanestl.flule34.account.rememberShelfPages
+import com.hanestl.flule34.account.rememberTasks
 import com.hanestl.flule34.downloads.DownloadsScreen
 import com.hanestl.flule34.downloads.deleteDownload
 import com.hanestl.flule34.downloads.findDownload
@@ -102,6 +107,66 @@ class QueuePlaybackTest {
         ui.runOnUiThread { service.player.seekTo(service.player.duration - 400) }
         service.awaitPlaying(videos[1])
         ui.onNodeWithTag("fullscreen-gestures").assertExists()
+    }
+
+    @Test fun recreateAfterPlaylistEditKeepsSecondPageAndNextCursor() = withPlayback { service, videos, open ->
+        val key = ShelfKey(Site.R34, UUID.randomUUID().toString(), Shelf.PLAYLISTS, id = "list")
+        val reads = mutableListOf<Int>()
+        val loads = mutableListOf<Video>()
+        var mounted: ShelfPages? = null
+        fun mount() {
+            ui.activityRule.scenario.onActivity { activity ->
+                activity.setContent {
+                    MaterialTheme {
+                        if (open.value) {
+                            val queue = rememberPlaylistQueue(key)
+                            val pages = rememberShelfPages(rememberTasks(), cacheKey = key, queue = queue) { n ->
+                                reads.add(n)
+                                Page(videos = listOf(videos[n - 1]))
+                            }
+                            androidx.compose.runtime.SideEffect { mounted = pages }
+                            val session = queue.session
+                            if (session == null) {
+                                Button({ queue.open(videos.first()) }, enabled = pages.number > 0) {
+                                    Text("Start edited queue")
+                                }
+                            } else if (pages.number > 0) {
+                                PlaylistDialog(pages.content.videos, session.current, pages.end,
+                                    { pages.load(pages.number + 1) }, queue::close, "Queue",
+                                    loadDetail = { loads.add(it); item(it) }, queuePages = pages, session = session)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        mount()
+        ui.onNodeWithText("Start edited queue").performClick()
+        ui.waitForIdle()
+        service.awaitPlaying(videos.first())
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.queue_next)).performScrollTo().performClick()
+        service.awaitPlaying(videos[1])
+        val before = ui.runOnIdle {
+            // A membership edit invalidates every playlist, including the currently visible shelf.
+            invalidateShelfCache(Site.R34, Shelf.PLAYLISTS)
+            service.player.seekTo(17_500)
+            checkNotNull(mounted) to service.player.currentMediaItem
+        }
+        ui.activityRule.scenario.recreate()
+        mount()
+        ui.onNodeWithText("2/2").assertExists()
+        ui.runOnIdle {
+            check(checkNotNull(mounted) !== before.first)
+            assertSame(before.second, service.player.currentMediaItem)
+            check(service.player.currentPosition >= 17_000 && service.player.playWhenReady)
+            service.player.seekTo(service.player.duration - 400)
+        }
+        service.awaitPlaying(videos[2])
+        ui.onNodeWithText("3/3").assertExists()
+        ui.runOnIdle {
+            assertEquals(listOf(1, 2, 3), reads)
+            assertEquals(videos, loads)
+        }
     }
 
     @Test fun recreateRestoresCurrentEpisodeAndContinuesQueue() = withQueue { service, videos, loads ->

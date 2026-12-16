@@ -87,6 +87,7 @@ internal data class QueueRequest(val index: Int, val notifyEnd: Boolean = false,
 // The library destination owns one live queue. Only the shelf slot is saved in a Bundle;
 // the active detail (including signed streams), cursor and pending selection stay in memory.
 internal class QueueSession(start: Video) {
+    var shelf: QueueShelf? = null
     var current by mutableStateOf(start)
     var detail by mutableStateOf<Detail?>(null)
     var pending: QueueRequest? = null
@@ -98,7 +99,7 @@ private class QueueStore : ViewModel() {
     var active: PlaylistQueue? = null
 }
 
-internal class PlaylistQueue(val slot: String) {
+internal class PlaylistQueue(val slot: String, val key: ShelfKey? = null) {
     var session by mutableStateOf<QueueSession?>(null)
         private set
 
@@ -107,10 +108,12 @@ internal class PlaylistQueue(val slot: String) {
 }
 
 @Composable
-internal fun rememberPlaylistQueue(): PlaylistQueue {
+internal fun rememberPlaylistQueue(key: ShelfKey? = null): PlaylistQueue {
     val slot = rememberSaveable { java.util.UUID.randomUUID().toString() }
     val store = viewModel { QueueStore() }
-    val queue = remember(store, slot) { store.active?.takeIf { it.slot == slot } ?: PlaylistQueue(slot) }
+    val queue = remember(store, slot, key) {
+        store.active?.takeIf { it.slot == slot && it.key == key } ?: PlaylistQueue(slot, key)
+    }
     val activity = LocalActivity.current
     DisposableEffect(queue, activity) {
         store.active = queue

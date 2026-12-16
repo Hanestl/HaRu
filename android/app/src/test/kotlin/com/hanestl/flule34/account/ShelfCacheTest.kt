@@ -12,6 +12,42 @@ class ShelfCacheTest {
     private val key = ShelfKey(Site.R34, "session:42", Shelf.FOLLOWING)
     private fun page(id: String) = Page(items = listOf(CollectionItem(id, id, "/$id/")))
 
+    @Test fun restoredQueueRetainsEditedRangeWithoutAdoptingAnotherShelfOrCacheToken() = runTest {
+        val list = key.copy(shelf = Shelf.PLAYLISTS, id = "list")
+        fun video(id: String) = com.hanestl.flule34.Video(Site.R34, id, id, "")
+        fun rows(vararg ids: String) = Page(videos = ids.map(::video))
+        val original = ShelfPages(cacheKey = list, cache = cache) { n ->
+            when (n) {
+                1 -> rows("1", "2")
+                2 -> rows("3", "4")
+                else -> rows("5")
+            }
+        }
+        original.load(1)
+        original.load(2)
+        cache.invalidate(Site.R34, Shelf.PLAYLISTS)
+        original.videoRemoved(video("2"))
+        original.refillVideos()
+        val saved = checkNotNull(original.queueShelf())
+        for (other in listOf(list.copy(owner = "another"), list.copy(id = "another"))) {
+            val unrelated = ShelfPages(cacheKey = other, cache = cache) { error("unexpected read") }
+            unrelated.restoreQueue(saved)
+            assertEquals(0, unrelated.number)
+            assertTrue(unrelated.content.empty)
+        }
+        cache.preload(list) { rows("newer") }
+        val restored = ShelfPages(cacheKey = list, cache = cache) { n ->
+            assertEquals(4, n)
+            rows("2", "6")
+        }
+        restored.restoreQueue(saved)
+        assertEquals(rows("1", "3", "4", "5"), restored.content)
+        restored.load(restored.number + 1)
+        assertEquals(rows("1", "3", "4", "5", "6"), restored.content)
+        assertEquals(rows("newer"), cache.lookup(list)?.content)
+        assertTrue(restored.needsRead())
+    }
+
     @Test fun shelvesExpireByVolatilityWithoutDroppingVisibleRows() = runTest {
         val directory = key.copy(shelf = Shelf.PLAYLISTS)
         for ((query, lifetime) in listOf(

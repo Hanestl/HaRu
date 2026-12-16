@@ -220,10 +220,14 @@ internal fun ShelfContents(api: AccountApi, shelf: Shelf, child: CollectionItem?
             history -> filter.historyLocalFilter()
             else -> filter
         }
+        val query = cacheKey?.query(child, order)
+        val queue = if (shelf == Shelf.PLAYLISTS && child != null && api.site == Site.R34) {
+            rememberPlaylistQueue(query)
+        } else null
         val pages = rememberShelfPages(tasks, initialFilter,
             playlistSite = api.site.takeIf { shelf == Shelf.PLAYLISTS && child == null },
-            cacheKey = cacheKey?.query(child, order), active = active) { fetch(it, sort) }
-        ShelfResults(api, shelf, child, filter, history, { filter = it }, open, onVideo, tasks, pages, active)
+            cacheKey = query, active = active, queue = queue) { fetch(it, sort) }
+        ShelfResults(api, shelf, child, filter, history, { filter = it }, open, onVideo, tasks, pages, active, queue = queue)
     }
 }
 
@@ -250,15 +254,14 @@ internal fun Tasks.loadPlaylistForm(isolated: Tasks, load: suspend () -> Unit) {
 private fun ShelfResults(
     api: AccountApi, shelf: Shelf, child: CollectionItem?, filter: PlaylistFilter, history: Boolean,
     update: (PlaylistFilter) -> Unit, open: (CollectionItem) -> Unit, onVideo: (Video) -> Unit,
-    tasks: Tasks, pages: ShelfPages, active: Boolean, notify: (Int) -> Unit = {},
+    tasks: Tasks, pages: ShelfPages, active: Boolean, notify: (Int) -> Unit = {}, queue: PlaylistQueue? = null,
 ) {
     var editor by remember { mutableStateOf<Pair<CollectionItem?, PlaylistForm>?>(null) }
     var deletion by remember { mutableStateOf<CollectionItem?>(null) }
     var removal by remember { mutableStateOf<Video?>(null) }
     val playlists = shelf == Shelf.PLAYLISTS
     val insidePlaylist = playlists && child != null
-    val queuePlayback = insidePlaylist && api.site == Site.R34
-    val queue = if (queuePlayback) rememberPlaylistQueue() else null
+    val queuePlayback = queue != null
     val session = queue?.session
     val searchHint = when {
         queuePlayback -> R.string.libscope_rule_playlist_search

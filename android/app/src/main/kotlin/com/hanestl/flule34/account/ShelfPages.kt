@@ -9,6 +9,13 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+// A live queue can outlast an invalidated cache entry. Retain only its rows and cursor,
+// never the fetch callback or a reference to the previous Activity.
+internal data class QueueShelf(
+    val key: ShelfKey, val content: Page, val number: Int, val end: Boolean,
+    val removed: Set<String>, val entry: ShelfCache.Entry?,
+)
+
 internal class ShelfPages(
     private val playlistSite: Site? = null, private val cacheKey: ShelfKey? = null,
     private val cache: ShelfCache = libraryCache, private val fetch: suspend (Int) -> Page,
@@ -87,6 +94,20 @@ internal class ShelfPages(
     private var pendingVideo by mutableStateOf<String?>(null)
     val needsSubscriptionRefill: Boolean get() = removedPath != null
     val needsRefill: Boolean get() = needsSubscriptionRefill || pendingVideo != null
+
+    fun queueShelf(): QueueShelf? = cacheKey?.let {
+        QueueShelf(it, content, number, end, removedVideos.toSet(), entry)
+    }
+
+    fun restoreQueue(shelf: QueueShelf) {
+        if (shelf.key != cacheKey) return
+        content = shelf.content
+        number = shelf.number
+        end = shelf.end
+        removedVideos.addAll(shelf.removed)
+        // Never adopt a newer cache token for an old range.
+        entry = shelf.entry
+    }
 
     private fun clearRemovals() {
         removedPath = null
@@ -226,11 +247,21 @@ internal class ShelfPages(
 @Composable
 internal fun rememberShelfPages(tasks: Tasks, initialFilter: PlaylistFilter? = null,
                                playlistSite: Site? = null, cacheKey: ShelfKey? = null,
-                               active: Boolean = true, fetch: suspend (Int) -> Page): ShelfPages {
+                               active: Boolean = true, queue: PlaylistQueue? = null,
+                               fetch: suspend (Int) -> Page): ShelfPages {
     val latestFetch by rememberUpdatedState(fetch)
-    val pages = remember(playlistSite, cacheKey) { ShelfPages(playlistSite, cacheKey) { latestFetch(it) } }
-    LaunchedEffect(pages, active) {
-        if (active && pages.needsRead()) {
+    val pages = remember(playlistSite, cacheKey, queue) {
+        ShelfPages(playlistSite, cacheKey) { latestFetch(it) }.also { pages ->
+            queue?.session?.shelf?.let(pages::restoreQueue)
+        }
+    }
+    if (queue != null) DisposableEffect(pages) {
+        onDispose { queue.session?.shelf = pages.queueShelf() }
+    }
+    // Revalidate the entire retained range when the queue closes, not during playback.
+    val read = active && queue?.session == null
+    LaunchedEffect(pages, read) {
+        if (read && pages.needsRead()) {
             if (pages.number > 0) tasks.launchRead { pages.revalidate() }
             else tasks.launchRead(pages.pageRead(1, initialFilter))
         }
