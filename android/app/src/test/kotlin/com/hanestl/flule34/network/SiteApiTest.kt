@@ -94,6 +94,22 @@ class SiteApiTest {
         assertEquals(2, count.get())
     }
 
+    @Test fun staleDetailsStayVisibleUntilRefreshButNeverSurviveSignOut() = runBlocking {
+        val count = AtomicInteger()
+        val api = mock { 200 to """<video src="/clip-${count.incrementAndGet()}.mp4" height="720"></video>""" }
+        val video = Video(Site.HANIME, "100", "test", "")
+        assertNull(api.cachedDetail(video))
+        val initial = api.detail(video)
+        api.markDetailStale(Site.HANIME)
+        assertSame(initial, api.cachedDetail(video))
+        assertEquals(1, count.get())
+        val updated = api.detail(video)
+        assertNotEquals(initial.streams, updated.streams)
+        assertSame(updated, api.cachedDetail(video))
+        api.clearCache(Site.HANIME)
+        assertNull(api.cachedDetail(video))
+    }
+
     @Test fun staleResponseCannotRefillClearedSiteCache() = runBlocking {
         val count = AtomicInteger()
         lateinit var api: SiteApi

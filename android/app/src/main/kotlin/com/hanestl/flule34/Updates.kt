@@ -1,5 +1,10 @@
 package com.hanestl.flule34
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -43,37 +48,131 @@ internal suspend fun latest(preview: Boolean): Release? = withContext(Dispatcher
 }
 
 @Composable
-internal fun UpdatePrompt(item: Release, onDismiss: () -> Unit, onDetails: () -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss,
+internal fun UpdatePrompt(
+    item: Release, onDismiss: () -> Unit, onUpdate: () -> Unit,
+    installing: Boolean = false, failed: Boolean = false,
+) {
+    AlertDialog(onDismissRequest = { if (!installing) onDismiss() },
         title = { Text(stringResource(R.string.haru_new_version, item.version)) },
         text = {
-            if (item.notes.isNotBlank()) Text(item.notes, Modifier.verticalScroll(rememberScrollState()), maxLines = 12)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (item.notes.isNotBlank()) {
+                    Text(item.notes, Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()))
+                }
+                when {
+                    installing -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    !item.installable -> Text(stringResource(R.string.haru_update_unavailable))
+                    failed -> Text(stringResource(R.string.haru_failed), color = MaterialTheme.colorScheme.error)
+                }
+            }
         },
-        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.haru_later)) } },
-        confirmButton = { Button(onDetails) { Text(stringResource(R.string.haru_details)) } })
+        dismissButton = {
+            TextButton(onDismiss, enabled = !installing) { Text(stringResource(R.string.haru_later)) }
+        },
+        confirmButton = {
+            Button(onUpdate, enabled = !installing && item.installable) { Text(stringResource(R.string.haru_update_now)) }
+        })
+}
+
+// Both entry points use one activity-scoped operation, including while Android owns the UI.
+internal class UpdateInstallFlow(
+    private val scope: CoroutineScope,
+    private val canInstall: () -> Boolean,
+    private val installRelease: suspend (Release) -> Unit,
+) {
+    var prompt by mutableStateOf<Release?>(null)
+    var busy by mutableStateOf(false)
+        private set
+    var failed by mutableStateOf<Release?>(null)
+        private set
+    private var pendingPermission: Release? = null
+
+    fun start(item: Release, requestPermission: () -> Unit) {
+        if (busy || !item.installable) return
+        busy = true
+        failed = null
+        try {
+            if (canInstall()) submit(item) else {
+                pendingPermission = item
+                requestPermission()
+            }
+        } catch (_: RuntimeException) {
+            pendingPermission = null
+            failed = item
+            busy = false
+        }
+    }
+
+    fun permissionReturned() {
+        val item = pendingPermission ?: return
+        pendingPermission = null
+        // Settings result codes vary; recheck the permission and never reopen settings in a loop.
+        submit(item)
+    }
+
+    private fun submit(item: Release) {
+        scope.launch {
+            try {
+                check(canInstall())
+                installRelease(item)
+                if (prompt == item) prompt = null
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { failed = item }
+            finally { busy = false }
+        }
+    }
+}
+
+private class UpdateModel(context: Context) : ViewModel() {
+    val flow = UpdateInstallFlow(viewModelScope, {
+        Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
+    }) { item -> install(context, item) }
+}
+
+internal class UpdateInstaller(val flow: UpdateInstallFlow, private val requestPermission: () -> Unit) {
+    fun start(item: Release) = flow.start(item, requestPermission)
 }
 
 @Composable
-internal fun StartupUpdate(onDetails: (Release) -> Unit) {
+internal fun rememberUpdateInstaller(): UpdateInstaller {
+    val context = LocalContext.current.applicationContext
+    val model: UpdateModel = viewModel { UpdateModel(context) }
+    val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        model.flow.permissionReturned()
+    }
+    return remember(model, settings) {
+        UpdateInstaller(model.flow) {
+            if (Build.VERSION.SDK_INT >= 26) {
+                settings.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri()))
+            } else {
+                model.flow.permissionReturned()
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StartupUpdate(installer: UpdateInstaller) {
     if (BuildConfig.DEBUG) return
     val app = app()
-    var prompt by remember { mutableStateOf<Release?>(null) }
+    val flow = installer.flow
     LaunchedEffect(app) {
         val (channel, item) = app.startupRelease.await() ?: return@LaunchedEffect
         if (channel != app.prefs.getString("updateChannel", "stable")) return@LaunchedEffect
         if (app.prefs.getString(notifiedVersion, null) == item.version) return@LaunchedEffect
-        prompt = item
+        if (!flow.busy) flow.prompt = item
     }
-    prompt?.let { item ->
+    flow.prompt?.let { item ->
         LaunchedEffect(item.version) { app.prefs.edit { putString(notifiedVersion, item.version) } }
-        UpdatePrompt(item, { prompt = null }, { prompt = null; onDetails(item) })
+        UpdatePrompt(item, { if (!flow.busy) flow.prompt = null }, { installer.start(item) },
+            installing = flow.busy, failed = flow.failed == item)
     }
 }
 
 @Suppress("DEPRECATION")
 private suspend fun install(context: Context, release: Release) = withContext(Dispatchers.IO) {
     require(!BuildConfig.DEBUG && release.apk.startsWith("$releaseRepository/download/"))
-    require(release.hash.length == 64 && release.size in 1..500_000_000L)
+    require(release.installable)
     val file = File.createTempFile("haru-", ".apk", context.cacheDir)
     try {
         fetch(release.apk).use { response ->
@@ -106,39 +205,54 @@ private suspend fun install(context: Context, release: Release) = withContext(Di
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(context.packageName)
         val id = installer.createSession(params)
+        val result = CompletableDeferred<Boolean>()
+        InstallResultReceiver.results[id] = result
         try {
             installer.openSession(id).use { session ->
                 session.openWrite("base.apk", 0, file.length()).use { out ->
                     file.inputStream().use { it.copyTo(out) }
                     session.fsync(out)
                 }
-                val action = Intent(context, InstallResultReceiver::class.java).setAction(MainActivity.ACTION_INSTALL_COMMIT)
+                // A successful self-update can stop this process before the outer finally runs.
+                file.delete()
+                val action = Intent(context, InstallResultReceiver::class.java)
+                    .setAction(MainActivity.ACTION_INSTALL_COMMIT)
+                    .putExtra(PackageInstaller.EXTRA_SESSION_ID, id)
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+                ensureActive()
                 session.commit(PendingIntent.getBroadcast(context, id, action, flags).intentSender)
             }
-        } catch (e: Exception) { installer.abandonSession(id); throw e }
+        } catch (e: Exception) {
+            InstallResultReceiver.results.remove(id)
+            installer.abandonSession(id)
+            throw e
+        }
+        try {
+            // A missing vendor callback must not leave a non-dismissible dialog forever.
+            val success = withTimeoutOrNull(5 * 60_000L) { result.await() }
+            if (success == null) runCatching { installer.abandonSession(id) }
+            check(success == true)
+        } finally { InstallResultReceiver.results.remove(id) }
     } finally { file.delete() }
 }
 
 @Composable
-internal fun Updates(initial: Release? = null) {
+internal fun Updates(installer: UpdateInstaller) {
     val prefs = app().prefs
-    UpdatePage(initial) { latest(prefs.getString("updateChannel", "stable") == "prerelease") }
+    UpdatePage(null, installer) { latest(prefs.getString("updateChannel", "stable") == "prerelease") }
 }
 
 @Composable
-internal fun UpdatePage(initial: Release?, checkRelease: suspend () -> Release?) {
+internal fun UpdatePage(
+    initial: Release?, installer: UpdateInstaller = rememberUpdateInstaller(),
+    checkRelease: suspend () -> Release?,
+) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var release by remember(initial) { mutableStateOf(initial) }
     var checking by remember(initial) { mutableStateOf(initial == null) }
     var checkFailed by remember(initial) { mutableStateOf(false) }
-    var installing by remember { mutableStateOf(false) }
+    val installing = installer.flow.busy
     var actionFailed by remember { mutableStateOf(false) }
-    if (!BuildConfig.DEBUG) DisposableEffect(Unit) {
-        InstallResultReceiver.listener = { code, _ -> actionFailed = code != PackageInstaller.STATUS_SUCCESS }
-        onDispose { InstallResultReceiver.listener = null }
-    }
     if (checking) {
         LaunchedEffect(initial) {
             try {
@@ -208,18 +322,8 @@ internal fun UpdatePage(initial: Release?, checkRelease: suspend () -> Release?)
         if (!BuildConfig.DEBUG && item != null && item.installable) {
             Spacer(Modifier.height(12.dp))
             Button(enabled = !installing, modifier = Modifier.fillMaxWidth(), onClick = {
-                if (installing) return@Button
-                installing = true
                 actionFailed = false
-                scope.launch {
-                    try {
-                        if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
-                            context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri()))
-                        } else install(context, item)
-                    } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { actionFailed = true }
-                    finally { installing = false }
-                }
+                installer.start(item)
             }) {
                 Icon(Icons.Default.SystemUpdateAlt, null, Modifier.size(ButtonDefaults.IconSize))
                 Spacer(Modifier.width(ButtonDefaults.IconSpacing))
@@ -227,6 +331,8 @@ internal fun UpdatePage(initial: Release?, checkRelease: suspend () -> Release?)
             }
         }
         if (installing) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (actionFailed) Text(stringResource(R.string.haru_failed), color = MaterialTheme.colorScheme.error)
+        if (actionFailed || (item != null && installer.flow.failed == item)) {
+            Text(stringResource(R.string.haru_failed), color = MaterialTheme.colorScheme.error)
+        }
     }
 }

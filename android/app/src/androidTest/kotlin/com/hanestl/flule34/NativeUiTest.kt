@@ -232,16 +232,34 @@ class NativeUiTest {
         }
     }
 
-    @Test fun updatePromptOffersDismissAndDetailsWithoutInstalling() {
-        val item = Release("9.0.0", "", "", "", 0, "Offline test notes")
+    @Test fun updatePromptStartsUpdateInPlaceAndGuardsAgainstRepeatTaps() {
+        val item = Release("9.0.0", "$releaseRepository/tag/v9.0.0",
+            "$releaseRepository/download/v9.0.0/HaRu-9.0.0.apk", "a".repeat(64), 1200L, "Offline test notes")
+        val busy = androidx.compose.runtime.mutableStateOf(false)
+        val failed = androidx.compose.runtime.mutableStateOf(false)
+        val available = androidx.compose.runtime.mutableStateOf(true)
         var dismissed = 0
-        var opened = 0
-        ui.setContent { MaterialTheme { UpdatePrompt(item, { dismissed++ }, { opened++ }) } }
+        var installs = 0
+        ui.setContent {
+            MaterialTheme {
+                UpdatePrompt(if (available.value) item else item.copy(hash = ""), { dismissed++ },
+                    { installs++; busy.value = true }, installing = busy.value, failed = failed.value)
+            }
+        }
         awaitNode(hasText(item.notes))
-        ui.onNodeWithText(app.getString(R.string.haru_later)).performClick()
-        ui.runOnIdle { check(dismissed == 1 && opened == 0) }
-        ui.onNodeWithText(app.getString(R.string.haru_details)).performClick()
-        ui.runOnIdle { check(opened == 1) }
+        val later = ui.onNodeWithText(app.getString(R.string.haru_later))
+        val update = ui.onNodeWithText(app.getString(R.string.haru_update_now))
+        later.performClick()
+        ui.runOnIdle { check(dismissed == 1 && installs == 0) }
+        update.assertIsEnabled().performClick()
+        later.assertIsNotEnabled()
+        update.assertIsNotEnabled()
+        ui.runOnIdle { check(installs == 1); busy.value = false; failed.value = true }
+        ui.onNodeWithText(app.getString(R.string.haru_failed)).assertExists()
+        update.assertIsEnabled()
+        ui.runOnIdle { failed.value = false; available.value = false }
+        update.assertIsNotEnabled()
+        later.assertIsEnabled()
     }
 
     @Test fun queueStatsKeepViewsAndDateWithoutDuplicatingHanimeCaption() {

@@ -56,8 +56,9 @@
     <string name="haru_current">已是最新版本</string>
     <string name="haru_failed">操作失败</string>
     <string name="haru_view_release">打开 GitHub 发布页</string>
-    <string name="haru_later">稍后</string>
-    <string name="haru_details">查看详情</string>
+    <string name="haru_later">稍后再说</string>
+    <string name="haru_update_now">一键更新</string>
+    <string name="haru_update_unavailable">此版本暂无可验证的安装包，无法一键更新。</string>
     <string name="haru_current_episode">正在播放</string>
     <string name="haru_new_version">发现新版本 HaRu %1$s</string>
     <string name="privacy_disable">关闭并清除</string>

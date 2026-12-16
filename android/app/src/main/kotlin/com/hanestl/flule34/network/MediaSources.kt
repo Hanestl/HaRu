@@ -67,8 +67,28 @@ private fun quality(label: String, url: String): String {
     }
 }
 
+internal fun mediaHeaders(site: Site) = mapOf(
+    "User-Agent" to USER_AGENT, "Referer" to site.base.trimEnd('/') + "/", "Accept" to "*/*",
+)
+
+internal fun Element.hanimePreview(): String {
+    val clip = absolute(attrOf("[data-preview]", "data-preview"))
+    if (clip.isNotEmpty()) return clip
+    for (node in select("video[src], video[data-src], video source, [data-url]")) {
+        if (node.closest("video#player") != null) continue
+        if (node.normalName() == "video" || node.normalName() == "source") {
+            val url = node.absolute(node.attr("src")).ifEmpty { node.absolute(node.attr("data-src")) }
+            if (url.isNotEmpty()) return url
+        }
+        // A generic data-url can also point to the watch page rather than a clip.
+        val url = node.absolute(node.attr("data-url"))
+        if (videoExt.containsMatchIn(url.substringBefore('?').substringBefore('#'))) return url
+    }
+    return ""
+}
+
 internal fun mediaStreams(root: Element, site: Site, fields: Map<String, String>): List<Stream> {
-    val headers = mapOf("User-Agent" to USER_AGENT, "Referer" to site.base.trimEnd('/') + "/", "Accept" to "*/*")
+    val headers = mediaHeaders(site)
     val streams = linkedMapOf<String, Stream>()
     fun source(raw: String, label: String, requireExtension: Boolean = false) {
         val url = root.absolute(raw)

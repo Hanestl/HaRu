@@ -67,7 +67,8 @@ import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.hanestl.flule34.*
 import com.hanestl.flule34.R
-import com.hanestl.flule34.network.USER_AGENT
+import com.hanestl.flule34.network.SiteApi
+import com.hanestl.flule34.network.mediaHeaders
 import com.hanestl.flule34.translate.TranslatedContent
 import kotlinx.coroutines.*
 
@@ -335,11 +336,17 @@ internal fun VideoActions(
     }
 }
 
-private suspend fun resolvePreview(app: HaruApp, video: Video, stale: String): String? {
+internal suspend fun resolvePreview(api: SiteApi, video: Video, stale: String): String? {
     if (video.preview.isNotBlank() && video.preview != stale) return video.preview
+    if (video.site == Site.HANIME) {
+        // Hanime cards usually have no clip. Use the watch page by ID, never a title search.
+        val detail = if (stale.isEmpty()) api.detail(video) else api.refreshDetail(video)
+        val candidates = detail.streams.filterNot { it.url == stale }.ifEmpty { detail.streams }
+        return candidates.minByOrNull { it.quality.substringBefore('p').toIntOrNull() ?: Int.MAX_VALUE }?.url
+    }
     for (query in previewQueries(video)) {
         currentCoroutineContext().ensureActive()
-        val results = runCatching { app.api.feed(video.site, query) }.getOrDefault(emptyList())
+        val results = runCatching { api.feed(video.site, query) }.getOrDefault(emptyList())
         val match = results.firstOrNull { it.id == video.id && it.preview.isNotBlank() && it.preview != stale }
         if (match != null) return match.preview
     }
@@ -350,7 +357,7 @@ private suspend fun resolvePreview(app: HaruApp, video: Video, stale: String): S
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun PreviewDialog(
     app: HaruApp, video: Video, dismiss: () -> Unit,
-    resolve: suspend (String) -> String? = { stale -> resolvePreview(app, video, stale) },
+    resolve: suspend (String) -> String? = { stale -> resolvePreview(app.api, video, stale) },
     open: () -> Unit,
 ) {
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { dismiss() }
@@ -405,9 +412,8 @@ internal fun PreviewDialog(
 @Composable
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private fun PreviewPlayer(app: HaruApp, video: Video, source: String, ready: () -> Unit, failed: () -> Unit) {
-    val player = remember(source) {
-        val data = OkHttpDataSource.Factory(app.client).setUserAgent(USER_AGENT)
-            .setDefaultRequestProperties(mapOf("Referer" to video.site.base + "/"))
+    val player = remember(video.site, source) {
+        val data = OkHttpDataSource.Factory(app.client).setDefaultRequestProperties(mediaHeaders(video.site))
         ExoPlayer.Builder(app).setMediaSourceFactory(DefaultMediaSourceFactory(data)).build().apply {
             volume = 0f
             repeatMode = Player.REPEAT_MODE_ONE

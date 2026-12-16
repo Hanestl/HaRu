@@ -154,7 +154,7 @@ internal fun DetailInteractions(
     val owner = observedOwner
     val tasks = key(owner) { rememberTasks() }
     // A warm read must not disable buttons or interfere with a pending write.
-    val reads = if (hanime) tasks else key(owner) { rememberTasks() }
+    val reads = key(owner) { rememberTasks() }
     var buttons by remember(owner) { mutableStateOf(api.cachedButtons(video, owner)) }
     val actions = buttons.actions
     var initialRows by remember(owner) { mutableStateOf<List<Comment>?>(null) }
@@ -199,8 +199,11 @@ internal fun DetailInteractions(
             pending = action
             try {
                 block()
-                // The validated R34 response is definitive; a second GET may be public or stale.
-                if (hanime || action != DetailMutation.Membership) loadActions()
+                // Do not undo a validated write with an immediately following stale GET.
+                if (hanime) {
+                    val updated = api.cachedButtons(video, owner)
+                    if (updated.actions != null) buttons = updated else loadActions()
+                } else if (action != DetailMutation.Membership) loadActions()
             } finally { pending = null }
         }
     }
@@ -240,7 +243,7 @@ internal fun DetailInteractions(
             }
         }
         if (pending == null) tasks.Status(video.site, refresh)
-        if (!hanime && buttons.favorite == null) reads.Status(video.site, refresh)
+        if (buttons.favorite == null) reads.Status(video.site, refresh)
     }, { list ->
         key(revision) {
             Comments(api, video, initialRows, list,
@@ -267,8 +270,9 @@ internal fun DetailInteractions(
     picker?.let { shelf ->
         CollectionPicker(api, video, shelf, actions ?: Actions(), onVideo, onFollowChanged = marks::confirm) {
             picker = null
-            if (!hanime) buttons = api.cachedButtons(video, owner)
-            refresh()
+            val updated = api.cachedButtons(video, owner)
+            if (!hanime || updated.actions != null) buttons = updated
+            if (!hanime || updated.actions == null) refresh()
         }
     }
 }

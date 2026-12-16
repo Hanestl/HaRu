@@ -117,7 +117,7 @@ internal fun VideoDetail(video: Video, open: (Video) -> Unit, back: () -> Unit,
                          search: (String, String) -> Unit) {
     val app = app()
     val context = LocalContext.current
-    var detail by remember(video) { mutableStateOf<Detail?>(null) }
+    var detail by remember(video) { mutableStateOf(app.api.cachedDetail(video)) }
     var issue by remember(video) { mutableStateOf<LoadIssue?>(null) }
     var verify by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf(false) }
@@ -128,7 +128,7 @@ internal fun VideoDetail(video: Video, open: (Video) -> Unit, back: () -> Unit,
         catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             issue = e.loadIssue()
-            verify = issue == LoadIssue.VERIFY
+            verify = detail == null && issue == LoadIssue.VERIFY
         }
     }
     if (verify) VerificationDialog(video.site, { verify = false }, { verify = false; retry++ })

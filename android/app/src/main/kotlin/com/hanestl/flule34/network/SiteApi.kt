@@ -99,6 +99,22 @@ class SiteApi(val client: OkHttpClient) {
         }
     }
 
+    // A warm screen can paint immediately. load() still refreshes expired entries under its lock.
+    internal fun cachedDetail(video: Video): Detail? {
+        val url = runCatching { detailUrl(video) }.getOrNull() ?: return null
+        return synchronized(details) { details[url]?.data?.takeIf { it.video.site == video.site && it.video.id == video.id } }
+    }
+
+    internal fun markDetailStale(site: Site) = synchronized(details) {
+        generations[site.ordinal]++
+        for (entry in details.entries) {
+            val snapshot = entry.value
+            if (snapshot.data.video.site == site) {
+                entry.setValue(snapshot.copy(saved = System.nanoTime() - TimeUnit.MINUTES.toNanos(5)))
+            }
+        }
+    }
+
     suspend fun detail(video: Video): Detail = load(video, refresh = false)
     suspend fun refreshDetail(video: Video): Detail = load(video, refresh = true)
 

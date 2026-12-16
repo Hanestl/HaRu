@@ -116,8 +116,9 @@ internal fun Comments(api: AccountApi, video: Video, initialRows: List<Comment>?
     val hanime = api.site == Site.HANIME
     val prefs = (context.applicationContext as HaruApp).prefs
     val tasks = rememberTasks()
-    var rows by remember(initialRows) { mutableStateOf(initialRows.orEmpty()) }
-    var loaded by remember(initialRows) { mutableStateOf(initialRows != null) }
+    val restored = remember(initialRows) { initialRows ?: api.cachedComments(video, owner) }
+    var rows by remember(initialRows) { mutableStateOf(restored.orEmpty()) }
+    var loaded by remember(initialRows) { mutableStateOf(restored != null) }
     val replyScope = rememberCoroutineScope()
     val replies = remember { ReplyThreads() }
     var draft by rememberSaveable(stateSaver = discussionDraftSaver) { mutableStateOf(DiscussionDraft()) }
@@ -140,8 +141,12 @@ internal fun Comments(api: AccountApi, video: Video, initialRows: List<Comment>?
         replies.retain(rows)
     }
     val refresh = { tasks.launchRead { load() } }
+    // A cached empty discussion is a hit too. Keep the manual refresh and write queue free.
+    val background = rememberTasks()
     LaunchedEffect(initialRows, pendingActions) {
-        if (initialRows == null && pendingActions == null) refresh()
+        if (initialRows == null && pendingActions == null) {
+            if (restored == null) refresh() else background.launchRead { load() }
+        }
     }
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) focus.clearFocus() }
     fun vote(comment: Comment, root: Comment?, positive: Boolean) = requireAccount {
@@ -230,7 +235,7 @@ internal fun Comments(api: AccountApi, video: Video, initialRows: List<Comment>?
                     val submitted = draft
                     val reply = submitted.reply
                     tasks.launchTask {
-                        api.comment(video, submitted.text, reply?.target)
+                        api.comment(video, submitted.text, reply?.target, reply?.rootId)
                         draft = DiscussionDraft()
                         focus.clearFocus()
                         if (hanime) {

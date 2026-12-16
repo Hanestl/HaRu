@@ -224,11 +224,8 @@ internal fun HaruRoot(
             val navigation: HomeNavigation = viewModel(key = "home:$site") { HomeNavigation() }
             feeds[site] = navigation.current(sessions)
         }
-        var startupItem by remember { mutableStateOf<Release?>(null) }
-        StartupUpdate { item ->
-            startupItem = item
-            nav.navigate("updates") { launchSingleTop = true }
-        }
+        val installer = rememberUpdateInstaller()
+        StartupUpdate(installer)
         val entry by nav.currentBackStackEntryAsState()
         val current = entry?.destination?.route
         (LocalActivity.current as? MainActivity)?.let { activity ->
@@ -280,7 +277,6 @@ internal fun HaruRoot(
                     composable(group.route) { page ->
                         Section(group.title, { nav.closeSettingsPage(page) }) {
                             SettingsScreen(group, values) { route ->
-                                if (route == "updates" && nav.currentBackStackEntry === page) startupItem = null
                                 nav.openSettingsChild(page, route)
                             }
                         }
@@ -315,7 +311,7 @@ internal fun HaruRoot(
                     DiagnosticsScreen(back = { nav.closeSettingsPage(page) })
                 }
                 composable("updates") { page ->
-                    Section(R.string.haru_updates, { nav.closeSettingsPage(page) }) { Updates(startupItem) }
+                    Section(R.string.haru_updates, { nav.closeSettingsPage(page) }) { Updates(installer) }
                 }
                 composable("help") { page ->
                     Section(R.string.support_help, { nav.closeSettingsPage(page) }) {

@@ -123,6 +123,7 @@ internal fun passwordChangeError(length: Int, matching: Boolean): Int = when {
 }
 
 private val r34Favorites = R34Favorites()
+private val hanimeInteractions = HanimeInteractionCache()
 
 internal class AccountApi(private val app: HaruApp, val site: Site, private val background: Boolean = false) {
     private val origin = site.base.toHttpUrl()
@@ -130,6 +131,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
     private val accountKey = "account_${site.name}_id"
     private val hanime get() = site == Site.HANIME
     private val user get() = app.prefs.getString(accountKey, null) ?: requireLogin()
+    private fun hanimeSession() = hanimeInteractions.session { app.prefs.getString(accountKey, null) }
     val activityCache by lazy {
         SubscriptionActivityCache(app.getSharedPreferences("subscription_activity_${site.name}", android.content.Context.MODE_PRIVATE)) {
             app.prefs.getString(accountKey, null)
@@ -140,7 +142,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         if (background) return
         if (app.prefs.getString(accountKey, null) != id) {
             app.prefs.edit { putString(accountKey, id) }
-            if (!hanime) r34Favorites.session(id)
+            if (hanime) hanimeSession() else r34Favorites.session(id)
             invalidateShelfCache(site)
             activityCache.invalidate()
             app.api.clearCache(site)
@@ -153,6 +155,12 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         referrer: String = site.base + "/", photo: MultipartBody? = null,
         clearUserOnExpiry: Boolean = true,
     ): String = withContext(Dispatchers.IO) {
+        val requestSession = if (hanime && clearUserOnExpiry) hanimeSession() else null
+        fun expired(): Nothing {
+            // A stale background read must not sign out a newer session.
+            if (clearUserOnExpiry && (!hanime || requestSession === hanimeSession())) rememberUser(null)
+            requireLogin()
+        }
         var url = origin.resolve(path) ?: rejected()
         var data = fields
         repeat(6) {
@@ -179,16 +187,12 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
                     if (url.encodedPath.trimEnd('/') == "/login") {
                         // Only the selected origin can confirm that its session expired.
                         if (url.scheme != origin.scheme || url.host != origin.host || url.port != origin.port) rejected()
-                        if (clearUserOnExpiry) rememberUser(null)
-                        requireLogin()
+                        expired()
                     }
                     if (data != null && response.code in listOf(307, 308)) rejected()
                     data = null
                 } else {
-                    if (response.code == 401 || response.code == 419) {
-                        if (clearUserOnExpiry) rememberUser(null)
-                        requireLogin()
-                    }
+                    if (response.code == 401 || response.code == 419) expired()
                     if (response.code == 404 && allowEnd) return@withContext ""
                     if (!response.isSuccessful) rejected()
                     if (fields != null) {
@@ -289,13 +293,21 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         }
 
     fun cachedButtons(video: Video, owner: String?): R34Buttons {
-        if (hanime || video.site != site || app.prefs.getString(accountKey, null) != owner) return R34Buttons()
+        if (video.site != site || app.prefs.getString(accountKey, null) != owner) return R34Buttons()
+        if (hanime) return R34Buttons(hanimeInteractions.buttons(owner, video.id))
         return r34Favorites.cached(owner, video.id)
+    }
+
+    fun cachedComments(video: Video, owner: String?): List<Comment>? {
+        if (!hanime || video.site != site || app.prefs.getString(accountKey, null) != owner) return null
+        return hanimeInteractions.comments(owner, video.id)
     }
 
     suspend fun actions(video: Video): Actions {
         if (video.site != site) rejected()
-        if (hanime) return withContext(Dispatchers.IO) { AccountParser.actions(site, document(video.url)) }
+        if (hanime) return hanimeInteractions.loadButtons(hanimeSession(), video.id) {
+            withContext(Dispatchers.IO) { AccountParser.actions(site, document(video.url)) }
+        }
         return r34Favorites.load(video.id, { app.prefs.getString(accountKey, null) }) {
             withContext(Dispatchers.IO) {
                 val doc = document(video.url)
@@ -304,20 +316,25 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         }
     }
 
-    suspend fun comments(video: Video, parent: String? = null): List<Comment> = withContext(Dispatchers.IO) {
-        val doc = if (hanime) {
+    suspend fun comments(video: Video, parent: String? = null): List<Comment> {
+        if (video.site != site) rejected()
+        if (!hanime) return withContext(Dispatchers.IO) { AccountParser.comments(site, document(video.url)) }
+        val session = hanimeSession()
+        suspend fun fetch() = withContext(Dispatchers.IO) {
             val path = if (parent == null) "/loadComment?type=video&id=${video.id}" else "/loadReplies?id=$parent"
             val json = JSONObject(request(path))
-            Jsoup.parse(json.optString(if (parent == null) "comments" else "replies"), site.base)
-        } else document(video.url)
-        AccountParser.comments(site, doc)
+            val html = json.opt(if (parent == null) "comments" else "replies") as? String ?: rejected()
+            AccountParser.comments(site, Jsoup.parse(html, site.base))
+        }
+        if (parent == null) return hanimeInteractions.loadComments(session, video.id) { fetch() }
+        return fetch().also { hanimeInteractions.checkSession(session) }
     }
 
     private suspend fun post(path: String, data: Map<String, String>, ajax: Boolean = false,
-                     token: String? = null, source: String = "/") {
+                     token: String? = null, source: String = "/", videoInteraction: Boolean = false) {
         user
         request(path, data, ajax, token, referrer = origin.resolve(source)?.toString() ?: rejected())
-        app.api.clearCache(site)
+        if (hanime && videoInteraction) app.api.markDetailStale(site) else app.api.clearCache(site)
     }
 
     private suspend fun rPlaylist(path: String, data: Map<String, String>, owner: String = user) {
@@ -332,9 +349,14 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         doc.selectFirst("meta[name=csrf-token]")?.attr("content").orEmpty().trim()
             .ifBlank { doc.valueFor("_token").trim() }.ifBlank { throw AccountError(error) }
 
-    private suspend fun hanimePost(source: String, path: String, data: Map<String, String>) {
+    private suspend fun hanimePost(source: String, path: String, data: Map<String, String>,
+                                   videoInteraction: Boolean = false,
+                                   onSuccess: (HanimeInteractionCache.Session) -> Unit = {}) {
+        val session = hanimeSession()
         val doc = document(source)
-        post(path, data + ("_token" to csrf(doc)), source = source)
+        hanimeInteractions.checkSession(session)
+        post(path, data + ("_token" to csrf(doc)), source = source, videoInteraction = videoInteraction)
+        onSuccess(session)
     }
 
     private suspend fun profileEditPage(id: String): Pair<Document, ProfileEdit> {
@@ -390,7 +412,9 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
     suspend fun membership(video: Video, add: Boolean, playlist: String? = null) {
         if (hanime) {
             hanimePost(video.url, "/save", mapOf("input_id" to (playlist ?: "save"), "video_id" to video.id,
-                "is_checked" to add.toString(), "user_id" to ""))
+                "is_checked" to add.toString(), "user_id" to ""), videoInteraction = true) { session ->
+                hanimeInteractions.update(session, video.id) { it.withMembership(add, playlist) }
+            }
         } else {
             val uid = user
             r34Favorites.change(uid, video.id, add, playlist) { fields ->
@@ -406,22 +430,32 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
     }
 
     suspend fun rate(video: Video, positive: Boolean, enable: Boolean) {
+        if (!hanime || video.site != site) rejected()
+        val session = hanimeSession()
         val doc = document(video.url)
+        hanimeInteractions.checkSession(session)
         val state = AccountParser.actions(site, doc)
-        if ((if (positive) state.liked else state.disliked) == enable) return
+        if ((if (positive) state.liked else state.disliked) == enable) {
+            hanimeInteractions.update(session, video.id) { it.withRating(positive, enable) }
+            return
+        }
         val fields = mutableMapOf("like-foreign-id" to video.id, "like-user-id" to user,
             "like-is-positive" to if (positive) "1" else "0", "_token" to csrf(doc),
             "like-status" to if (state.liked) "1" else "")
         if (!positive) fields += mapOf("unlike-status" to if (state.disliked) "1" else "",
             "likes-count" to state.likes.toString(), "unlikes-count" to state.dislikes.toString())
-        post("/like", fields, source = video.url)
+        post("/like", fields, source = video.url, videoInteraction = true)
+        hanimeInteractions.update(session, video.id) { it.withRating(positive, enable) }
         invalidateShelfCache(site, Shelf.LIKES)
     }
 
     suspend fun follow(video: Video?, target: FollowTarget, enable: Boolean) {
         if (hanime) {
             hanimePost(video?.url ?: rejected(), "/subscribe", mapOf("subscribe-user-id" to user,
-                "subscribe-artist-id" to target.id, "subscribe-status" to if (enable) "" else "1"))
+                "subscribe-artist-id" to target.id, "subscribe-status" to if (enable) "" else "1"),
+                videoInteraction = true) { session ->
+                hanimeInteractions.follow(session, target.id, enable)
+            }
         } else {
             val path = if (target.type == "user") target.path else video?.url ?: rejected()
             val action = if (enable) "subscribe" else "unsubscribe"
@@ -472,8 +506,11 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
     }
 
     suspend fun deletePlaylist(item: CollectionItem) {
-        if (hanime) hanimePost(item.path, "/playlist/${item.id}", mapOf("_method" to "PUT", "playlist-delete" to "on"))
-        else rPlaylist("/my/playlists/", mapOf("action" to "delete_playlists", "delete[]" to item.id))
+        if (hanime) {
+            hanimePost(item.path, "/playlist/${item.id}", mapOf("_method" to "PUT", "playlist-delete" to "on")) { session ->
+                hanimeInteractions.deletePlaylist(session, item.id)
+            }
+        } else rPlaylist("/my/playlists/", mapOf("action" to "delete_playlists", "delete[]" to item.id))
         invalidateShelfCache(site, Shelf.PLAYLISTS)
     }
 
@@ -488,23 +525,29 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
             shelf == Shelf.PLAYLISTS && hanime -> {
                 val playlist = item ?: rejected()
                 hanimePost(playlist.path, "/deletePlayitem",
-                    mapOf("playlist_id" to playlist.id, "video_id" to video.id, "count" to "1"))
+                    mapOf("playlist_id" to playlist.id, "video_id" to video.id, "count" to "1")) { session ->
+                    hanimeInteractions.update(session, video.id) { it.withMembership(false, playlist.id) }
+                }
                 invalidateShelfCache(site, Shelf.PLAYLISTS)
             }
             else -> membership(video, false, item?.id)
         }
     }
 
-    suspend fun comment(video: Video, text: String, reply: Comment? = null) {
+    suspend fun comment(video: Video, text: String, reply: Comment? = null, rootId: String? = reply?.id) {
         require(text.isNotBlank())
         when {
             !hanime -> post("${video.url}?mode=async", mapOf("action" to "add_comment",
                 "video_id" to video.id, "comment" to text.trim()), ajax = true, source = video.url)
             reply == null -> hanimePost(video.url, "/createComment", mapOf("comment-user-id" to user,
                 "comment-type" to "video", "comment-foreign-id" to video.id, "comment-text" to text.trim(),
-                "comment-count" to "1", "comment-is-political" to "0"))
+                "comment-count" to "1", "comment-is-political" to "0"), videoInteraction = true) { session ->
+                hanimeInteractions.discussionChanged(session, video.id)
+            }
             else -> hanimePost(video.url, "/replyComment", mapOf("reply-comment-id" to reply.id,
-                "reply-comment-text" to text.trim()))
+                "reply-comment-text" to text.trim()), videoInteraction = true) { session ->
+                hanimeInteractions.discussionChanged(session, video.id, rootId)
+            }
         }
     }
 
@@ -517,5 +560,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
             "is_positive" to if (positive) "1" else "0", "comment-like-user-id" to user,
             "comment-likes-count" to comment.count.toString(), "comment-likes-sum" to comment.sum.toString(),
             "like-comment-status" to if (comment.liked) "1" else "0",
-            "unlike-comment-status" to if (comment.disliked) "1" else "0"))
+            "unlike-comment-status" to if (comment.disliked) "1" else "0"), videoInteraction = true) { session ->
+            hanimeInteractions.discussionChanged(session, video.id)
+        }
 }

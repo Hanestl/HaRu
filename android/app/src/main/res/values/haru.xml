@@ -56,8 +56,9 @@
     <string name="haru_current">Up to date</string>
     <string name="haru_failed">Operation failed</string>
     <string name="haru_view_release">Open GitHub release</string>
-    <string name="haru_later">Later</string>
-    <string name="haru_details">Details</string>
+    <string name="haru_later">Not now</string>
+    <string name="haru_update_now">Update now</string>
+    <string name="haru_update_unavailable">No verified installation package is available for this version.</string>
     <string name="haru_current_episode">Now playing</string>
     <string name="haru_new_version">HaRu %1$s is available</string>
     <string name="privacy_disable">Turn off and clear</string>

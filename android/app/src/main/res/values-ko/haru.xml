@@ -57,7 +57,8 @@
     <string name="haru_failed">작업 실패</string>
     <string name="haru_view_release">GitHub 릴리스 열기</string>
     <string name="haru_later">나중에</string>
-    <string name="haru_details">상세정보</string>
+    <string name="haru_update_now">지금 업데이트</string>
+    <string name="haru_update_unavailable">이 버전에는 검증된 설치 패키지가 없습니다.</string>
     <string name="haru_current_episode">재생 중</string>
     <string name="haru_new_version">HaRu %1$s 업데이트</string>
     <string name="privacy_disable">끄고 삭제</string>

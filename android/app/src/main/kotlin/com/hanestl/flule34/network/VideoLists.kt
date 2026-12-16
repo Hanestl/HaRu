@@ -127,7 +127,7 @@ internal fun hanimeVideos(root: Element): List<Video> {
             watchUrl(Site.HANIME, id).toString(), firstValue(previous?.thumbnail, image.imageUrl()),
             firstValue(previous?.duration, field(".duration")), firstValue(previous?.author, author),
             firstValue(previous?.views, countText(views)),
-            firstValue(previous?.preview, card.absolute(card.attrOf("[data-preview]", "data-preview"))),
+            previous?.preview.orEmpty().ifBlank { card.hanimePreview() },
             rating = previous?.rating ?: approval, publishedLabel = firstValue(previous?.publishedLabel, published),
         )
     }

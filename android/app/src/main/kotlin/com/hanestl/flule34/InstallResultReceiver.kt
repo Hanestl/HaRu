@@ -23,6 +23,7 @@ class InstallResultReceiver : BroadcastReceiver() {
             PackageInstaller.EXTRA_STATUS,
             PackageInstaller.STATUS_FAILURE,
         )
+        val id = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
         Log.i(MainActivity.UPDATER_LOG_TAG, "install result: status=$status message=$message")
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
@@ -32,7 +33,7 @@ class InstallResultReceiver : BroadcastReceiver() {
                 Intent::class.java,
             )
             if (confirmIntent == null) {
-                listener?.invoke(PackageInstaller.STATUS_FAILURE, "系统未返回安装确认页")
+                results[id]?.complete(false)
                 return
             }
             confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -40,19 +41,15 @@ class InstallResultReceiver : BroadcastReceiver() {
                 context.startActivity(confirmIntent)
             } catch (error: RuntimeException) {
                 Log.e(MainActivity.UPDATER_LOG_TAG, "launch installer failed", error)
-                listener?.invoke(
-                    PackageInstaller.STATUS_FAILURE,
-                    error.message ?: "无法打开系统安装确认页",
-                )
+                results[id]?.complete(false)
             }
             return
         }
-        listener?.invoke(status, message)
+        results[id]?.complete(status == PackageInstaller.STATUS_SUCCESS)
     }
 
     companion object {
-        /** 仅由当前更新界面绑定。 */
-        @Volatile
-        var listener: ((Int, String?) -> Unit)? = null
+        // A delayed callback from an older session must not finish a retry.
+        internal val results = java.util.concurrent.ConcurrentHashMap<Int, kotlinx.coroutines.CompletableDeferred<Boolean>>()
     }
 }

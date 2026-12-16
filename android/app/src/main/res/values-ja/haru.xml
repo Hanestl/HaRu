@@ -57,7 +57,8 @@
     <string name="haru_failed">操作に失敗しました</string>
     <string name="haru_view_release">GitHub のリリースを開く</string>
     <string name="haru_later">後で</string>
-    <string name="haru_details">詳細</string>
+    <string name="haru_update_now">今すぐ更新</string>
+    <string name="haru_update_unavailable">このバージョンには検証済みのインストールパッケージがありません。</string>
     <string name="haru_current_episode">再生中</string>
     <string name="haru_new_version">HaRu %1$s が利用できます</string>
     <string name="privacy_disable">オフにして消去</string>
