@@ -32,11 +32,13 @@ class LoginSheetTest {
         ui.onNodeWithText(label(R.string.signin_form_need_password)).assertExists()
     }
 
-    @Test fun hanimeOffersOfficialLoginBeforeRequestingAnyCredentials() {
+    @Test fun hanimeShowsNativeFieldsAndValidatesLocallyAlongsideOfficialLogin() {
         show(Site.HANIME)
-        ui.onAllNodes(hasSetTextAction()).assertCountEquals(0)
-        ui.onNodeWithText(label(R.string.signin_web_hint)).assertIsDisplayed()
-        ui.onNodeWithTag("signin-submit").assertIsEnabled()
+        ui.onNodeWithTag("signin-email").assertIsDisplayed().assertIsEnabled()
+        ui.onNodeWithTag("signin-password").assertIsDisplayed().assertIsEnabled()
+        ui.onNodeWithTag("signin-submit").performScrollTo().performClick()
+        ui.onNodeWithText(label(R.string.signin_form_need_email)).assertExists()
+        ui.onNodeWithText(label(R.string.signin_form_need_password)).assertExists()
         ui.onNodeWithText(label(R.string.signin_form_web)).assertExists()
         ui.onNodeWithText(label(R.string.signin_form_register)).assertExists()
         ui.onNodeWithText(label(R.string.signin_form_forgot)).assertDoesNotExist()

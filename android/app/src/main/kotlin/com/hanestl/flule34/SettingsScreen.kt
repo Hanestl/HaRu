@@ -65,42 +65,6 @@ private fun interfaceLanguages() = mapOf("system" to stringResource(R.string.har
     "zh" to "简体中文", "en" to "English", "ja" to "日本語", "ko" to "한국어")
 
 @Composable
-internal fun AppSettingsScreen(
-    values: Map<String, *>, selectChannel: (String) -> Unit, diagnostics: () -> Unit,
-) {
-    val languages = interfaceLanguages()
-    val language = languages[values["language"] as? String] ?: languages.getValue("system")
-    val channels = mapOf("stable" to stringResource(R.string.haru_stable),
-        "prerelease" to stringResource(R.string.haru_preview_channel))
-    val selected = values["updateChannel"] as? String ?: "stable"
-    val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-    val rows = ListItemDefaults.colors(containerColor = Color.Transparent)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Card(Modifier.fillMaxWidth(), colors = colors, shape = RoundedCornerShape(16.dp)) {
-            ListItem(colors = rows, leadingContent = { Icon(Icons.Outlined.Language, null) },
-                headlineContent = { Text(stringResource(R.string.haru_language)) },
-                supportingContent = { Text(language) })
-        }
-        Card(Modifier.fillMaxWidth(), colors = colors, shape = RoundedCornerShape(16.dp)) {
-            Column(Modifier.padding(16.dp)) {
-                Text(stringResource(R.string.haru_channel), style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(12.dp))
-                SettingsSegments(channels, selected, selectChannel)
-                Spacer(Modifier.height(8.dp))
-                Text(stringResource(R.string.haru_update_source, updateSource), style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        Card(onClick = diagnostics, modifier = Modifier.fillMaxWidth(), colors = colors, shape = RoundedCornerShape(16.dp)) {
-            ListItem(colors = rows, leadingContent = { Icon(Icons.Outlined.MonitorHeart, null) },
-                headlineContent = { Text(stringResource(R.string.diag_title)) },
-                supportingContent = { Text(stringResource(R.string.support_diagnostics_hint)) },
-                trailingContent = { Icon(Icons.Default.ChevronRight, null) })
-        }
-    }
-}
-
-@Composable
 internal fun DisplaySegments(title: Int, options: Map<String, String>, value: String, select: (String) -> Unit) {
     SettingsField(title) { SettingsSegments(options, value, select) }
 }
@@ -254,7 +218,8 @@ internal fun SettingsOrderEditor(orderKey: String, order: List<String>, save: (L
 
 @Composable
 internal fun SettingsScreen(
-    group: SettingsGroup, values: Map<String, *>, navigate: (String) -> Unit,
+    group: SettingsGroup, values: Map<String, *>,
+    selectChannel: ((String) -> Unit)? = null, navigate: (String) -> Unit,
 ) {
     val application = app()
     val prefs = application.prefs
@@ -380,6 +345,8 @@ internal fun SettingsScreen(
                     pending = PrivacyAction.Images
                 }
                 Spacer(Modifier.height(12.dp))
+                action(stringResource(R.string.support_privacy), Icons.Outlined.PrivacyTip) { navigate("privacy") }
+                Spacer(Modifier.height(12.dp))
                 DiagnosticLogPanel()
                 Spacer(Modifier.height(12.dp))
                 action(stringResource(R.string.diag_title), Icons.Outlined.MonitorHeart,
@@ -408,9 +375,16 @@ internal fun SettingsScreen(
                     }
                 }
                 action(stringResource(R.string.support_help), Icons.AutoMirrored.Outlined.HelpOutline) { navigate("help") }
-                action(stringResource(R.string.support_privacy), Icons.Outlined.PrivacyTip) { navigate("privacy") }
-                action(stringResource(R.string.haru_app_settings), Icons.Outlined.Settings,
-                    stringResource(R.string.haru_channel)) { navigate("app-settings") }
+                SettingsField(R.string.haru_channel) {
+                    val channels = mapOf("stable" to stringResource(R.string.haru_stable),
+                        "prerelease" to stringResource(R.string.haru_preview_channel))
+                    SettingsSegments(channels, text("updateChannel", "stable")) { channel ->
+                        if (selectChannel != null) selectChannel(channel)
+                        else prefs.edit { putString("updateChannel", channel) }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(stringResource(R.string.haru_update_source, updateSource), style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }

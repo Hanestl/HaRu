@@ -44,7 +44,6 @@
     <string name="haru_history">Save search history</string>
     <string name="haru_blur">Blur video thumbnails</string>
     <string name="haru_about">About HaRu</string>
-    <string name="haru_app_settings">App settings</string>
     <string name="haru_update_source">Update source: %1$s</string>
     <string name="haru_channel">Update channel</string>
     <string name="haru_stable">Stable</string>

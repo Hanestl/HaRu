@@ -1,0 +1,94 @@
+package com.hanestl.flule34.account
+
+import com.hanestl.flule34.Site
+import com.hanestl.flule34.Video
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.*
+import org.junit.Test
+
+class R34ActionCacheTest {
+    private val cache = R34Favorites(capacity = 2)
+    private val video = Video(Site.R34, "42", "Example", "/video/42/example/")
+    private val owner = "first"
+    private val id = video.id
+    private fun buttons() = cache.cached(owner, id)
+    private suspend fun read(fetch: suspend () -> Actions) = cache.load(id, { owner }, fetch)
+
+    @Test fun partialHintDoesNotInventPlaylistStateAndRefreshNeverCachesComments() = runTest {
+        cache.listed(owner, cache.session(owner), listOf(video))
+        assertEquals(R34Buttons(favorite = true), buttons())
+        assertNull(cache.cached(owner, "other").favorite)
+        val target = FollowTarget("user", "1", "Example", "/members/1/")
+        val parsed = Actions(playlists = setOf("7"), targets = listOf(target),
+            comments = listOf(Comment("1", "author", "body", "date", "avatar")))
+        assertEquals(parsed.copy(favorite = true), read { parsed })
+        val warm = buttons()
+        assertEquals(parsed.copy(favorite = true, comments = emptyList()), warm.actions)
+        assertTrue(runCatching { read { rejected() } }.exceptionOrNull() is AccountError)
+        assertEquals(warm, buttons())
+        assertTrue(runCatching { cache.change(owner, id, false, "7") { rejected() } }.isFailure)
+        assertEquals(warm, buttons())
+    }
+
+    @Test fun inFlightRefreshMergesWritesIncludingConfirmedRemoval() = runTest {
+        read { Actions(favorite = true) }
+        val result = read {
+            cache.change(owner, id, false, null) {}
+            cache.change(owner, id, true, "7") {}
+            assertEquals(Actions(playlists = setOf("7")), buttons().actions)
+            Actions(favorite = true, playlists = setOf("8"))
+        }
+        assertFalse(result.favorite)
+        assertEquals(setOf("7", "8"), result.playlists)
+        assertEquals(result, buttons().actions)
+        cache.change(owner, id, false, "7") {}
+        assertEquals(setOf("8"), read { result }.playlists)
+    }
+
+    @Test fun readsStartedBeforeWriteCannotConfirmOrRevertIt() = runTest {
+        val selected = Actions(playlists = setOf("7"))
+        val result = read {
+            read {
+                cache.change(owner, id, true, "7") {}
+                selected
+            }
+            Actions()
+        }
+        assertEquals(selected, result)
+        assertEquals(selected, read { Actions() })
+        assertEquals(selected, read { selected })
+        assertEquals(Actions(), read { Actions() })
+    }
+
+    @Test fun completedNewerReadWinsAndEvictionRejectsOldRead() = runTest {
+        val newer = Actions(favorite = true, playlists = setOf("8"))
+        assertEquals(newer, read { read { newer }; Actions() })
+        assertEquals(newer, buttons().actions)
+        val failure = runCatching {
+            read {
+                cache.load("2", { owner }) { Actions() }
+                cache.load("3", { owner }) { Actions() }
+                Actions(favorite = true)
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is AccountError)
+        assertEquals(R34Buttons(), buttons())
+    }
+
+    @Test fun logoutAndReloginRejectLateResultsEvenForSameUser() = runTest {
+        read { Actions(favorite = true) }
+        assertEquals(R34Buttons(), cache.cached(null, id))
+        assertEquals(R34Buttons(), cache.cached("second", id))
+        val failure = runCatching {
+            read {
+                cache.session(null)
+                cache.session(owner)
+                Actions(favorite = true)
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is AccountError)
+        assertEquals(R34Buttons(), buttons())
+        cache.load(id, { null }) { Actions() }
+        assertEquals(R34Buttons(), buttons())
+    }
+}

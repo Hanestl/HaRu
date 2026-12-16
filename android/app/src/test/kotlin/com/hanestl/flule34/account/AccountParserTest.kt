@@ -694,6 +694,35 @@ class AccountParserTest {
         assertNull(collectionFollowed(second.path) { listOf(first.copy(path = "/models/$it/")) })
     }
 
+    @Test fun hanimeSubscriptionsPreferArtistPhotosOverCoversAndPlaceholders() {
+        val doc = parse("""<div class="subscriptions-nav">
+            <div class="subscriptions-artist-card"><div><img src="/banner.jpg"></div>
+                <div><img src="/blank.gif" data-original="//img.example.invalid/a.jpg"></div>
+                <div class="card-mobile-title">A</div></div>
+            <div class="subscriptions-artist-card"><img class="avatar" data-lazy-src="/b.png">
+                <img src="/banner.jpg"><div class="card-mobile-title">B</div></div>
+            <div class="subscriptions-artist-card"><img src="/cover.jpg"><img class="avatar" src="data:image/png;base64,AAA">
+                <div class="card-mobile-title">C</div></div></div>""")
+        val artists = AccountParser.subscriptions(h, doc)
+        assertEquals(listOf("https://img.example.invalid/a.jpg", "${h.base}/b.png", ""), artists.map { it.image })
+    }
+
+    @Test fun ruleSubscriptionImagesUseCardLocalLazySourcesAndResolveAgainstThePage() {
+        val doc = Jsoup.parse("""<div class="item"><a href="/members/3/" title="Member">
+                <img src="/badge.png"><span class="avatar"><img data-rd-src="../member.jpg" src="/blank.gif"></span></a></div>
+            <div class="item"><a href="/models/a" title="Model"><img data-lazy="true" data-rd-jpg="/model.jpg"></a></div>
+            <div class="item"><a href="#"></a><input name="delete[]"><div class="name">Group One</div>
+                <span style="background-image: url('/group.jpg')"></span></div>
+            <div class="item"><a href="/channels/c/" title="Channel"><img data-srcset="/c.jpg 1x, /c2.jpg 2x"></a></div>
+            <div class="item"><a href="/playlists/5/" title="List"><img src="/placeholder.png"></a></div>
+            <div class="item"><a href="/members/6/" title="Other"><img src="file:///local.png"></a></div>""",
+            "${r.base}/my/subscriptions/")
+        val rows = AccountParser.subscriptions(r, doc)
+        assertEquals("/models/a/", rows[1].id)
+        assertEquals(listOf("${r.base}/my/member.jpg", "${r.base}/model.jpg", "${r.base}/group.jpg",
+            "${r.base}/c.jpg", "", ""), rows.map { it.image })
+    }
+
     @Test fun subscriptionsHandleMemberAndLinklessCategory() {
         val doc = parse("""<div class="item"><a href="/members/3/" title="Uploader"></a></div>
             <div class="item"><a href="#"></a><input name="delete[]"><div class="name">Group One</div></div>""")

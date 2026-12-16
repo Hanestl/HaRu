@@ -1,7 +1,26 @@
 package com.hanestl.flule34.account
 
 import android.webkit.CookieManager
+import com.hanestl.flule34.R
+import com.hanestl.flule34.Site
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import okhttp3.HttpUrl
+import org.jsoup.Jsoup
+
+internal suspend fun logoutSite(site: Site, request: suspend (String) -> String, clear: () -> Unit) {
+    try {
+        request(if (site == Site.HANIME) "/logout" else "/logout/")
+        // A read-only check: profile() would publish an account change before cookie cleanup.
+        val home = request("/")
+        if (home.isBlank() || AccountParser.profile(site, Jsoup.parse(home, site.base)) != null) rejected()
+    } catch (error: AccountError) {
+        // A redirect to login or an expired session on either request already confirms sign-out.
+        if (error.label != R.string.account_required) throw error
+    }
+    currentCoroutineContext().ensureActive()
+    clear()
+}
 
 // Called only after the site has confirmed logout. Never clear the other site’s WebView session.
 internal fun clearSiteCookies(origin: HttpUrl) {

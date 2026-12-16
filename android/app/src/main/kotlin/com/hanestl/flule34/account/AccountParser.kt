@@ -1,6 +1,8 @@
 package com.hanestl.flule34.account
 
 import com.hanestl.flule34.*
+import com.hanestl.flule34.network.absolute
+import com.hanestl.flule34.network.imageUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -190,25 +192,56 @@ internal object AccountParser {
         return result.values.toList()
     }
 
+    private val backgroundUrl = Regex("""url\(\s*['"]?([^'")]+)""", RegexOption.IGNORE_CASE)
+    private val placeholder = Regex("""/(?:placeholder|spacer|blank|transparent|no[-_]?image|default[-_]?avatar)(?:[._-]|$)""",
+        RegexOption.IGNORE_CASE)
+
+    private fun Element.subscriptionImage(): String? {
+        val srcset = attr("data-srcset").ifBlank { attr("srcset") }.trim().substringBefore(' ').trimEnd(',')
+        val background = backgroundUrl.find(attr("style"))?.groupValues?.get(1)
+        val lazy = attr("data-lazy").takeUnless { it in setOf("true", "false", "1", "0") }
+        return sequenceOf(attr("data-lazy-src"), lazy, attr("data-bg"), srcset, background)
+            .map { absolute(it) }.plus(imageUrl()).firstOrNull {
+                it.isNotBlank() && it.substringBefore('#') != baseUri().substringBefore('#') &&
+                    !placeholder.containsMatchIn(it.substringBefore('?'))
+            }
+    }
+
+    private fun Element.subscriptionAvatar(hanime: Boolean = false): String {
+        val candidates = select("img, source, [data-bg], [style*=url]")
+        // Prefer explicit avatars to banners. Older artist cards place the photo after the cover.
+        val preferred = candidates.filter { it.closest("[class*=avatar], .ma-av, .user-logo, .img-circle, .rounded-circle") != null }
+        val images = if (hanime) candidates.filter { it.normalName() == "img" } else emptyList()
+        val photos = when {
+            preferred.isNotEmpty() -> preferred
+            images.size > 1 -> images.drop(1)
+            else -> candidates
+        }
+        return photos.firstNotNullOfOrNull { it.subscriptionImage() }.orEmpty()
+    }
+
     fun subscriptions(site: Site, doc: Document): List<CollectionItem> {
         if (site == Site.HANIME) return doc.select(".subscriptions-nav .subscriptions-artist-card").mapNotNull { card ->
             val name = card.label(".card-mobile-title").ifEmpty { return@mapNotNull null }
-            CollectionItem(name, name, "", card.image("img:eq(1)").ifEmpty { card.image() })
+            CollectionItem(name, name, "", card.subscriptionAvatar(hanime = true))
         }.distinctBy { it.id }
         return doc.select("div.item").mapNotNull { card ->
             val category = card.label(".name")
             if (category.isNotEmpty() && card.selectFirst("a[href=#]") != null &&
                 card.select("input").any { it.attr("name") == "delete[]" }) {
                 val slug = category.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
-                if (slug.isNotBlank()) return@mapNotNull CollectionItem(slug, category, "/categories/$slug/")
+                if (slug.isNotBlank()) return@mapNotNull CollectionItem(slug, category, "/categories/$slug/", card.subscriptionAvatar())
             }
             for (a in card.select("a[href]")) {
                 val path = site.base.toHttpUrl().resolve(a.attr("href"))?.encodedPath ?: continue
                 if (!subscriptionPath.matches(path)) continue
                 val name = card.attr("data-title").ifBlank { a.attr("title") }
                     .ifBlank { card.selectFirst("img")?.attr("alt").orEmpty() }
-                    .ifBlank { card.label(".title, .ma-row__t") }.ifBlank { a.text() }
-                if (name.isNotBlank()) return@mapNotNull CollectionItem(path, name, path.trimEnd('/') + "/", card.image())
+                    .ifBlank { card.label(".title, .ma-row__t, .name") }.ifBlank { a.text() }
+                if (name.isNotBlank()) {
+                    val normalized = path.trimEnd('/') + "/"
+                    return@mapNotNull CollectionItem(normalized, name, normalized, card.subscriptionAvatar())
+                }
             }
             null
         }.distinctBy { it.path }

@@ -3,6 +3,7 @@ package com.hanestl.flule34.account
 import com.hanestl.flule34.Site
 
 internal const val ACCOUNT_CACHE_MS = 120_000L
+internal const val SHELF_CACHE_MS = 30 * 60_000L
 internal fun accountClockMs(): Long = System.nanoTime() / 1_000_000L
 
 // Only remote query inputs belong here. Local filters are applied to the restored rows.
@@ -17,35 +18,37 @@ internal data class ShelfKey(
     )
 }
 
-internal class ShelfCache(private val capacity: Int = 16, private val clock: () -> Long = ::accountClockMs) {
-    // A refresh replaces the entry before it suspends. Neither an invalidated nor an evicted
-    // reader can repopulate the map by finishing late. Entries hold data only, never UI closures.
-    class Entry {
-        var content = Page()
-        var number = 0
-        var end = false
-        var loadedAt = 0L
-    }
+internal class ShelfCache(private val capacity: Int = 32, private val clock: () -> Long = ::accountClockMs) {
+    // Identity is the write token. Keep the previous snapshot readable during a refresh,
+    // including when navigation cancels its coroutine before the replacement arrives.
+    data class Entry(
+        val content: Page = Page(), val number: Int = 0, val end: Boolean = false,
+        val loadedAt: Long? = null,
+    )
 
     private val entries = LinkedHashMap<ShelfKey, Entry>(capacity, .75f, true)
 
-    @Synchronized fun lookup(key: ShelfKey): Entry? = entries[key]?.takeIf {
-        it.number > 0 && clock() - it.loadedAt in 0L until ACCOUNT_CACHE_MS
-    }
+    @Synchronized fun lookup(key: ShelfKey): Entry? = entries[key]?.takeIf { it.number > 0 }
+
+    // A retained page may refresh after its old snapshot was invalidated or evicted.
+    @Synchronized fun isCurrent(key: ShelfKey, token: Entry) = entries[key] === token
+
+    fun fresh(entry: Entry): Boolean = entry.loadedAt?.let { clock() - it in 0L until SHELF_CACHE_MS } == true
 
     @Synchronized fun begin(key: ShelfKey): Entry {
-        val entry = Entry()
+        val entry = entries[key]?.copy(loadedAt = null) ?: Entry()
         entries[key] = entry
         if (entries.size > capacity) entries.remove(entries.keys.first())
         return entry
     }
 
-    @Synchronized fun publish(entry: Entry, content: Page, number: Int, end: Boolean) {
-        // Appending does not extend the lifetime of the first page.
-        if (entry.number == 0) entry.loadedAt = clock()
-        entry.content = content
-        entry.number = number
-        entry.end = end
+    @Synchronized fun publish(key: ShelfKey, expected: Entry, content: Page, number: Int, end: Boolean,
+                              refresh: Boolean): Entry? {
+        // A late read cannot resurrect an invalidated, replaced or evicted snapshot.
+        if (entries[key] !== expected) return null
+        val next = Entry(content, number, end, if (refresh) clock() else expected.loadedAt)
+        entries[key] = next
+        return next
     }
 
     @Synchronized fun invalidate(site: Site, shelf: Shelf? = null) {

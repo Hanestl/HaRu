@@ -19,7 +19,7 @@ class ShelfCacheTest {
             if (n <= 2) page("$n") else Page()
         }
         visit().load(1)
-        now = ACCOUNT_CACHE_MS - 1
+        now = SHELF_CACHE_MS - 1
         val second = visit()
         assertFalse(second.needsRead())
         second.load(second.number + 1)
@@ -30,7 +30,72 @@ class ShelfCacheTest {
         assertEquals(listOf(1, 2, 3), calls)
         now++
         assertTrue(third.needsRead())
-        assertTrue(visit().needsRead())
+        val stale = visit()
+        assertTrue(stale.needsRead())
+        assertEquals(third.content, stale.content)
+        assertTrue(stale.end)
+    }
+
+    @Test fun staleRangeReplacesAllPagesTogetherAndContinuesAtNextOffset() = runTest {
+        val original = ShelfPages(cacheKey = key, cache = cache) { page("old$it") }
+        original.load(1)
+        original.load(2)
+        now = SHELF_CACHE_MS
+        val calls = mutableListOf<Int>()
+        val returned = ShelfPages(cacheKey = key, cache = cache) { n ->
+            calls += n
+            if (n == 2) assertEquals(original.content, cache.lookup(key)?.content)
+            page("new$n")
+        }
+        assertEquals(original.content, returned.content)
+        returned.revalidate()
+        assertFalse(returned.needsRead())
+        returned.load(returned.number + 1)
+        assertEquals(listOf(1, 2, 3), calls)
+        assertEquals(listOf("new1", "new2", "new3"), cache.lookup(key)?.content?.items?.map { it.id })
+    }
+
+    @Test fun silentFailureAndNavigationCancellationKeepLastCompleteRange() = runTest {
+        val original = ShelfPages(cacheKey = key, cache = cache) { page("old$it") }
+        original.load(1)
+        original.load(2)
+        now = SHELF_CACHE_MS
+        val returned = ShelfPages(cacheKey = key, cache = cache) { n ->
+            if (n == 2) throw java.io.IOException()
+            page("partial")
+        }
+        returned.revalidate()
+        assertEquals(original.content, returned.content)
+        val cancelled = ShelfPages(cacheKey = key, cache = cache) { throw kotlinx.coroutines.CancellationException() }
+        assertTrue(cancelled.needsRead())
+        assertEquals(original.content, cancelled.content)
+        try { cancelled.load(1); fail("Expected cancellation") } catch (_: kotlinx.coroutines.CancellationException) { }
+        assertEquals(original.content, cache.lookup(key)?.content)
+        assertEquals(2, cache.lookup(key)?.number)
+    }
+
+    @Test fun retainedShelfCanRebuildAfterTargetedInvalidation() = runTest {
+        var version = "old"
+        val retained = ShelfPages(cacheKey = key, cache = cache) { page(version) }
+        retained.load(1)
+        cache.invalidate(key.site, key.shelf)
+        assertTrue(retained.needsRead())
+        version = "new"
+        retained.revalidate()
+        assertEquals(page("new"), retained.content)
+        assertFalse(retained.needsRead())
+    }
+
+    @Test fun invalidationDuringRevalidationDoesNotPublishLateRows() = runTest {
+        ShelfPages(cacheKey = key, cache = cache) { page("old") }.load(1)
+        now = SHELF_CACHE_MS
+        val returned = ShelfPages(cacheKey = key, cache = cache) {
+            cache.invalidate(key.site)
+            page("late")
+        }
+        returned.revalidate()
+        assertNull(cache.lookup(key))
+        assertEquals(page("old"), returned.content)
     }
 
     @Test fun remoteOrderOwnerSiteAndChildDoNotShareResults() = runTest {
@@ -90,7 +155,7 @@ class ShelfCacheTest {
         try { pages.load(1); fail("Expected failure") } catch (_: java.io.IOException) { }
         assertEquals(page("known"), pages.content)
         assertTrue(pages.needsRead())
-        assertNull(cache.lookup(lists))
+        assertEquals(page("known"), cache.lookup(lists)?.content)
     }
 
     @Test fun profileDetailsAndPublicCountExpireIndependentlyAndRejectLateReads() {

@@ -139,21 +139,26 @@ internal fun DetailInteractions(
     val app = LocalContext.current.applicationContext as HaruApp
     val api = accountApi(video.site)
     val hanime = video.site == Site.HANIME
-    val tasks = rememberTasks()
     var login by remember { mutableStateOf(false) }
-    var picker by remember { mutableStateOf<Shelf?>(null) }
-    var actions by remember { mutableStateOf<Actions?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     val accountKey = "account_${video.site.name}_id"
-    var owner by remember { mutableStateOf(app.prefs.getString(accountKey, null)) }
+    var observedOwner by remember { mutableStateOf(app.prefs.getString(accountKey, null)) }
     DisposableEffect(app, accountKey) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, changed ->
-            if (changed == accountKey || changed == null) owner = prefs.getString(accountKey, null)
+            if (changed == accountKey || changed == null) observedOwner = prefs.getString(accountKey, null)
         }
         app.prefs.registerOnSharedPreferenceChangeListener(listener)
-        owner = app.prefs.getString(accountKey, null)
+        observedOwner = app.prefs.getString(accountKey, null)
         onDispose { app.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
+    val owner = observedOwner
+    val tasks = key(owner) { rememberTasks() }
+    // A warm read must not disable buttons or interfere with a pending write.
+    val reads = if (hanime) tasks else key(owner) { rememberTasks() }
+    var buttons by remember(owner) { mutableStateOf(api.cachedButtons(video, owner)) }
+    val actions = buttons.actions
+    var initialRows by remember(owner) { mutableStateOf<List<Comment>?>(null) }
+    var picker by remember(owner) { mutableStateOf<Shelf?>(null) }
     val marks = remember(owner) { CollectionMarks() }
     val paths = remember(detail.collections, actions?.targets) {
         detail.collections.mapNotNull { actions?.collectionTarget(it)?.path }.toSet()
@@ -172,22 +177,34 @@ internal fun DetailInteractions(
             // Opening a collection still performs a retryable, paginated lookup.
         }
     }
-    val authenticated = { app.prefs.getString(accountKey, null) != null }
-    val refresh = { tasks.launchTask { actions = api.actions(video) } }
-    var pending by remember { mutableStateOf<DetailMutation?>(null) }
+    fun current() = app.prefs.getString(accountKey, null) == owner
+    fun authenticated() = owner != null && current()
+    suspend fun loadActions() {
+        if (!current()) return
+        val loaded = api.actions(video)
+        if (!current()) return
+        buttons = R34Buttons(loaded)
+        if (!hanime) initialRows = loaded.comments
+    }
+    val refresh = {
+        tasks.error = 0
+        reads.launchRead { loadActions() }
+    }
+    var pending by remember(owner) { mutableStateOf<DetailMutation?>(null) }
     fun change(action: DetailMutation? = null, block: suspend () -> Unit) {
         if (tasks.busy) return
         if (!authenticated()) login = true
         else tasks.launchTask {
+            if (!current()) return@launchTask
             pending = action
             try {
                 block()
                 // The validated R34 response is definitive; a second GET may be public or stale.
-                if (hanime || action != DetailMutation.Membership) actions = api.actions(video)
+                if (hanime || action != DetailMutation.Membership) loadActions()
             } finally { pending = null }
         }
     }
-    LaunchedEffect(Unit) { refresh() }
+    LaunchedEffect(owner) { refresh() }
     // Hanime exposes one subscription ID per video, not one per metadata chip.
     val subscription = actions?.let { state ->
         val target = state.targets.singleOrNull()
@@ -204,14 +221,15 @@ internal fun DetailInteractions(
                 }
             }
         }
-        DetailMembershipButtons(video.site, actions, localActions, pending = pending, busy = tasks.busy, toggle = { favorite ->
-            change(DetailMutation.Membership) {
-                api.membership(video, !favorite)
-                if (!hanime) actions = actions?.copy(favorite = !favorite)
-            }
-        }, playlist = {
-            if (authenticated()) picker = Shelf.PLAYLISTS else login = true
-        })
+        DetailMembershipButtons(video.site, actions, localActions, pending = pending, busy = tasks.busy,
+            favorite = buttons.favorite, toggle = { favorite ->
+                change(DetailMutation.Membership) {
+                    api.membership(video, !favorite)
+                    if (!hanime) buttons = api.cachedButtons(video, owner)
+                }
+            }, playlist = {
+                if (authenticated()) picker = Shelf.PLAYLISTS else login = true
+            })
         actions?.let { state ->
             if (state.targets.isNotEmpty()) {
                 ActionChip(Icons.Default.PersonAdd, if (state.subscribed) R.string.account_unfollow else R.string.account_follow,
@@ -222,10 +240,11 @@ internal fun DetailInteractions(
             }
         }
         if (pending == null) tasks.Status(video.site, refresh)
+        if (!hanime && buttons.favorite == null) reads.Status(video.site, refresh)
     }, { list ->
         key(revision) {
-            Comments(api, video, if (hanime) null else actions?.comments, list,
-                pendingActions = tasks.takeIf { !hanime && actions == null }, retryActions = refresh, owner = owner)
+            Comments(api, video, initialRows, list,
+                pendingActions = reads.takeIf { !hanime && initialRows == null }, retryActions = refresh, owner = owner)
         }
     }, artistMenuAction(detail, owner != null, subscription) { login = true }, marks, { item, dismiss ->
         val target = actions?.collectionTarget(item)
@@ -244,10 +263,11 @@ internal fun DetailInteractions(
             }
         }
     })
-    if (login) LoginDialog(video.site, { login = false }) { login = false; revision++; refresh() }
+    if (login) LoginDialog(video.site, { login = false }) { login = false; revision++; if (current()) refresh() }
     picker?.let { shelf ->
         CollectionPicker(api, video, shelf, actions ?: Actions(), onVideo, onFollowChanged = marks::confirm) {
             picker = null
+            if (!hanime) buttons = api.cachedButtons(video, owner)
             refresh()
         }
     }
@@ -276,6 +296,7 @@ internal fun HanimeRatingButtons(
 internal fun DetailMembershipButtons(
     site: Site, state: Actions?, localActions: @Composable () -> Unit,
     pending: DetailMutation? = null, busy: Boolean = pending != null,
+    favorite: Boolean? = state?.favorite,
     toggle: (Boolean) -> Unit, playlist: () -> Unit,
 ) {
     val hanime = site == Site.HANIME
@@ -284,17 +305,17 @@ internal fun DetailMembershipButtons(
             state.playlists.isNotEmpty(), enabled = !busy, click = playlist)
     }
     if (hanime) playlistButton()
-    if (state != null) {
+    if (favorite != null) {
         val icon = when {
-            hanime -> if (state.favorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder
-            else -> if (state.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder
+            hanime -> if (favorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder
+            else -> if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder
         }
         val label = when {
-            hanime -> if (state.favorite) R.string.detail_action_saved else R.string.account_saved
-            else -> if (state.favorite) R.string.detail_action_favorited else R.string.account_favorites
+            hanime -> if (favorite) R.string.detail_action_saved else R.string.account_saved
+            else -> if (favorite) R.string.detail_action_favorited else R.string.account_favorites
         }
-        ActionChip(icon, label, state.favorite, enabled = !busy, loading = pending == DetailMutation.Membership) {
-            toggle(state.favorite)
+        ActionChip(icon, label, favorite, enabled = !busy, loading = pending == DetailMutation.Membership) {
+            toggle(favorite)
         }
     }
     localActions()

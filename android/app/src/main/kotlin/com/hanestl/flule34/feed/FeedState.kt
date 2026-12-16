@@ -150,9 +150,11 @@ internal class FeedState(private val home: HomeChannels = HomeChannels()) : View
     // Keep filter drafts with this owner, not in the navigation shared across sign-ins.
     private var channelFilters by mutableStateOf(emptyMap<Int, Filters>())
     private var defaultFilters by mutableStateOf(Filters())
+    fun filtersFor(page: Int) = channelFilters[page] ?: defaultFilters
+    fun updateFilters(page: Int, value: Filters) { channelFilters = channelFilters + (page to value) }
     var filters: Filters
-        get() = channelFilters[index] ?: defaultFilters
-        set(value) { channelFilters = channelFilters + (index to value) }
+        get() = filtersFor(index)
+        set(value) = updateFilters(index, value)
     private var lastDefaultOrientation: ContentOrientation? = null
 
     fun syncHomeOrientation(orientation: ContentOrientation) {

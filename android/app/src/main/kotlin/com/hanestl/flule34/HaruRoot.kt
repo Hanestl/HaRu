@@ -2,7 +2,6 @@ package com.hanestl.flule34
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.core.content.edit
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -295,16 +294,6 @@ internal fun HaruRoot(
                 composable("translation-catalog") { page ->
                     Section(R.string.translate_catalog, { nav.closeSettingsPage(page) }) {
                         com.hanestl.flule34.translate.TranslationCatalogScreen()
-                    }
-                }
-                composable("app-settings") { page ->
-                    val settings = app.prefs
-                    Section(R.string.haru_app_settings, {
-                        nav.closeSettingsPage(page)
-                    }) {
-                        AppSettingsScreen(values, selectChannel = { channel ->
-                            if (nav.currentBackStackEntry === page) settings.edit { putString("updateChannel", channel) }
-                        }) { nav.openSettingsChild(page, "diagnostics") }
                     }
                 }
                 composable("diagnostics") { page ->

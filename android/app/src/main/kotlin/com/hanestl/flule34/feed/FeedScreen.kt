@@ -5,11 +5,11 @@ package com.hanestl.flule34.feed
 import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.staggeredgrid.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -26,7 +26,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -48,7 +47,6 @@ import com.hanestl.flule34.network.LoadIssue
 import androidx.compose.material.icons.outlined.Brush
 import com.hanestl.flule34.translate.TranslatedText
 import com.hanestl.flule34.translate.matchingTitles
-import kotlin.math.abs
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 
@@ -126,7 +124,7 @@ fun FeedScreen(
                 state.commitSearch(target.query)
             }
         }
-        var sheet by remember { mutableStateOf(false) }
+        var sheet by remember(state.index) { mutableStateOf(false) }
         var verify by remember { mutableStateOf(false) }
         val focus = LocalFocusManager.current
         val scope = rememberCoroutineScope()
@@ -152,30 +150,55 @@ fun FeedScreen(
             }
         }
         val back = rememberFeedBack(state, onExit)
+        val columns = LayoutColumns.VIDEO.read(prefs)
+        val hidden = prefs.getBoolean("blurThumbnails", false)
+        val preview = prefs.getBoolean("preview", true)
+        val prefetch = prefs.getBoolean("prefetch", true)
+        val results: @Composable (Listing, Timeline) -> Unit = { request, page ->
+            val category = request.channel
+            key(page) {
+                VideoTimeline(app, state, site, channels, request, page, onVideo,
+                    columns = columns,
+                    hidden = hidden,
+                    preview = preview,
+                    prefetch = prefetch,
+                    onVerify = { verify = true },
+                    emptyMessage = when {
+                        searching -> R.string.feed_search_empty
+                        item?.kind == "channel" -> R.string.feed_collection_empty
+                        item != null -> R.string.feed_collection_filtered_empty
+                        category == null -> R.string.feed_empty
+                        category.following && site == Site.HANIME -> R.string.feed_han_following_empty
+                        category.following -> R.string.feed_rule_following_empty
+                        site == Site.HANIME -> R.string.feed_channel_empty
+                        else -> R.string.feed_empty
+                    })
+            }
+        }
         Column(Modifier.fillMaxSize()) {
             if (discovering && state.ranking == RankingRoute.Menu) {
                 RankingsPage(state, back)
                 return@Column
             }
             if (channel != null) {
-                HomeHeader(state, site, channels) { sheet = true }
-            } else {
-                val openTag = rememberLocalTagAction(state, site, ::submit) { app.api.suggestions(it, "tag") }
-                SearchHeader(state, site, filters, back, { sheet = true }, ::submit) { draft ->
-                    SearchAutocomplete(app, state, site, draft, ::submit, { verify = true }, onVideo, openTag)
+                HomeChannelPager(state, site, channels, openFilters = { sheet = true }) { request ->
+                    if (request.channel?.following == true && user.isNullOrBlank()) {
+                        FollowingSignedOut(site) { revision++ }
+                    } else {
+                        results(request, remember(request) { state.timeline(request) })
+                    }
                 }
+                return@Column
             }
-            val onlyQuickFilters = channel != null && site == Site.R34 && filters.entities.isEmpty() &&
-                filters.fields.keys.all { it in quickFilterKeys }
+            val openTag = rememberLocalTagAction(state, site, ::submit) { app.api.suggestions(it, "tag") }
+            SearchHeader(state, site, filters, back, { sheet = true }, ::submit) { draft ->
+                SearchAutocomplete(app, state, site, draft, ::submit, { verify = true }, onVideo, openTag)
+            }
             if (state.hasCollectionConditions) {
                 CollectionConditions(state)
-            } else if (filters.count > 0 && !onlyQuickFilters && !discovering && item?.kind != "channel") {
+            } else if (filters.count > 0 && !discovering && item?.kind != "channel") {
                 ActiveFilters(filters) {
-                    when {
-                        item != null -> state.collectionFilters = it
-                        searching -> state.applySearchFilters(it)
-                        else -> state.filters = it
-                    }
+                    if (item != null) state.collectionFilters = it else state.applySearchFilters(it)
                 }
             }
             if (searching) SearchScopes(state, site)
@@ -185,30 +208,11 @@ fun FeedScreen(
                     loadHistory = app.store::searchHistory, delete = app.store::deleteSearch, clear = app.store::clearSearchHistory,
                     popular = { app.api.directory("tag") })
                 searching && state.scope !in listOf("", "video") -> SearchSuggestions(state, { verify = true }, app.api::suggestions)
-                channel?.following == true && user.isNullOrBlank() ->
-                    FollowingSignedOut(site, Modifier.homeChannelSwipes(state, site, channels.size)) { revision++ }
                 else -> {
                     if (searching && site == Site.R34 && state.query.length >= 2 && state.scope.isBlank()) {
                         SearchSuggestions(state, { verify = true }, app.api::suggestions)
                     }
-                    key(timeline) {
-                        VideoTimeline(app, state, site, channels, listing, timeline, onVideo,
-                            columns = LayoutColumns.VIDEO.read(prefs),
-                            hidden = prefs.getBoolean("blurThumbnails", false),
-                            preview = prefs.getBoolean("preview", true),
-                            prefetch = prefs.getBoolean("prefetch", true),
-                            onVerify = { verify = true },
-                            emptyMessage = when {
-                                searching -> R.string.feed_search_empty
-                                item?.kind == "channel" -> R.string.feed_collection_empty
-                                item != null -> R.string.feed_collection_filtered_empty
-                                channel == null -> R.string.feed_empty
-                                channel.following && site == Site.HANIME -> R.string.feed_han_following_empty
-                                channel.following -> R.string.feed_rule_following_empty
-                                site == Site.HANIME -> R.string.feed_channel_empty
-                                else -> R.string.feed_empty
-                            })
-                    }
+                    results(listing, timeline)
                 }
             }
         }
@@ -237,30 +241,34 @@ internal fun homeChannels(site: Site): List<Channel> {
     )
 }
 
-internal fun Modifier.homeChannelSwipes(state: FeedState, site: Site, count: Int) = pointerInput(state, site, count) {
-    val threshold = 56.dp.toPx()
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
-        val start = state.index
-        var horizontal = false
-        while (true) {
-            val change = awaitPointerEvent().changes.singleOrNull() ?: return@awaitEachGesture
-            if (change.id != down.id || change.isConsumed) return@awaitEachGesture
-            val delta = change.position - down.position
-            // Leave vertical starts to the grid and pull-to-refresh, even if the finger drifts later.
-            if (!horizontal) {
-                if (!change.pressed) return@awaitEachGesture
-                if (delta.getDistance() < viewConfiguration.touchSlop) continue
-                if (abs(delta.x) < abs(delta.y) * 1.5f) return@awaitEachGesture
-                horizontal = true
-            }
-            change.consume()
-            if (!change.pressed) {
-                if (abs(delta.x) >= threshold && abs(delta.x) >= abs(delta.y) * 1.5f) {
-                    val next = start + if (delta.x < 0) 1 else -1
-                    if (state.index == start && next in 0 until count) state.selectChannel(site, next)
-                }
-                return@awaitEachGesture
+@Composable
+internal fun HomeChannelPager(
+    state: FeedState, site: Site, channels: List<Channel>, openFilters: () -> Unit,
+    content: @Composable (Listing) -> Unit,
+) {
+    // Restore the committed channel, never an intermediate offset from a previous owner or search.
+    val pager = remember(state, site, channels.size) { PagerState(currentPage = state.index) { channels.size } }
+    val scope = rememberCoroutineScope()
+    var animation by remember(pager) { mutableStateOf<Job?>(null) }
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage }.collect { state.selectChannel(site, it) }
+    }
+    Column(Modifier.fillMaxSize()) {
+        HomeHeader(state, site, channels, chooseChannel = { page ->
+            animation?.cancel()
+            animation = scope.launch { pager.animateScrollToPage(page) }
+        }, openFilters = openFilters)
+        HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
+            // Two pages can be visible simultaneously. Never bind either to the other page’s filters.
+            val channel = channels[page]
+            val filters = if (channel.following) Filters() else state.filtersFor(page)
+            val update: (Filters) -> Unit = { state.updateFilters(page, it) }
+            Column(Modifier.fillMaxSize()) {
+                if (site == Site.R34 && !channel.following) HomeRanges(filters, update)
+                val onlyQuick = site == Site.R34 && filters.entities.isEmpty() &&
+                    filters.fields.keys.all { it in quickFilterKeys }
+                if (filters.count > 0 && !onlyQuick) ActiveFilters(filters, update)
+                content(Listing(site, channel, "", filters, ""))
             }
         }
     }
@@ -290,9 +298,11 @@ internal fun FollowingSignedOut(site: Site, modifier: Modifier = Modifier, onLog
 }
 
 @Composable
-internal fun HomeHeader(state: FeedState, site: Site, channels: List<Channel>, openFilters: () -> Unit) {
+internal fun HomeHeader(
+    state: FeedState, site: Site, channels: List<Channel>,
+    chooseChannel: (Int) -> Unit = { state.selectChannel(site, it) }, openFilters: () -> Unit,
+) {
     val channel = channels[state.index]
-    val filters = state.filters
     var menu by remember(site, state.index) { mutableStateOf(false) }
     val discover = stringResource(R.string.feed_discover)
     val filter = stringResource(R.string.feed_filter)
@@ -317,12 +327,7 @@ internal fun HomeHeader(state: FeedState, site: Site, channels: List<Channel>, o
                 leadingIcon = { Icon(Icons.Default.Tune, null) }, onClick = { menu = false; openFilters() })
         }
     }
-    ChannelTabs(channels.map { it.title }, state.index, home = site, scroll = state.channelScroll) {
-        state.selectChannel(site, it)
-    }
-    if (site == Site.R34 && !channel.following) {
-        HomeRanges(filters) { state.filters = it }
-    }
+    ChannelTabs(channels.map { it.title }, state.index, home = site, scroll = state.channelScroll, choose = chooseChannel)
 }
 
 @Composable
@@ -512,7 +517,7 @@ internal fun VideoTimeline(
     var target by remember { mutableStateOf<Video?>(null) }
     val hanHome = site == Site.HANIME && channel != null && !channel.following && listing.filters.count == 0
     // Cached rows can render immediately; defer all channel network work together.
-    val pending = channel != null && state.channelPending
+    val pending = channel != null && (state.channelPending || channels.getOrNull(state.index) != channel)
     LaunchedEffect(hanHome, pending) {
         if (!pending && hanHome && state.seeds.isEmpty()) {
             val sections = runCatching { app.api.homeSections() }.getOrNull() ?: return@LaunchedEffect
@@ -565,8 +570,7 @@ internal fun VideoTimeline(
             }
         }
     }
-    val swipe = if (channel != null) Modifier.homeChannelSwipes(state, site, channels.size) else Modifier
-    PullToRefreshBox(timeline.refresh, { timeline.request(true) }, swipe.fillMaxSize()) {
+    PullToRefreshBox(timeline.refresh, { timeline.request(true) }, Modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val viewportHeight = (maxHeight - 8.dp).coerceAtLeast(0.dp)
             LazyVerticalStaggeredGrid(StaggeredGridCells.Fixed(columns), Modifier.fillMaxSize(), state = grid,

@@ -2,7 +2,6 @@ package com.hanestl.flule34.account
 
 import com.hanestl.flule34.*
 import com.hanestl.flule34.network.isChallenge
-import android.webkit.CookieManager
 import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -123,53 +122,6 @@ internal fun passwordChangeError(length: Int, matching: Boolean): Int = when {
     else -> 0
 }
 
-// A public video page may omit the membership control. Keep account evidence out of
-// the shared Detail model, across the separate AccountApi instances used by each screen.
-internal class R34Favorites {
-    private var owner: String? = null
-    private val known = mutableMapOf<String, Boolean>()
-    private var revision = 0L
-    private var sessionStart = 0L
-
-    @Synchronized fun session(user: String?): Long {
-        if (user != owner) {
-            known.clear()
-            owner = user
-            sessionStart = ++revision
-        }
-        return revision
-    }
-
-    @Synchronized fun listed(user: String, before: Long, videos: List<Video>) {
-        if (owner != user) requireLogin()
-        // Never restore a removal from a page request started before the write.
-        if (before != revision) rejected()
-        for (video in videos) known[video.id] = true
-    }
-
-    @Synchronized fun resolve(user: String?, id: String, parsed: Actions): Actions {
-        if (user == null || user != owner) return parsed
-        val favorite = known[id] ?: return parsed
-        return parsed.copy(favorite = favorite)
-    }
-
-    suspend fun change(user: String, id: String, add: Boolean, playlist: String?,
-                       write: suspend (Map<String, String>) -> Unit) {
-        val fields = mutableMapOf("action" to if (add) "add_to_favourites" else "delete_from_favourites",
-            "video_id" to id, "fav_type" to if (playlist == null) "0" else "10",
-            "playlist_id" to (playlist ?: "0"))
-        if (playlist != null) fields["album_id"] = ""
-        val before = session(user)
-        write(fields)
-        if (playlist != null) return
-        synchronized(this) {
-            if (user != owner || before < sessionStart) requireLogin()
-            known[id] = add
-            revision++
-        }
-    }
-}
-
 private val r34Favorites = R34Favorites()
 
 internal class AccountApi(private val app: HaruApp, val site: Site) {
@@ -198,6 +150,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site) {
         path: String, fields: Map<String, String>? = null, ajax: Boolean = false,
         playlistToken: String? = null, deleteToken: String? = null, allowEnd: Boolean = false,
         referrer: String = site.base + "/", photo: MultipartBody? = null,
+        clearUserOnExpiry: Boolean = true,
     ): String = withContext(Dispatchers.IO) {
         var url = origin.resolve(path) ?: rejected()
         var data = fields
@@ -223,14 +176,16 @@ internal class AccountApi(private val app: HaruApp, val site: Site) {
                 if (response.isRedirect) {
                     url = url.resolve(response.header("Location") ?: rejected()) ?: rejected()
                     if (url.encodedPath.trimEnd('/') == "/login") {
-                        rememberUser(null)
+                        // Only the selected origin can confirm that its session expired.
+                        if (url.scheme != origin.scheme || url.host != origin.host || url.port != origin.port) rejected()
+                        if (clearUserOnExpiry) rememberUser(null)
                         requireLogin()
                     }
                     if (data != null && response.code in listOf(307, 308)) rejected()
                     data = null
                 } else {
                     if (response.code == 401 || response.code == 419) {
-                        rememberUser(null)
+                        if (clearUserOnExpiry) rememberUser(null)
                         requireLogin()
                     }
                     if (response.code == 404 && allowEnd) return@withContext ""
@@ -257,11 +212,6 @@ internal class AccountApi(private val app: HaruApp, val site: Site) {
 
     private suspend fun document(path: String): Document = withContext(Dispatchers.IO) {
         Jsoup.parse(request(path), site.base)
-    }
-
-    suspend fun canUseNativeLogin(): Boolean = !hanime || withContext(Dispatchers.IO) {
-        // Only probe the form here; fetch a fresh, session-bound token when actually submitting.
-        canUseHanimeForm { document("/login") }
     }
 
     suspend fun login(email: String, password: String) = withContext(Dispatchers.IO) {
@@ -298,15 +248,14 @@ internal class AccountApi(private val app: HaruApp, val site: Site) {
     }
 
     suspend fun logout() = withContext(Dispatchers.IO) {
-        try {
-            request(if (hanime) "/logout" else "/logout/")
-        } catch (e: AccountError) {
-            if (e.label != R.string.account_required) throw e
+        val owner = app.prefs.getString(accountKey, null)
+        logoutSite(site, { path -> request(path, clearUserOnExpiry = false) }) {
+            if (owner != app.prefs.getString(accountKey, null)) rejected()
+            // Forgetting the user disposes the profile screen and cancels its task. Do it last.
+            clearSiteCookies(origin)
+            rememberUser(null)
+            if (owner == null) app.api.clearCache(site)
         }
-        CookieManager.getInstance().flush()
-        if (profile() != null) rejected()
-        clearSiteCookies(origin)
-        app.api.clearCache(site)
     }
 
     suspend fun page(shelf: Shelf, number: Int, item: CollectionItem? = null, sort: String = "latest"): Page =
@@ -322,7 +271,8 @@ internal class AccountApi(private val app: HaruApp, val site: Site) {
             val revision = if (favorites) r34Favorites.session(uid) else null
             val html = request(path, allowEnd = number > 1)
             if (uid != user) requireLogin()
-            val doc = Jsoup.parse(html, site.base)
+            val base = if (item == null && shelf == Shelf.FOLLOWING) site.base + path else site.base
+            val doc = Jsoup.parse(html, base)
             when {
                 item == null && shelf == Shelf.PLAYLISTS -> Page(AccountParser.playlists(site, doc))
                 item == null && shelf == Shelf.FOLLOWING -> Page(AccountParser.subscriptions(site, doc))
@@ -340,14 +290,20 @@ internal class AccountApi(private val app: HaruApp, val site: Site) {
             }
         }
 
-    suspend fun actions(video: Video): Actions = withContext(Dispatchers.IO) {
-        val uid = app.prefs.getString(accountKey, null)
-        if (!hanime) r34Favorites.session(uid)
-        val doc = document(video.url)
-        val parsed = AccountParser.actions(site, doc)
-        if (hanime) return@withContext parsed
-        if (app.prefs.getString(accountKey, null) != uid) requireLogin()
-        r34Favorites.resolve(uid, video.id, parsed).copy(comments = AccountParser.comments(site, doc))
+    fun cachedButtons(video: Video, owner: String?): R34Buttons {
+        if (hanime || video.site != site || app.prefs.getString(accountKey, null) != owner) return R34Buttons()
+        return r34Favorites.cached(owner, video.id)
+    }
+
+    suspend fun actions(video: Video): Actions {
+        if (video.site != site) rejected()
+        if (hanime) return withContext(Dispatchers.IO) { AccountParser.actions(site, document(video.url)) }
+        return r34Favorites.load(video.id, { app.prefs.getString(accountKey, null) }) {
+            withContext(Dispatchers.IO) {
+                val doc = document(video.url)
+                AccountParser.actions(site, doc).copy(comments = AccountParser.comments(site, doc))
+            }
+        }
     }
 
     suspend fun comments(video: Video, parent: String? = null): List<Comment> = withContext(Dispatchers.IO) {

@@ -309,7 +309,7 @@ private fun ShelfResults(
         if (refill && !tasks.busy && tasks.error == 0) tasks.launchRead { pages.refillSubscriptions() }
     }
     val firstLoad = (feedFilter != null || hanimeDirectory || ruleDirectory || subscriptionDirectory) && page.empty &&
-        (number == 0 || tasks.busy || tasks.error != 0 || refill)
+        (number == 0 || tasks.refreshing || tasks.error != 0 || refill)
     if (firstLoad && (tasks.busy || tasks.error == 0)) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(Modifier.testTag("shelf-loading"))
@@ -351,7 +351,7 @@ private fun ShelfResults(
     // Keep the artist grid in place during a refresh, including a failed read.
     val keepArtists = hanimeArtists && page.items.isNotEmpty() &&
         (tasks.refreshing || (tasks.error == R.string.account_failure && tasks.canRetryRead))
-    if (!keepArtists && !(tasks.busy && !page.empty)) {
+    if (!keepArtists && !(tasks.busy && number > 0)) {
         tasks.Status(api.site) { tasks.launchRead(pages.pageRead(1, feedFilter)) }
     }
     val footer: @Composable () -> Unit = {
@@ -371,7 +371,7 @@ private fun ShelfResults(
     }, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             if (hanimeArtists) {
-                HanimeArtists(page.items, LayoutColumns.SUBSCRIPTIONS.read(app().prefs), open)
+                HanimeArtists(pages, tasks, LayoutColumns.SUBSCRIPTIONS.read(app().prefs), open, active)
             } else if (shelf == Shelf.FOLLOWING && child == null && page.empty && end && tasks.error == 0) {
                 TopLazyColumn(Modifier.fillMaxSize()) {
                     item {
@@ -382,7 +382,7 @@ private fun ShelfResults(
                 }
             } else if (shelf == Shelf.FOLLOWING && child == null) {
                 SubscriptionBrowser(pages, tasks, LayoutColumns.SUBSCRIPTIONS.read(app().prefs), open,
-                    { deletion = it }, footer, api.activityCache, active) {
+                    { deletion = it }, api.activityCache, active) {
                     api.page(Shelf.FOLLOWING, 1, it).videos
                 }
             } else if (hanimeDirectory && page.empty && tasks.error == 0) {
@@ -403,7 +403,7 @@ private fun ShelfResults(
                         edit = { item -> tasks.launchTask { editor = item to api.editData(item) } },
                         delete = { deletion = it })
                 }
-            } else if (page.empty && end && number > 0 && !tasks.busy && tasks.error == 0) {
+            } else if (page.empty && end && number > 0 && tasks.error == 0) {
                 ShelfMessage(emptyVideoLabel(api.site, shelf), showIcon = !queuePlayback)
             } else if (filter.active && page.videos.isNotEmpty() && videos.isEmpty()) {
                 val scanning = queuePlayback && localFilter.shouldLoadMore(extraPages, end)

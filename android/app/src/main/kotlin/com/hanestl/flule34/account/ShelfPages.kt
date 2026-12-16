@@ -1,6 +1,7 @@
 package com.hanestl.flule34.account
 
 import androidx.compose.runtime.*
+import com.hanestl.flule34.R
 import com.hanestl.flule34.Site
 
 internal class ShelfPages(
@@ -9,7 +10,41 @@ internal class ShelfPages(
 ) {
     private var entry = cacheKey?.let(cache::lookup)
 
-    fun needsRead(): Boolean = number == 0 || cacheKey != null && cache.lookup(cacheKey) !== entry
+    fun needsRead(): Boolean {
+        if (number == 0) return true
+        val key = cacheKey ?: return false
+        val current = cache.lookup(key) ?: return true
+        return current !== entry || !cache.fresh(current)
+    }
+
+    private fun publish(refresh: Boolean) {
+        val key = cacheKey ?: return
+        entry = cache.publish(key, entry ?: return, content, number, end, refresh)
+    }
+
+    // Rebuild the visible range separately. Replacing page one alone would drop the
+    // scroll anchor and invalidate the next offset when the remote order changes.
+    suspend fun revalidate() {
+        val key = checkNotNull(cacheKey)
+        val token = cache.begin(key)
+        entry = token
+        val updated = ShelfPages(playlistSite, fetch = fetch)
+        try {
+            do {
+                updated.load(updated.number + 1)
+                if (!cache.isCurrent(key, token)) return
+            } while (!updated.end && updated.number < number)
+        } catch (e: java.io.IOException) {
+            if (e is AccountError && e.label != R.string.account_failure) throw e
+            return // Keep the last complete range and retry on the next visit.
+        }
+        val next = cache.publish(key, token, updated.content, updated.number, updated.end, refresh = true) ?: return
+        entry = next
+        content = next.content
+        number = next.number
+        end = next.end
+        removedPath = null
+    }
 
     // Keep the sorted grid stable while a subscription detail replaces the directory UI.
     val subscriptionStamps by lazy { mutableStateMapOf<String, SubscriptionStamp>() }
@@ -109,7 +144,7 @@ internal class ShelfPages(
             content = Page(items = items.values.toList())
             number = last
             end = true
-            entry?.let { cache.publish(it, content, number, end) }
+            publish(refresh = true)
             return
         }
         val batch = fetch(n)
@@ -119,7 +154,7 @@ internal class ShelfPages(
         end = merged == previous
         content = merged
         number = n
-        entry?.let { cache.publish(it, content, number, end) }
+        publish(refresh = n == 1)
     }
 }
 
@@ -130,7 +165,10 @@ internal fun rememberShelfPages(tasks: Tasks, initialFilter: PlaylistFilter? = n
     val latestFetch by rememberUpdatedState(fetch)
     val pages = remember(playlistSite, cacheKey) { ShelfPages(playlistSite, cacheKey) { latestFetch(it) } }
     LaunchedEffect(pages, active) {
-        if (active && pages.needsRead()) tasks.launchRead(pages.pageRead(1, initialFilter))
+        if (active && pages.needsRead()) {
+            if (pages.number > 0) tasks.launchRead { pages.revalidate() }
+            else tasks.launchRead(pages.pageRead(1, initialFilter))
+        }
     }
     return pages
 }

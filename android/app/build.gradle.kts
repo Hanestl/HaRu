@@ -33,8 +33,8 @@ android {
         minSdk = 24
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         targetSdk = 37
-        versionCode = 20054
-        versionName = "2.7.2"
+        versionCode = 20055
+        versionName = "2.7.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // The in-app language picker must work offline, even after an App Bundle install.

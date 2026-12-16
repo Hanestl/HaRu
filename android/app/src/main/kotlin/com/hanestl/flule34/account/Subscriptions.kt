@@ -4,10 +4,11 @@ import com.hanestl.flule34.*
 import com.hanestl.flule34.R
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -31,6 +32,31 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+
+@Composable
+private fun rememberSubscriptionGridState(
+    pages: ShelfPages, tasks: Tasks, active: Boolean, count: Int, columns: Int,
+): LazyGridState {
+    val state = rememberLazyGridState()
+    val ready = active && pages.number > 0 && !pages.end && !pages.needsSubscriptionRefill && !tasks.busy && tasks.error == 0
+    LaunchedEffect(state, pages, ready, pages.number, count, columns) {
+        if (!ready) return@LaunchedEffect
+        snapshotFlow {
+            val layout = state.layoutInfo
+            // Wait for this page to be measured: header, authors, full-width footer.
+            val last = layout.visibleItemsInfo.lastOrNull()?.index
+            layout.totalItemsCount == count + 2 && last != null && last >= count - 2 * columns
+        }.first { it }
+        pages.requestNext(tasks)
+    }
+    return state
+}
+
+@Composable
+private fun SubscriptionProgress(tasks: Tasks) {
+    if (tasks.busy && !tasks.refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
+}
 
 internal fun visibleHanimeArtists(items: List<CollectionItem>, query: String, byName: Boolean): List<CollectionItem> {
     val term = query.trim().lowercase()
@@ -39,16 +65,18 @@ internal fun visibleHanimeArtists(items: List<CollectionItem>, query: String, by
 }
 
 @Composable
-internal fun HanimeArtists(items: List<CollectionItem>, columns: Int, open: (CollectionItem) -> Unit) {
+internal fun HanimeArtists(pages: ShelfPages, tasks: Tasks, columns: Int, open: (CollectionItem) -> Unit, active: Boolean) {
+    val items = pages.content.items
     var query by rememberSaveable { mutableStateOf("") }
     var byName by rememberSaveable { mutableStateOf(false) }
     val artists = remember(items, query, byName) { visibleHanimeArtists(items, query, byName) }
+    val state = rememberSubscriptionGridState(pages, tasks, active, artists.size, columns)
     val compact = columns == 2
     val margin = if (compact) 7.dp else 12.dp
     val focus = LocalFocusManager.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val emptyHeight = (maxHeight - 64.dp).coerceAtLeast(0.dp)
-        TopLazyGrid(GridCells.Fixed(if (compact) 2 else 1), Modifier.fillMaxSize(),
+        TopLazyGrid(GridCells.Fixed(if (compact) 2 else 1), Modifier.fillMaxSize(), state = state,
             contentPadding = PaddingValues(start = margin, end = margin, bottom = if (artists.isEmpty()) 0.dp else 24.dp)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 var expanded by remember { mutableStateOf(false) }
@@ -71,11 +99,6 @@ internal fun HanimeArtists(items: List<CollectionItem>, columns: Int, open: (Col
                     }
                 }
             }
-            if (artists.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                Box(Modifier.fillMaxWidth().heightIn(min = emptyHeight), contentAlignment = Alignment.Center) {
-                    Text(stringResource(R.string.libscope_no_artists), textAlign = TextAlign.Center)
-                }
-            }
             items(artists, key = { it.id }) { artist ->
                 val cell = if (compact) Modifier.aspectRatio(2.2f).padding(5.dp) else Modifier.padding(bottom = 8.dp)
                 Card(onClick = { open(artist) }, modifier = cell.fillMaxWidth()) {
@@ -84,6 +107,18 @@ internal fun HanimeArtists(items: List<CollectionItem>, columns: Int, open: (Col
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         SiteAvatar(Site.HANIME, artist.image, if (compact) 38 else 44, Icons.Outlined.PersonOutline)
                         Text(artist.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                SubscriptionProgress(tasks)
+                if (tasks.error == R.string.account_failure && tasks.canRetryRead) {
+                    TextButton({ tasks.retryOr { pages.requestNext(tasks) } }, Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.account_retry))
+                    }
+                } else if (artists.isEmpty() && pages.end) {
+                    Box(Modifier.fillMaxWidth().heightIn(min = emptyHeight), contentAlignment = Alignment.Center) {
+                        Text(stringResource(R.string.libscope_no_artists), textAlign = TextAlign.Center)
                     }
                 }
             }
@@ -98,7 +133,7 @@ private enum class SubscriptionOrder(val label: Int) {
 @Composable
 internal fun SubscriptionBrowser(
     pages: ShelfPages, tasks: Tasks, columns: Int, open: (CollectionItem) -> Unit,
-    unfollow: (CollectionItem) -> Unit, footer: @Composable () -> Unit,
+    unfollow: (CollectionItem) -> Unit,
     cache: SubscriptionActivityCache? = null, active: Boolean = true,
     recent: suspend (CollectionItem) -> List<Video>,
 ) {
@@ -175,10 +210,11 @@ internal fun SubscriptionBrowser(
         SubscriptionOrder.NAME -> matches.sortedBy { it.name.lowercase() }
         SubscriptionOrder.UPDATED -> matches.sortedByDescending { stamps[it.id]?.published }
     }
+    val state = rememberSubscriptionGridState(pages, tasks, active && !autoLoad, visible.size, columns)
     val focus = LocalFocusManager.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val emptyHeight = (maxHeight - 90.dp).coerceAtLeast(0.dp)
-        SubscriptionGrid(visible, columns, !tasks.busy && !pages.needsSubscriptionRefill, open, unfollow, header = {
+        SubscriptionGrid(visible, columns, !tasks.busy && !pages.needsSubscriptionRefill, open, unfollow, state = state, header = {
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 LibrarySearchField(query, R.string.subscription_search, Modifier.weight(1f)) { query = it }
@@ -214,7 +250,7 @@ internal fun SubscriptionBrowser(
                     Text(stringResource(R.string.libscope_no_artists), textAlign = TextAlign.Center)
                 }
             }
-            if (!autoLoad) footer()
+            SubscriptionProgress(tasks)
         }
     }
 }
@@ -227,12 +263,13 @@ internal fun SubscriptionGrid(
     subscriptions: List<CollectionItem>, columns: Int, enabled: Boolean,
     open: (CollectionItem) -> Unit, unfollow: (CollectionItem) -> Unit,
     header: (@Composable () -> Unit)? = null,
+    state: LazyGridState = rememberLazyGridState(),
     footer: @Composable () -> Unit,
 ) {
     val compact = columns == 2
     val focus = LocalFocusManager.current
     val margin = if (compact) 7.dp else 12.dp
-    TopLazyGrid(GridCells.Fixed(if (compact) 2 else 1), Modifier.fillMaxSize(),
+    TopLazyGrid(GridCells.Fixed(if (compact) 2 else 1), Modifier.fillMaxSize(), state = state,
         contentPadding = PaddingValues(start = margin, end = margin, bottom = 24.dp)) {
         if (header != null) item(span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp - margin).padding(bottom = 2.dp)) { header() }

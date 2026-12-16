@@ -23,13 +23,6 @@ class HanimeLoginTest {
         }
     }
 
-    @Test fun preflightOnlyOffersFieldsForAnOrdinaryLoginForm() = runTest {
-        assertEquals(false, canUseHanimeForm { form("<div class=h-captcha></div>") })
-        assertEquals(false, canUseHanimeForm { throw AccountError(R.string.account_verify) })
-        assertEquals(false, canUseHanimeForm { form(token = "") })
-        assertEquals(true, canUseHanimeForm { form() })
-    }
-
     @Test fun interactiveChallengeNeverSubmitsTheNativeForm() = runTest {
         for (widget in listOf("<div class=h-captcha></div>", "<textarea name=h-captcha-response></textarea>",
             "<div class=cf-turnstile></div>")) {

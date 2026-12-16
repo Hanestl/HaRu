@@ -16,14 +16,6 @@ private fun Document.loginToken(): String? {
     }.ifBlank { null }
 }
 
-internal suspend fun canUseHanimeForm(load: suspend () -> Document): Boolean = try {
-    val page = load()
-    !page.requiresWebVerification() && page.loginToken() != null
-} catch (_: AccountError) {
-    // Official sign-in can display site challenges and errors the native client cannot handle.
-    false
-}
-
 internal suspend fun hanimeLogin(
     document: suspend (String) -> Document,
     submit: suspend (String) -> Document,

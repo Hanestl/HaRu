@@ -44,7 +44,6 @@
     <string name="haru_history">検索履歴を保存</string>
     <string name="haru_blur">動画のサムネイルをぼかす</string>
     <string name="haru_about">HaRuについて</string>
-    <string name="haru_app_settings">アプリ設定</string>
     <string name="haru_update_source">更新元：%1$s</string>
     <string name="haru_channel">更新チャンネル</string>
     <string name="haru_stable">安定版</string>

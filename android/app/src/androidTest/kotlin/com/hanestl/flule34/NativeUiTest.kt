@@ -204,7 +204,7 @@ class NativeUiTest {
         check(app.packageName == "com.hanestl.flule34.nativedebug")
         if (android.os.Build.VERSION.SDK_INT < 29) return
         val fields = ui.onAllNodes(hasSetTextAction()).fetchSemanticsNodes()
-        check(fields.size == (if (name.startsWith("signin-hanime-")) 0 else 2) && fields.all { it.config[SemanticsProperties.EditableText].isEmpty() })
+        check(fields.size == 2 && fields.all { it.config[SemanticsProperties.EditableText].isEmpty() })
         val image = ui.runOnIdle {
             val activity = ui.activity.window.decorView.rootView
             val sheet = android.view.inspector.WindowInspector.getGlobalWindowViews().single {
@@ -1617,15 +1617,13 @@ class NativeUiTest {
                 }
             }
         }
-        awaitNode(hasText(more))
-        ui.onNodeWithText(more).performClick()
         awaitNode(hasText(retry))
+        ui.onNodeWithText(more).assertDoesNotExist()
         ui.onNodeWithText(first.name).assertIsDisplayed()
         ui.onNodeWithText(retry).performClick()
         awaitNode(hasText(second.name))
         ui.onNodeWithText(first.name).assertIsDisplayed()
-        ui.onNodeWithText(more).performClick()
-        ui.waitForIdle()
+        ui.waitUntil(5000) { calls.size == 4 }
         ui.onNodeWithText(more).assertDoesNotExist()
         ui.onNodeWithText(second.name).assertIsDisplayed()
         ui.runOnIdle { check(calls == listOf(1, 2, 2, 3)) { calls.toString() } }
@@ -1703,12 +1701,15 @@ class NativeUiTest {
     @Test fun artistShelfRestoresItsChildAndDirectoryQueryAfterVideo() {
         val artist = CollectionItem("Nova", "Nova", "")
         val video = Video(Site.HANIME, "1", "Offline video", "", author = artist.name)
+        val requests = mutableListOf<String?>()
+        val key = com.hanestl.flule34.account.ShelfKey(Site.HANIME, UUID.randomUUID().toString(), Shelf.FOLLOWING)
         ui.setContent {
             OfflineReviewTheme {
                 val nav = rememberNavController()
                 NavHost(nav, "library", Modifier.fillMaxSize()) {
                     composable("library") {
-                        AccountShelf(accountApi(Site.HANIME), Shelf.FOLLOWING, { nav.navigate("video") }) { item, page, _ ->
+                        AccountShelf(accountApi(Site.HANIME), Shelf.FOLLOWING, { nav.navigate("video") }, cacheKey = key) { item, page, _ ->
+                            if (page == 1) requests.add(item?.id)
                             when {
                                 page > 1 -> Page()
                                 item == null -> Page(items = listOf(artist))
@@ -1736,6 +1737,7 @@ class NativeUiTest {
         ui.onNodeWithContentDescription(app.getString(R.string.account_back)).performClick()
         awaitNode(hasText(artist.name))
         ui.onNode(hasSetTextAction()).assertTextContains("Nov").assertIsNotFocused()
+        ui.runOnIdle { check(requests == listOf(null, artist.id)) { requests.toString() } }
     }
 
     @Test fun hanimeArtistDirectoryShowsOneRetryActionAndKeepsFilteredRowsOnRefreshFailure() {
@@ -1746,6 +1748,7 @@ class NativeUiTest {
             OfflineReviewTheme {
                 AccountShelf(accountApi(Site.HANIME), Shelf.FOLLOWING, {}) { item, page, _ ->
                     check(item == null)
+                    if (page > 1) return@AccountShelf Page()
                     calls.add(page)
                     if (calls.size == 3) refresh.await()
                     if (calls.size != 2) throw java.io.IOException("Offline")
@@ -1819,7 +1822,7 @@ class NativeUiTest {
         awaitNode(hasText("Zulu"))
         ui.onNode(hasSetTextAction()).assertTextContains("  ")
         before("Amber", "Zulu")
-        ui.runOnIdle { check(calls == listOf(1)) }
+        ui.runOnIdle { check(calls == listOf(1, 2)) { calls.toString() } }
     }
 
     @Test fun ruleSubscriptionsDistinguishEmptyDirectoryFromEmptySearch() {
@@ -2180,7 +2183,7 @@ class NativeUiTest {
                             else -> Page()
                         }
                     }
-                    SubscriptionBrowser(pages, tasks, 1, {}, {}, {}) { item ->
+                    SubscriptionBrowser(pages, tasks, 1, {}, {}) { item ->
                         calls += item.id
                         val label = if (item == first) "2 hours ago" else "yesterday"
                         listOf(Video(Site.R34, item.id, item.name, "", publishedLabel = label))
@@ -2224,7 +2227,7 @@ class NativeUiTest {
                 val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                 if (detail.value) Text("Offline detail")
                 else holder.SaveableStateProvider("directory") {
-                    SubscriptionBrowser(pages, tasks, 1, { detail.value = true }, {}, {}) { item ->
+                    SubscriptionBrowser(pages, tasks, 1, { detail.value = true }, {}) { item ->
                         requests.add(item.id)
                         val age = if (item == entries.first()) "yesterday" else "2 hours ago"
                         listOf(Video(Site.R34, item.id, item.name, "", publishedLabel = age))
@@ -2260,7 +2263,7 @@ class NativeUiTest {
                 val pages = rememberShelfPages(tasks) { page ->
                     if (page == 1) Page(items = entries) else Page()
                 }
-                SubscriptionBrowser(pages, tasks, 1, {}, {}, {}) { item ->
+                SubscriptionBrowser(pages, tasks, 1, {}, {}) { item ->
                     requests.add(item.id)
                     if (item != entries.last()) firstBatch.await()
                     else if (requests.count { it == item.id } == 1) {
@@ -2333,7 +2336,7 @@ class NativeUiTest {
                         val pages = rememberShelfPages(tasks) { number ->
                             if (number == 1) Page(items = listOf(older, newer)) else Page()
                         }
-                        SubscriptionBrowser(pages, tasks, 1, {}, {}, {}, cache) { requests++; emptyList() }
+                        SubscriptionBrowser(pages, tasks, 1, {}, {}, cache) { requests++; emptyList() }
                     }
                 }
             }
@@ -2348,7 +2351,7 @@ class NativeUiTest {
         } finally { prefs.edit().clear().commit() }
     }
 
-    @Test fun subscriptionSearchPausesForManualContinuationOnEndlessPages() {
+    @Test fun subscriptionSearchLoadsBeyondFivePagesWithoutManualContinuation() {
         val calls = mutableListOf<Int>()
         val more = app.getString(R.string.account_more)
         ui.setContent {
@@ -2356,18 +2359,18 @@ class NativeUiTest {
                 Column {
                     ShelfContents(accountApi(Site.R34), Shelf.FOLLOWING, null, {}, {}) { number, _ ->
                         calls += number
-                        Page(items = listOf(CollectionItem("$number", "Author $number", "/members/$number/")))
+                        if (number > 7) Page() else
+                            Page(items = listOf(CollectionItem("$number", "Author $number", "/members/$number/")))
                     }
                 }
             }
         }
         awaitNode(hasText("Author 1"))
         ui.onNode(hasSetTextAction()).performTextInput("Author 7")
-        awaitNode(hasText(more))
-        ui.runOnIdle { check(calls == (1..6).toList()) { calls.toString() } }
-        ui.onNodeWithText(more).performClick()
         awaitNode(hasText("Author 7"))
-        ui.runOnIdle { check(calls == (1..7).toList()) }
+        ui.waitUntil(10000) { calls.size >= 8 }
+        ui.onNodeWithText(more).assertDoesNotExist()
+        ui.runOnIdle { check(calls == (1..8).toList()) { calls.toString() } }
     }
 
     @Test fun ruleUnsubscribeNamesTheSelectionAndRequiresExplicitConfirmation() {
@@ -3317,6 +3320,11 @@ class NativeUiTest {
         ui.onNode(licenses).performScrollTo().performClick()
         awaitNode(hasText("MIT License", substring = true) and hasText("jsoup", substring = true))
         ui.onNodeWithContentDescription(app.getString(R.string.haru_go_back)).performClick()
+        ui.onNodeWithText(app.getString(R.string.support_privacy)).assertDoesNotExist()
+        ui.onNodeWithContentDescription(app.getString(R.string.haru_go_back)).performClick()
+        val data = hasText(app.getString(R.string.hub_privacy)) and hasClickAction()
+        awaitNode(data)
+        ui.onNode(data).performScrollTo().performClick()
         val privacy = hasText(app.getString(R.string.support_privacy)) and hasClickAction()
         awaitNode(privacy)
         ui.onNode(privacy).performScrollTo().performClick()
@@ -3522,7 +3530,7 @@ class NativeUiTest {
             ui.onNode(action).performScrollTo().performClick()
             awaitNode(sheet)
             ui.onNode(sheet).assertIsDisplayed()
-            ui.onAllNodes(hasSetTextAction() and hasAnyAncestor(sheet)).assertCountEquals(if (site == Site.HANIME) 0 else 2)
+            ui.onAllNodes(hasSetTextAction() and hasAnyAncestor(sheet)).assertCountEquals(2)
             ui.onNodeWithTag("signin-${other.name}").assertDoesNotExist()
             ui.onNodeWithText(app.getString(R.string.haru_share)).assertDoesNotExist()
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
@@ -3742,7 +3750,7 @@ class NativeUiTest {
             captureOfflineReview("home-following-${target.name.lowercase()}")
             ui.onNodeWithText(app.getString(R.string.account_login)).performClick()
             awaitNode(hasTestTag("signin-${target.name}"))
-            ui.onAllNodes(hasSetTextAction()).assertCountEquals(if (target == Site.HANIME) 0 else 2)
+            ui.onAllNodes(hasSetTextAction()).assertCountEquals(2)
             ui.runOnIdle { owner.value = target.searchOwner("42") }
             ui.onNodeWithText("Offline subscriptions").assertIsDisplayed()
             following.assertIsSelected()
@@ -3800,7 +3808,6 @@ class NativeUiTest {
                 rating = 92, ratingVotes = 50, publishedLabel = "2025-01-01")
         }
         val state = FeedState().apply { seeds = mapOf("offline" to samples) }
-        val timeline = Timeline().apply { videos = samples; next = 2; more = false }
         var opened: Video? = null
         val activeTab = if (site == Site.R34) "rule34video" else "hanime"
         val destinations = mutableListOf<String>()
@@ -3810,10 +3817,12 @@ class NativeUiTest {
                 val channels = com.hanestl.flule34.feed.homeChannels(site)
                 Column(Modifier.fillMaxSize()) {
                     Column(Modifier.weight(1f).fillMaxWidth()) {
-                        com.hanestl.flule34.feed.HomeHeader(state, site, channels) {}
-                        VideoTimeline(app, state, site, channels, Listing(site, channels[state.index], "", state.filters, ""),
-                            timeline, { opened = it }, columns, hidden = false, preview = false, prefetch = false,
-                            onVerify = { error("Unexpected verification") }, fetch = { error("Unexpected network load") })
+                        com.hanestl.flule34.feed.HomeChannelPager(state, site, channels, openFilters = {}) { listing ->
+                            val timeline = state.timeline(listing).apply { videos = samples; next = 2; more = false }
+                            VideoTimeline(app, state, site, channels, listing,
+                                timeline, { opened = it }, columns, hidden = false, preview = false, prefetch = false,
+                                onVerify = { error("Unexpected verification") }, fetch = { error("Unexpected network load") })
+                        }
                     }
                     HaruBottomBar(activeTab, tabs) { destinations.add(it) }
                 }
@@ -5534,7 +5543,7 @@ class NativeUiTest {
             val sheet = hasTestTag("signin-${first.name}")
             awaitNode(sheet)
             ui.onNodeWithTag("signin-${other.name}").assertDoesNotExist()
-            ui.onAllNodes(hasSetTextAction()).assertCountEquals(if (first == Site.HANIME) 0 else 2)
+            ui.onAllNodes(hasSetTextAction()).assertCountEquals(2)
             ui.runOnIdle { accounts.value = mapOf("account_${first.name}_id" to "42") }
             ui.waitUntil(5000) { ui.onAllNodes(sheet).fetchSemanticsNodes().isEmpty() }
             // The signed-out card was disposed. Replaying its detached Clickable is not a user tap.
@@ -5609,7 +5618,7 @@ class NativeUiTest {
                 val sheet = hasTestTag("signin-${site.name}")
                 awaitNode(sheet)
                 ui.onNode(sheet).assertIsDisplayed()
-                ui.onAllNodes(hasSetTextAction() and hasAnyAncestor(sheet)).assertCountEquals(if (site == Site.HANIME) 0 else 2)
+                ui.onAllNodes(hasSetTextAction() and hasAnyAncestor(sheet)).assertCountEquals(2)
                 val title = if (site == Site.HANIME) R.string.signin_form_hanime_title else R.string.signin_form_r34_title
                 ui.onNode(hasText(app.getString(title)) and hasAnyAncestor(sheet)).assertIsDisplayed()
                 ui.onNodeWithTag("signin-${Site.entries.first { it != site }.name}").assertDoesNotExist()
@@ -5907,7 +5916,7 @@ class NativeUiTest {
             val sheet = hasTestTag("signin-${site.name}")
             awaitNode(sheet)
             ui.onNode(sheet).assertIsDisplayed()
-            ui.onAllNodes(hasSetTextAction()).assertCountEquals(if (site == Site.HANIME) 0 else 2)
+            ui.onAllNodes(hasSetTextAction()).assertCountEquals(2)
             InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             ui.waitUntil(5000) { ui.onAllNodes(sheet).fetchSemanticsNodes().isEmpty() }
             ui.onNode(tab).assertIsSelected()
@@ -6011,48 +6020,25 @@ class NativeUiTest {
         ui.runOnIdle { check(nav.currentBackStackEntry === origin) }
     }
 
-    @Test fun appSettingsChannelSwitchesOnceAndSurvivesDiagnostics() {
+    @Test fun updateChannelIsSelectableDirectlyInAbout() {
         val channel = androidx.compose.runtime.mutableStateOf("unknown")
         val changes = mutableListOf<String>()
         ui.setContent {
             OfflineReviewTheme {
-                val nav = rememberNavController()
-                NavHost(nav, SettingsGroup.About.route, Modifier.fillMaxSize()) {
-                    composable(SettingsGroup.About.route) { page ->
-                        SettingsScreen(SettingsGroup.About, emptyMap<String, Any>()) { nav.openSettingsChild(page, it) }
-                    }
-                    composable("app-settings") { page ->
-                        Section(R.string.haru_app_settings, { nav.popBackStack() }) {
-                            AppSettingsScreen(mapOf("language" to "ja", "updateChannel" to channel.value),
-                                selectChannel = { channel.value = it; changes.add(it) }) {
-                                nav.openSettingsChild(page, "diagnostics")
-                            }
-                        }
-                    }
-                    composable("diagnostics") {
-                        Section(R.string.diag_title, { nav.popBackStack() }) { Text("Offline summary") }
-                    }
-                }
+                SettingsScreen(SettingsGroup.About, mapOf("updateChannel" to channel.value),
+                    selectChannel = { channel.value = it; changes.add(it) }) { error("Unexpected navigation") }
             }
         }
-        val entry = ui.onNode(hasText(app.getString(R.string.haru_app_settings)) and hasClickAction())
-        entry.performScrollTo().performClick()
-        ui.onNodeWithText("日本語").assertIsDisplayed()
-        ui.onNodeWithText(app.getString(R.string.haru_update_source, updateSource)).assertIsDisplayed()
+        ui.onNodeWithText(app.getString(R.string.support_privacy)).assertDoesNotExist()
+        ui.onNodeWithText(app.getString(R.string.haru_channel)).performScrollTo().assertIsDisplayed()
         val stable = ui.onNodeWithText(app.getString(R.string.haru_stable))
         val preview = ui.onNodeWithText(app.getString(R.string.haru_preview_channel))
-        stable.assertIsSelected().performClick()
+        stable.performScrollTo().assertIsSelected().performClick()
         preview.performClick().assertIsSelected().performClick()
         ui.runOnIdle { check(changes == listOf("prerelease")) }
+        ui.onNodeWithText(app.getString(R.string.haru_update_source, updateSource)).performScrollTo().assertIsDisplayed()
         captureOfflineReview("settings-app-channel")
-        ui.onNodeWithText(app.getString(R.string.diag_title)).performScrollTo().performClick()
-        ui.onNodeWithText("Offline summary").assertIsDisplayed()
-        val back = ui.onNodeWithContentDescription(app.getString(R.string.haru_go_back))
-        back.performClick()
-        preview.assertIsSelected()
         stable.performScrollTo().performClick().assertIsSelected()
-        back.performClick()
-        entry.assertIsDisplayed()
         ui.runOnIdle { check(changes == listOf("prerelease", "stable")) }
     }
 
@@ -6074,7 +6060,7 @@ class NativeUiTest {
             Triple(SettingsGroup.Playback, R.string.haru_quality, R.string.haru_autoplay),
             Triple(SettingsGroup.Content, R.string.haru_default_orientation, R.string.haru_prefetch),
             Triple(SettingsGroup.Privacy, R.string.haru_history, R.string.diag_title),
-            Triple(SettingsGroup.About, R.string.haru_check, R.string.haru_app_settings),
+            Triple(SettingsGroup.About, R.string.haru_check, R.string.haru_channel),
         )
         sections.forEachIndexed { index, (group, first, last) ->
             ui.runOnIdle { selected.value = group }
@@ -6664,7 +6650,7 @@ class NativeUiTest {
         val sheet = hasTestTag("signin-${site.name}")
         awaitNode(sheet)
         ui.onNode(sheet).assertIsDisplayed()
-        ui.onAllNodes(hasSetTextAction()).assertCountEquals(if (site == Site.HANIME) 0 else 2)
+        ui.onAllNodes(hasSetTextAction()).assertCountEquals(2)
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         ui.waitUntil(5000) { ui.onAllNodes(sheet).fetchSemanticsNodes().isEmpty() }
         ui.onNodeWithText("Comment 29").assertIsDisplayed()

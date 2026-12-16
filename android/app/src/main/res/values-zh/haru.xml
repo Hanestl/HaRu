@@ -44,7 +44,6 @@
     <string name="haru_history">保存搜索历史</string>
     <string name="haru_blur">模糊视频封面</string>
     <string name="haru_about">关于 HaRu</string>
-    <string name="haru_app_settings">App 设置</string>
     <string name="haru_update_source">更新源：%1$s</string>
     <string name="haru_channel">更新通道</string>
     <string name="haru_stable">稳定版</string>

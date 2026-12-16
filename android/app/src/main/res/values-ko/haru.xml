@@ -44,7 +44,6 @@
     <string name="haru_history">검색 기록 저장</string>
     <string name="haru_blur">동영상 썸네일 흐리게</string>
     <string name="haru_about">HaRu 소개</string>
-    <string name="haru_app_settings">앱 설정</string>
     <string name="haru_update_source">업데이트 소스: %1$s</string>
     <string name="haru_channel">업데이트 채널</string>
     <string name="haru_stable">안정 버전</string>

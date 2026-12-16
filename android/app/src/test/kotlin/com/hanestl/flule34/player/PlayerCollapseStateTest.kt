@@ -2,6 +2,8 @@ package com.hanestl.flule34.player
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.unit.Velocity
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -9,6 +11,7 @@ class PlayerCollapseStateTest {
     private var atTop = true
     private val state = PlayerCollapseState(240f) { atTop }
     private val input = NestedScrollSource.UserInput
+    private val inertia = NestedScrollSource.SideEffect
     private fun drag(y: Float) = state.onPreScroll(Offset(0f, y), input).y
     private fun expectHidden(px: Float) = assertEquals(px, state.hiddenPx, .001f)
 
@@ -20,6 +23,52 @@ class PlayerCollapseStateTest {
         assertEquals(-174.5f, drag(-300f), 0f)
         expectHidden(240f)
         assertEquals(0f, drag(-10f), 0f)
+    }
+
+    @Test fun releaseContinuesFoldingAndLeavesOverflowForListInSameFrame() = runTest {
+        state.updatePlayback(paused = true, fullscreen = false)
+        drag(-120f)
+        val velocity = Velocity(0f, -1800f)
+        assertEquals(Velocity.Zero, state.onPreFling(velocity))
+        assertEquals(Offset(0f, -50f), state.onPreScroll(Offset(8f, -50f), inertia))
+        expectHidden(170f)
+        val frame = Offset(0f, -100f)
+        assertEquals(Offset(0f, -30f), frame - state.onPreScroll(frame, inertia))
+        expectHidden(240f)
+        assertEquals(Offset.Zero, state.onPreScroll(frame, inertia))
+        assertEquals(Velocity.Zero, state.onPostFling(velocity, Velocity.Zero))
+    }
+
+    @Test fun downwardFlingExpandsOnlyAfterListReturnsToTopAndStopsWithList() = runTest {
+        state.updatePlayback(paused = true, fullscreen = false)
+        drag(-240f)
+        atTop = false
+        val velocity = Velocity(0f, 1200f)
+        state.onPreFling(velocity)
+        val frame = Offset(0f, 40f)
+        assertEquals(Offset.Zero, state.onPreScroll(frame, inertia))
+        atTop = true
+        val remainder = Offset(0f, 15f)
+        assertEquals(remainder, state.onPostScroll(frame - remainder, remainder, inertia))
+        expectHidden(225f)
+        assertEquals(frame, state.onPreScroll(frame, inertia))
+        state.onPostFling(velocity, Velocity.Zero)
+        assertEquals(Offset.Zero, state.onPreScroll(frame, inertia))
+        expectHidden(185f)
+    }
+
+    @Test fun horizontalFlingNewDragAndResumingPlaybackDoNotCarryVerticalInertia() = runTest {
+        state.updatePlayback(paused = true, fullscreen = false)
+        val frame = Offset(0f, -50f)
+        state.onPreFling(Velocity(500f, 0f))
+        assertEquals(Offset.Zero, state.onPreScroll(frame, inertia))
+        state.onPreFling(Velocity(0f, -500f))
+        drag(-80f)
+        assertEquals(Offset.Zero, state.onPreScroll(frame, inertia))
+        state.onPreFling(Velocity(0f, -500f))
+        state.updatePlayback(paused = false, fullscreen = false)
+        assertEquals(Offset.Zero, state.onPreScroll(frame, inertia))
+        expectHidden(80f)
     }
 
     @Test fun switchingListsAndReturningToTopDoNotExpandUntilThereIsPullRemaining() {

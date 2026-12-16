@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.unit.Velocity
 
 internal class PlayerCollapseState(
     initialHeight: Float = 0f,
@@ -18,6 +19,7 @@ internal class PlayerCollapseState(
     var composingComment by mutableStateOf(false)
     private var paused = false
     private var fullscreen = false
+    private var flingVelocityY = 0f
 
     fun resize(newHeight: Float) {
         if (newHeight <= 0f || newHeight == height) return
@@ -29,6 +31,25 @@ internal class PlayerCollapseState(
     fun updatePlayback(paused: Boolean, fullscreen: Boolean) {
         this.paused = paused
         this.fullscreen = fullscreen
+        if (!paused || fullscreen) flingVelocityY = 0f
+    }
+
+    // Let the list drive a single decay. Its per-frame deltas are SideEffect, as are
+    // unrelated programmatic scrolls, so only accept them during a vertical fling.
+    override suspend fun onPreFling(available: Velocity): Velocity {
+        flingVelocityY = if (paused && !fullscreen && !composingComment) available.y else 0f
+        return Velocity.Zero
+    }
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+        flingVelocityY = 0f
+        return Velocity.Zero
+    }
+
+    private fun accepts(source: NestedScrollSource, y: Float): Boolean {
+        if (fullscreen || composingComment) return false
+        return source == NestedScrollSource.UserInput ||
+            (source == NestedScrollSource.SideEffect && flingVelocityY * y > 0f)
     }
 
     private fun consume(y: Float): Offset {
@@ -38,7 +59,8 @@ internal class PlayerCollapseState(
     }
 
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-        if (source != NestedScrollSource.UserInput || fullscreen || composingComment) return Offset.Zero
+        if (source == NestedScrollSource.UserInput && available.y != 0f) flingVelocityY = 0f
+        if (!accepts(source, available.y)) return Offset.Zero
         return when {
             available.y < 0f && paused -> consume(available.y)
             // At the top, expand before the comments pull-to-refresh can take the drag.
@@ -48,9 +70,8 @@ internal class PlayerCollapseState(
     }
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-        // A drag can reach the top mid-event. Only its unconsumed remainder moves the player.
-        if (source != NestedScrollSource.UserInput || fullscreen || composingComment ||
-            available.y <= 0f || hiddenPx == 0f || !atTop()) return Offset.Zero
+        // A drag or fling can reach the top mid-frame. Only its remainder moves the player.
+        if (!accepts(source, available.y) || available.y <= 0f || hiddenPx == 0f || !atTop()) return Offset.Zero
         return consume(available.y)
     }
 }
