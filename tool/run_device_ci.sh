@@ -8,7 +8,14 @@ case "$api" in 24|25|29|33|35|37) ;; *) echo "Unsupported API: $api" >&2; exit 2
 image="system-images;android-${api};google_apis;x86_64"
 if [[ "$api" == 37 ]]; then image="system-images;android-37.0;google_apis;x86_64"; fi
 sdkmanager "emulator" "$image"
-echo no | avdmanager create avd -n haru_ci -k "$image" --device pixel_2
+# Keep the command-line tools and emulator on the same isolated AVD directory.
+export ANDROID_USER_HOME="$RUNNER_TEMP/haru-android"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+avdmanager create avd -n haru_ci -k "$image" --device pixel_2 --path "$ANDROID_AVD_HOME/haru_ci.avd" <<< no
+test -s "$ANDROID_AVD_HOME/haru_ci.ini"
+emulator -list-avds | grep -Fx haru_ci
 sudo chgrp "$(id -gn)" /dev/kvm
 sudo chmod g+rw /dev/kvm
 export ANDROID_SERIAL=emulator-5554
