@@ -36,11 +36,13 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 
-private val http by lazy { OkHttpClient() }
-private val metadataClient by lazy { http.newBuilder().followSslRedirects(false).callTimeout(10, java.util.concurrent.TimeUnit.SECONDS).build() }
+// Bound the entire APK transfer even if a slow server never hits the read timeout.
+private val apkClient by lazy { OkHttpClient.Builder().callTimeout(15, TimeUnit.MINUTES).build() }
+private val metadataClient by lazy { apkClient.newBuilder().followSslRedirects(false).callTimeout(10, TimeUnit.SECONDS).build() }
 
-private fun fetch(url: String) = http.newCall(Request.Builder().url(url).build()).execute()
+private fun fetch(url: String) = apkClient.newCall(Request.Builder().url(url).build()).execute()
 
 internal suspend fun latest(preview: Boolean): Release? = withContext(Dispatchers.IO) {
     lookupRelease(metadataClient, preview, BuildConfig.VERSION_NAME.substringBefore("-native-dev"),
@@ -52,7 +54,7 @@ internal fun UpdatePrompt(
     item: Release, onDismiss: () -> Unit, onUpdate: () -> Unit,
     installing: Boolean = false, failed: Boolean = false,
 ) {
-    AlertDialog(onDismissRequest = { if (!installing) onDismiss() },
+    AlertDialog(onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.haru_new_version, item.version)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -60,7 +62,10 @@ internal fun UpdatePrompt(
                     Text(item.notes, Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()))
                 }
                 when {
-                    installing -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    installing -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        LinearProgressIndicator(Modifier.weight(1f))
+                        TextButton(onDismiss) { Text(stringResource(R.string.haru_hide_update)) }
+                    }
                     !item.installable -> Text(stringResource(R.string.haru_update_unavailable))
                     failed -> Text(stringResource(R.string.haru_failed), color = MaterialTheme.colorScheme.error)
                 }
@@ -86,6 +91,11 @@ internal class UpdateInstallFlow(
     var failed by mutableStateOf<Release?>(null)
         private set
     private var pendingPermission: Release? = null
+
+    // Only the prompt goes away. The update page still observes this operation and its result.
+    fun dismissPrompt() {
+        prompt = null
+    }
 
     fun start(item: Release, requestPermission: () -> Unit) {
         if (busy || !item.installable) return
@@ -164,7 +174,7 @@ internal fun StartupUpdate(installer: UpdateInstaller) {
     }
     flow.prompt?.let { item ->
         LaunchedEffect(item.version) { app.prefs.edit { putString(notifiedVersion, item.version) } }
-        UpdatePrompt(item, { if (!flow.busy) flow.prompt = null }, { installer.start(item) },
+        UpdatePrompt(item, flow::dismissPrompt, { installer.start(item) },
             installing = flow.busy, failed = flow.failed == item)
     }
 }
@@ -228,7 +238,7 @@ private suspend fun install(context: Context, release: Release) = withContext(Di
             throw e
         }
         try {
-            // A missing vendor callback must not leave a non-dismissible dialog forever.
+            // A missing vendor callback must not block retries forever.
             val success = withTimeoutOrNull(5 * 60_000L) { result.await() }
             if (success == null) runCatching { installer.abandonSession(id) }
             check(success == true)

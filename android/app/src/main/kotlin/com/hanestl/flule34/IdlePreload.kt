@@ -112,7 +112,7 @@ internal fun IdlePreload(
                             val first = if (channel.following) FeedPage(account.page(Shelf.UPDATES, 1).videos)
                                 else publicApi.feedPage(site, "", 1, listing.params())
                             currentCoroutineContext().ensureActive()
-                            if (current() && state.canPreload(listing)) state.timeline(listing).acceptIdlePage(first)
+                            if (current()) state.acceptPreload(listing, first)
                         })
                     }
                 }

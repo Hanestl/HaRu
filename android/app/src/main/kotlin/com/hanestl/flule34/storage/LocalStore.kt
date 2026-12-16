@@ -20,7 +20,7 @@ data class HistoryEntry(
     internal val updatedAt: Long = 0, internal val rowId: Long = 0,
 )
 
-private const val RESUME_MIN_MS = 5_000L
+internal const val RESUME_MIN_MS = 5_000L
 private const val END_MARGIN_MS = 15_000L
 private const val RESUMABLE = "position_ms >= $RESUME_MIN_MS AND " +
     "(duration_ms IS NULL OR duration_ms - position_ms > $END_MARGIN_MS)"
@@ -306,12 +306,17 @@ class LocalStore internal constructor(context: Context, path: String) :
                 arrayOf(libraryId.toString(), video.storageId)) == 0) {
             db.insertOrThrow("local_library_videos", null, fields)
         }
+        touchLibrary(db, libraryId)
+    }
+
+    private fun touchLibrary(db: SQLiteDatabase, libraryId: Long) {
         db.execSQL("UPDATE local_libraries SET updated_at=? WHERE id=?", arrayOf<Any>(nowSeconds(), libraryId))
     }
 
-    suspend fun removeFromLibrary(libraryId: Long, video: Video) = withDb { db ->
-        db.execSQL("DELETE FROM local_library_videos WHERE library_id=? AND video_id=?",
-            arrayOf<Any>(libraryId, video.storageId))
+    suspend fun removeFromLibrary(libraryId: Long, video: Video) = transaction { db ->
+        val count = db.delete("local_library_videos", "library_id=? AND video_id=?",
+            arrayOf(libraryId.toString(), video.storageId))
+        if (count > 0) touchLibrary(db, libraryId)
     }
 }
 

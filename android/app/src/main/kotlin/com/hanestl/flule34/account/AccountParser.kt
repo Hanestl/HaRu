@@ -45,24 +45,48 @@ internal suspend fun collectionFollowed(path: String, load: suspend (Int) -> Lis
 
 internal suspend fun collectionStatuses(
     paths: Set<String>, load: suspend (Int) -> List<CollectionItem>,
-): Map<String, Boolean> {
-    val seen = mutableSetOf<String>()
-    val matches = mutableMapOf<String, Boolean>()
-    if (paths.isEmpty()) return matches
-    for (page in 1..20) {
-        val rows = load(page)
-        if (rows.isEmpty()) return paths.associateWith { it in matches }
-        val previous = seen.size
-        for (row in rows) {
-            if (row.path.isBlank()) continue
-            seen.add(row.path)
-            if (row.path in paths) matches[row.path] = true
-        }
-        // A repeated page or the page limit does not establish absence.
-        if (matches.size == paths.size || seen.size == previous) break
+): Map<String, Boolean> = SubscriptionLookup(paths).next(load)
+
+// Keep one cursor per open menu or uploader. Only an empty page proves absence.
+internal class SubscriptionLookup(private val paths: Set<String>) {
+    private val seen = mutableSetOf<String>()
+    private val matches = mutableMapOf<String, Boolean>()
+    private var page = 1
+    var hasMore = false
+        private set
+
+    // A write can shift every page boundary. The caller keeps confirmed writes.
+    fun restart() {
+        seen.clear()
+        matches.clear()
+        page = 1
+        hasMore = false
     }
-    return matches
+
+    suspend fun next(load: suspend (Int) -> List<CollectionItem>): Map<String, Boolean> {
+        hasMore = false
+        if (matches.size == paths.size) return matches.toMap()
+        repeat(20) {
+            val rows = load(page)
+            if (rows.isEmpty()) {
+                for (path in paths) matches.putIfAbsent(path, false)
+                return matches.toMap()
+            }
+            val previous = seen.size
+            for (row in rows) {
+                if (row.path.isBlank()) continue
+                seen.add(row.path)
+                if (row.path in paths) matches[row.path] = true
+            }
+            // Retry the stalled page itself, just as for a failed request.
+            if (matches.size == paths.size || seen.size == previous) return matches.toMap()
+            page++
+        }
+        hasMore = true
+        return matches.toMap()
+    }
 }
+
 private fun Element.number(name: String) = valueFor(name).replace(",", "").toIntOrNull() ?: 0
 private fun Element.label(selector: String) = selectFirst(selector)?.text().orEmpty().trim()
 private fun Element.image(selector: String = "img"): String {

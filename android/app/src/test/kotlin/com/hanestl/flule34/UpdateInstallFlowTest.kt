@@ -47,6 +47,51 @@ class UpdateInstallFlowTest {
         assertNull(flow.failed)
     }
 
+    @Test fun hidingDuringDownloadKeepsSingleInstallRunningUntilCompletion() = runBlocking {
+        val download = CompletableDeferred<Unit>()
+        var attempts = 0
+        val flow = UpdateInstallFlow(this, { true }) {
+            attempts++
+            download.await()
+        }
+        flow.prompt = item
+        flow.start(item) { fail("Already allowed") }
+        yield()
+        flow.dismissPrompt()
+        assertNull(flow.prompt)
+        assertTrue(flow.busy)
+        flow.start(item) { fail("Already allowed") }
+        download.complete(Unit)
+        yield()
+        assertEquals(1, attempts)
+        assertFalse(flow.busy)
+        assertNull(flow.failed)
+        assertNull(flow.prompt)
+    }
+
+    @Test fun hiddenDownloadTimeoutAllowsRetryWithoutReopeningPrompt() = runBlocking {
+        val download = CompletableDeferred<Unit>()
+        var attempts = 0
+        val flow = UpdateInstallFlow(this, { true }) {
+            if (++attempts == 1) download.await()
+        }
+        flow.prompt = item
+        flow.start(item) { fail("Already allowed") }
+        yield()
+        flow.dismissPrompt()
+        download.completeExceptionally(java.io.InterruptedIOException("timeout"))
+        yield()
+        assertFalse(flow.busy)
+        assertNull(flow.prompt)
+        assertEquals(item, flow.failed)
+        flow.start(item) { fail("Already allowed") }
+        assertNull(flow.failed)
+        yield()
+        assertEquals(2, attempts)
+        assertFalse(flow.busy)
+        assertNull(flow.prompt)
+    }
+
     @Test fun failedInstallKeepsPromptAndRetriesDirectly() = runBlocking {
         var attempts = 0
         val flow = UpdateInstallFlow(this, { true }) {

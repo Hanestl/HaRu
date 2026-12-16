@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.content.SharedPreferences
 import com.hanestl.flule34.storage.LocalStore
+import com.hanestl.flule34.storage.RESUME_MIN_MS
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -84,6 +85,7 @@ class PlaybackService : MediaSessionService() {
         private set
     private var owner: Any? = null
     private var detail: Detail? = null
+    private var queueItem = false
     private var load: Job? = null
     private val failed = mutableSetOf<String>()
     private var retries = 0
@@ -164,6 +166,11 @@ class PlaybackService : MediaSessionService() {
         return true
     }
 
+    // The queue retains one binding across episodes, even while its window is stopped.
+    internal fun selectQueueItem(token: Any, item: Detail, repeat: Boolean) {
+        if (owner === token) attach(token, item, visible, repeat)
+    }
+
     internal fun attach(token: Any, item: Detail, isVisible: Boolean, queueRepeat: Boolean? = null,
                         returning: QueueReturn? = null) {
         owner = token
@@ -178,6 +185,7 @@ class PlaybackService : MediaSessionService() {
         player.stop()
         player.clearMediaItems()
         detail = item
+        queueItem = queueRepeat != null
         streams = item.streams.filter { it.url.isNotBlank() }
         failed.clear()
         retries = 0
@@ -293,6 +301,8 @@ class PlaybackService : MediaSessionService() {
         val duration = player.duration
         if (preparing || duration <= 0 || !rememberProgress) return
         val at = player.currentPosition.coerceIn(0, duration)
+        // Queue items start at zero. A quick skip must not erase an existing standalone resume point.
+        if (queueItem && at < RESUME_MIN_MS && player.playbackState != Player.STATE_ENDED) return
         val store = app.store
         historyScope.launch {
             try {

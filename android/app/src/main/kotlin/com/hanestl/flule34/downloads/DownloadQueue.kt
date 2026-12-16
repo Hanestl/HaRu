@@ -125,6 +125,13 @@ internal enum class DeleteMode { RECORDS, INVALID, FILES }
 
 internal suspend fun HaruApp.removeDownloads(rows: List<Download>, mode: DeleteMode): RemovalResult =
     withContext(Dispatchers.IO + NonCancellable) {
+        val result = removeRows(rows, mode)
+        DownloadDestinations.prune(this@removeDownloads)
+        result
+    }
+
+private suspend fun HaruApp.removeRows(rows: List<Download>, mode: DeleteMode): RemovalResult =
+    downloadChanges.batch { onChanged ->
         var matched = if (mode == DeleteMode.INVALID) 0 else rows.size
         var deleted = 0
         for (row in rows) {
@@ -137,7 +144,7 @@ internal suspend fun HaruApp.removeDownloads(rows: List<Download>, mode: DeleteM
                     if (mode != DeleteMode.INVALID && row.active && row.task.startsWith(TASK_PREFIX)) {
                         val retired = taskId()
                         val changed = downloadPublications.withLock(row.id) {
-                            updateDownload(row, activeOnly = true) {
+                            updateDownload(row, activeOnly = true, onChanged = onChanged) {
                                 put("task_id", retired); put("state", "paused"); putNull("error_message")
                             }
                         }
@@ -159,7 +166,7 @@ internal suspend fun HaruApp.removeDownloads(rows: List<Download>, mode: DeleteM
                         if (!current.complete && current.task.startsWith(TASK_PREFIX) && current.path.isNotBlank() &&
                             ownedPending(current.path.toUri(), current) && !removeFile(current.path)) return@locked
                         if (!cleanLegacyStage(current)) return@locked
-                        if (deleteDownload(current)) {
+                        if (deleteDownload(current, onChanged)) {
                             clearPartial(current)
                             deleted++
                         }
@@ -171,7 +178,6 @@ internal suspend fun HaruApp.removeDownloads(rows: List<Download>, mode: DeleteM
                 android.util.Log.w("Downloads", "Removal failed: ${e.javaClass.simpleName}")
             }
         }
-        DownloadDestinations.prune(this@removeDownloads)
         RemovalResult(matched, deleted)
     }
 

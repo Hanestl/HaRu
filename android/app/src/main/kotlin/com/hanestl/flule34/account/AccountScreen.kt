@@ -313,8 +313,8 @@ private fun ShelfResults(
             play = if (queuePlayback) ({ startAt = videos?.firstOrNull() }) else null)
     }
     if (videos != null) startAt?.let { start ->
-        PlaylistDialog(videos, start, filter.queueComplete(end), { pages.load(number + 1) },
-            { startAt = null }, title = child?.name.orEmpty())
+        PlaylistDialog(videos, start, filter.queueComplete(end), { pages.load(pages.number + 1) },
+            { startAt = null }, title = child?.name.orEmpty(), queuePages = pages.takeUnless { filter.active })
     }
     val hanimeDirectory = playlists && child == null && api.site == Site.HANIME
     val ruleDirectory = playlists && child == null && api.site == Site.R34

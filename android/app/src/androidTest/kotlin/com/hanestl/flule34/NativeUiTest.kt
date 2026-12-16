@@ -254,6 +254,8 @@ class NativeUiTest {
         update.assertIsEnabled().performClick()
         later.assertIsNotEnabled()
         update.assertIsNotEnabled()
+        ui.onNodeWithText(app.getString(R.string.haru_hide_update)).assertIsEnabled().performClick()
+        ui.runOnIdle { check(dismissed == 2 && busy.value) }
         ui.runOnIdle { check(installs == 1); busy.value = false; failed.value = true }
         ui.onNodeWithText(app.getString(R.string.haru_failed)).assertExists()
         update.assertIsEnabled()

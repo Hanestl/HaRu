@@ -46,6 +46,9 @@ import com.hanestl.flule34.R
 
 internal class PlaybackPauseHandle {
     internal var current: Player? = null
+    internal var selectQueueItem: ((Detail, Boolean) -> Unit)? = null
+    // A selection can finish before the initial service connection or its next UI frame.
+    internal var queueDetail: Detail? = null
     private var returning: QueueReturn? = null
     fun pause() { current?.pause() }
 
@@ -77,10 +80,11 @@ internal fun VideoPlayer(
     val activity = LocalActivity.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val video = detail.video
-    var fullscreen by rememberSaveable(video.site, video.id) { mutableStateOf(false) }
-    var attempt by remember(video.site, video.id) { mutableIntStateOf(0) }
-    // Refreshed signed URLs are candidates for the next switch, not a new playback session.
-    val token = remember(lifecycle, video.site, video.id, attempt) { Any() }
+    // One queue owns the binding and fullscreen dialog for the entire session.
+    val mediaKey = if (queueRepeat == null) video.site to video.id else pauseHandle
+    var fullscreen by rememberSaveable(mediaKey) { mutableStateOf(false) }
+    var attempt by remember(mediaKey) { mutableIntStateOf(0) }
+    val token = remember(lifecycle, mediaKey, attempt) { Any() }
     val latestDetail by rememberUpdatedState(detail)
     var bound by remember(token) { mutableStateOf<PlaybackService?>(null) }
     var disconnected by remember(token) { mutableStateOf(false) }
@@ -89,17 +93,33 @@ internal fun VideoPlayer(
         bound?.let { service -> SideEffect { service.updateDetail(token, detail) } }
         DisposableEffect(token) {
             var disposed = false
+            val observer = object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED && currentRepeat == false) currentEnded()
+                }
+            }
+            fun releaseQueue() {
+                if (queueRepeat == null) return
+                bound?.player?.removeListener(observer)
+                pauseHandle?.selectQueueItem = null
+            }
             val connection = object : ServiceConnection {
                 override fun onServiceConnected(name: ComponentName, binder: IBinder) {
                     if (disposed) return
                     val service = (binder as PlaybackService.LocalBinder).service
-                    service.attach(token, latestDetail, lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+                    val item = pauseHandle?.queueDetail ?: latestDetail
+                    service.attach(token, item, lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
                         currentRepeat, pauseHandle?.takeQueueReturn())
                     bound = service
+                    if (currentRepeat != null) {
+                        service.player.addListener(observer)
+                        pauseHandle?.selectQueueItem = { item, repeat -> service.selectQueueItem(token, item, repeat) }
+                    }
                     disconnected = false
                 }
 
                 override fun onServiceDisconnected(name: ComponentName) {
+                    releaseQueue()
                     bound = null
                     disconnected = true
                 }
@@ -107,20 +127,21 @@ internal fun VideoPlayer(
                 override fun onBindingDied(name: ComponentName) = onServiceDisconnected(name)
                 override fun onNullBinding(name: ComponentName) = onServiceDisconnected(name)
             }
-            val observer = LifecycleEventObserver { _, event ->
+            val lifecycleObserver = LifecycleEventObserver { _, event ->
                 when (event) {
                     Lifecycle.Event.ON_START -> bound?.visibility(token, true)
                     Lifecycle.Event.ON_STOP -> bound?.visibility(token, false)
                     else -> Unit
                 }
             }
-            lifecycle.addObserver(observer)
+            lifecycle.addObserver(lifecycleObserver)
             val intent = Intent(app, PlaybackService::class.java).setAction(PlaybackService.LOCAL_ACTION)
             val connected = app.bindService(intent, connection, Context.BIND_AUTO_CREATE)
             if (!connected) disconnected = true
             onDispose {
                 disposed = true
-                lifecycle.removeObserver(observer)
+                lifecycle.removeObserver(lifecycleObserver)
+                releaseQueue()
                 bound?.detach(token, activity?.isChangingConfigurations == true)
                 if (connected) app.unbindService(connection)
             }
@@ -162,15 +183,6 @@ internal fun VideoPlayer(
         val player = service.player
         androidx.compose.runtime.SideEffect {
             player.repeatMode = if (queueRepeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-        }
-        DisposableEffect(player) {
-            val observer = object : Player.Listener {
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_ENDED && currentRepeat == false) currentEnded()
-                }
-            }
-            player.addListener(observer)
-            onDispose { player.removeListener(observer) }
         }
     }
     if (collapse != null) {

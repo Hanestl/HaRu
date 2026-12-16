@@ -69,6 +69,35 @@ class AccountParserTest {
         assertEquals(listOf("1", "2", "1"), calls)
     }
 
+    @Test fun failedPostWriteReadKeepsCachedRepliesAndRetriesOnlyTheRoot() = kotlinx.coroutines.test.runTest {
+        val threads = ReplyThreads()
+        val root = Comment("root", "A", "Root", "", "", replies = 1)
+        val child = root.copy(id = "child", replies = 0)
+        val updated = listOf(child, child.copy(id = "new"))
+        threads.refresh(root.id) { listOf(child) }
+        threads.toggleCached(root.id)
+        val requests = mutableListOf<String?>()
+        val reply = CommentReply(child, root.id)
+        val rows = reply.afterSend(listOf(root))
+        threads.reload(reply.rootId, this) { id ->
+            requests.add(id)
+            if (requests.size == 1) throw java.io.IOException("Offline")
+            updated
+        }
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(child), threads.visible(root.id))
+        val failed = requireNotNull(threads.request(root.id))
+        assertTrue(failed.canRetryRead)
+        threads.toggleCached(root.id)
+        threads.toggleCached(root.id)
+        requireNotNull(threads.request(root.id)).retryOr { error("Unexpected parent refresh") }
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(root.id, root.id), requests)
+        assertSame(updated, threads.visible(root.id))
+        assertNull(threads.request(root.id))
+        assertEquals(2, rows.single().replies)
+    }
+
     @Test fun collapsingReusesCachedRepliesAndPrunesRemovedThreads() = kotlinx.coroutines.test.runTest {
         val root = Comment("1", "First", "Root", "", "")
         val threads = ReplyThreads()
@@ -692,6 +721,45 @@ class AccountParserTest {
         assertEquals(false, collectionFollowed(second.path) { if (it == 1) listOf(first) else emptyList() })
         assertNull(collectionFollowed(second.path) { listOf(first) })
         assertNull(collectionFollowed(second.path) { listOf(first.copy(path = "/models/$it/")) })
+    }
+
+    @Test fun uploaderLookupFindsLaterMembersAndRetriesWithoutSkippingAFailedPage() = kotlinx.coroutines.runBlocking {
+        val target = CollectionItem("9", "Nine", "/members/9/")
+        val lookup = SubscriptionLookup(setOf(target.path))
+        val calls = mutableListOf<Int>()
+        val fetch: suspend (Int) -> List<CollectionItem> = { page ->
+            calls.add(page)
+            if (calls.size == 2) throw java.io.IOException("Offline")
+            if (page == 1) listOf(target.copy(path = "/members/1/")) else listOf(target)
+        }
+        assertTrue(runCatching { lookup.next(fetch) }.exceptionOrNull() is java.io.IOException)
+        assertEquals(true, lookup.next(fetch)[target.path])
+        assertEquals(listOf(1, 2, 2), calls)
+    }
+
+    @Test fun lookupKeepsEarlierMatchesAndContinuesPastTwentyUntilExplicitEnd() = kotlinx.coroutines.runBlocking {
+        val paths = setOf("/models/1/", "/models/21/", "/members/9/")
+        val lookup = SubscriptionLookup(paths)
+        val calls = mutableListOf<Int>()
+        val fetch: suspend (Int) -> List<CollectionItem> = { page ->
+            calls.add(page)
+            if (page == 22) emptyList() else listOf(CollectionItem("$page", "Item", "/models/$page/"))
+        }
+        assertEquals(mapOf("/models/1/" to true), lookup.next(fetch))
+        assertTrue(lookup.hasMore)
+        assertEquals(paths.associateWith { it.startsWith("/models/") }, lookup.next(fetch))
+        assertEquals((1..22).toList(), calls)
+        assertFalse(lookup.hasMore)
+        lookup.restart()
+        assertEquals(paths.associateWith { false }, lookup.next { page -> assertEquals(1, page); emptyList() })
+    }
+
+    @Test fun repeatedPageStaysUnknownAndCanBeRetriedInPlace() = kotlinx.coroutines.runBlocking {
+        val lookup = SubscriptionLookup(setOf("/members/9/"))
+        assertTrue(lookup.next { listOf(CollectionItem("1", "One", "/members/1/")) }.isEmpty())
+        assertFalse(lookup.hasMore)
+        val result = lookup.next { page -> assertEquals(2, page); emptyList() }
+        assertEquals(false, result["/members/9/"])
     }
 
     @Test fun hanimeSubscriptionsPreferArtistPhotosOverCoversAndPlaceholders() {

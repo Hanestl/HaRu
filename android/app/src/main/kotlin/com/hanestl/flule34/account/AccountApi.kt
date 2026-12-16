@@ -1,5 +1,6 @@
 package com.hanestl.flule34.account
 
+import androidx.compose.runtime.mutableStateOf
 import com.hanestl.flule34.*
 import com.hanestl.flule34.network.PageResponse
 import com.hanestl.flule34.network.isChallenge
@@ -95,6 +96,14 @@ internal fun requireLogin(): Nothing = throw AccountError(R.string.account_requi
 
 suspend fun followingVideos(app: HaruApp, site: Site, page: Int): List<Video> =
     AccountApi(app, site).page(Shelf.UPDATES, page).videos
+
+// Home timelines outlive the screen that changed the subscription. Only a successful
+// write replaces the token; no videos or account identifiers are shared here.
+internal object FollowingUpdates {
+    private val tokens = Site.entries.associateWith { mutableStateOf(Any()) }
+    fun token(site: Site) = tokens.getValue(site).value
+    fun invalidate(site: Site) { tokens.getValue(site).value = Any() }
+}
 
 internal const val MAX_AVATAR_BYTES = 10 * 1024 * 1024
 
@@ -522,6 +531,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
                 ajax = true, source = path)
         }
         invalidateShelfCache(site, Shelf.FOLLOWING)
+        FollowingUpdates.invalidate(site)
         activityCache.invalidate()
     }
 

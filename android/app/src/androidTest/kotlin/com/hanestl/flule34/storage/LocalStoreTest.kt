@@ -529,6 +529,29 @@ class LocalStoreTest {
         assertEquals("0", store.videos(copy).single { it.site == Site.HANIME }.views)
     }
 
+    @Test fun removingVideoTouchesOnlyChangedLibraryAndRollsBackIfTouchFails() = isolated { store ->
+        val older = store.createLibrary("Older")
+        val newer = store.createLibrary("Newer")
+        store.addToLibrary(older, video)
+        store.withDb { db ->
+            db.execSQL("UPDATE local_libraries SET updated_at=1 WHERE id=?", arrayOf(older))
+            db.execSQL("UPDATE local_libraries SET updated_at=2 WHERE id=?", arrayOf(newer))
+        }
+        suspend fun order() = store.libraries().map { it.id }.filter { it == older || it == newer }
+        store.removeFromLibrary(older, other)
+        assertEquals(listOf(newer, older), order())
+        store.withDb { db ->
+            db.execSQL("CREATE TRIGGER reject_touch BEFORE UPDATE OF updated_at ON local_libraries " +
+                "BEGIN SELECT RAISE(ABORT, 'test'); END")
+        }
+        assertTrue(runCatching { store.removeFromLibrary(older, video) }.isFailure)
+        assertTrue(older in store.libraryIds(video))
+        store.withDb { it.execSQL("DROP TRIGGER reject_touch") }
+        store.removeFromLibrary(older, video)
+        assertFalse(older in store.libraryIds(video))
+        assertEquals(listOf(older, newer), order())
+    }
+
     @Test fun libraryRoundTripAndMalformedArchiveRollback() = isolated { store ->
         val id = store.createLibrary("  Test  ")
         store.addToLibrary(id, video)

@@ -5,6 +5,7 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.ViewModel
 import com.hanestl.flule34.*
 import com.hanestl.flule34.R
+import com.hanestl.flule34.account.FollowingUpdates
 import com.hanestl.flule34.network.DiscoveryItem
 import com.hanestl.flule34.network.FeedPage
 import com.hanestl.flule34.network.LoadIssue
@@ -123,7 +124,13 @@ internal class Timeline {
     }
 }
 
-internal data class Listing(val site: Site, val channel: Channel?, val query: String, val filters: Filters, val path: String) {
+internal data class Listing(
+    val site: Site, val channel: Channel?, val query: String, val filters: Filters, val path: String,
+    // Capture at request creation so remember(), idle throttling and cache lookups share one generation.
+    private val followingToken: Any? = if (channel?.following == true) FollowingUpdates.token(site) else null,
+) {
+    val isCurrent get() = followingToken == null || followingToken === FollowingUpdates.token(site)
+
     // Localized channel labels are display-only, not part of the page identity.
     fun cacheKey() = if (channel == null) this else copy(channel = channel.copy(title = ""))
 
@@ -242,12 +249,16 @@ internal class FeedState(private val home: HomeChannels = HomeChannels()) : View
     var seeds by mutableStateOf<Map<String, List<Video>>>(emptyMap())
     private val cache = LinkedHashMap<Listing, Timeline>(16, .75f, true)
     fun timeline(listing: Listing): Timeline {
+        if (listing.channel?.following == true) cache.keys.removeAll { !it.isCurrent }
         val entry = cache.getOrPut(listing.cacheKey()) { Timeline() }
         if (cache.size > 16) cache.remove(cache.keys.first())
         return entry
     }
-    fun canPrefetch(listing: Listing) = cache[listing.cacheKey()]?.canPrefetchFirstPage != false
-    fun canPreload(listing: Listing) = cache[listing.cacheKey()]?.let { it.canPrefetchFirstPage && it.failed == 0 } ?: true
+    fun canPrefetch(listing: Listing) = listing.isCurrent && cache[listing.cacheKey()]?.canPrefetchFirstPage != false
+    fun canPreload(listing: Listing) = canPrefetch(listing) && (cache[listing.cacheKey()]?.failed ?: 0) == 0
+    fun acceptPreload(listing: Listing, page: FeedPage) {
+        if (canPreload(listing)) timeline(listing).acceptIdlePage(page)
+    }
     fun homeListing(site: Site, channel: Channel, page: Int) =
         Listing(site, channel, "", if (channel.following) Filters() else filtersFor(page), "")
     private var collectionDefaultSort = "post_date"

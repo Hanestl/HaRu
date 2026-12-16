@@ -79,6 +79,12 @@ internal class ReplyThreads {
 
     fun toggle(id: String, scope: CoroutineScope, fetch: suspend (String?) -> List<Comment>) {
         if (toggleCached(id)) return
+        reload(id, scope, fetch)
+    }
+
+    // A successful write is final. Retry only its thread read and keep old replies visible.
+    fun reload(id: String, scope: CoroutineScope, fetch: suspend (String?) -> List<Comment>) {
+        collapsed.remove(id)
         val read = Tasks(scope)
         reads[id] = read
         read.launchRead {
@@ -152,7 +158,7 @@ internal fun Comments(api: AccountApi, video: Video, initialRows: List<Comment>?
     fun vote(comment: Comment, root: Comment?, positive: Boolean) = requireAccount {
         tasks.launchTask {
             api.vote(video, comment, positive)
-            if (root == null) load() else replies.refresh(root.id, fetch)
+            if (root == null) load() else replies.reload(root.id, replyScope, fetch)
         }
     }
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -195,9 +201,10 @@ internal fun Comments(api: AccountApi, video: Video, initialRows: List<Comment>?
                                 expanded = expanded, toggle = { replies.toggle(row.id, replyScope, fetch) })
                             if (read != null) Column(Modifier.padding(start = 42.dp)) {
                                 read.Status(api.site) { read.retryOr(refresh) }
-                            } else if (expanded) Column(Modifier.padding(start = 32.dp)) {
-                                for (child in children.orEmpty()) key(child.id) {
-                                    CommentBody(child, api.site, !tasks.busy, { startReply(CommentReply(child, row.id)) },
+                            }
+                            if (children != null) Column(Modifier.padding(start = 32.dp)) {
+                                for (child in children) key(child.id) {
+                                    CommentBody(child, api.site, !tasks.busy && read == null, { startReply(CommentReply(child, row.id)) },
                                         { requireAccount { report = child } }, { vote(child, row, it) })
                                 }
                             }
@@ -241,7 +248,7 @@ internal fun Comments(api: AccountApi, video: Video, initialRows: List<Comment>?
                         if (hanime) {
                             if (reply == null) load() else {
                                 rows = reply.afterSend(rows)
-                                reply.refresh(replies, fetch)
+                                replies.reload(reply.rootId, replyScope, fetch)
                             }
                         } else Toast.makeText(context, R.string.account_review, Toast.LENGTH_LONG).show()
                     }

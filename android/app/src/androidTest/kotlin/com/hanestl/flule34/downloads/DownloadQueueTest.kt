@@ -108,8 +108,12 @@ class DownloadQueueTest {
                             WHEN OLD.id = '$id' BEGIN SELECT RAISE(ABORT, 'simulated delete failure'); END
                         """)
                     }
+                    assertTrue(app.updateProgress(initial, 3, 9))
+                    val revision = downloadChanges.records.value
                     val result = app.removeDownloads(listOf(initial), DeleteMode.RECORDS)
                     assertEquals(1, result.failed)
+                    assertEquals(revision + 1, downloadChanges.records.value)
+                    assertNull(downloadChanges.progress.value[initial.task])
                     val paused = current()
                     assertEquals("paused", paused.state)
                     assertNotEquals(initial.task, paused.task)
@@ -127,6 +131,36 @@ class DownloadQueueTest {
                         app.findDownload(id)?.let { app.removeDownloads(listOf(it), DeleteMode.RECORDS) }
                     }
                 }
+            }
+        }
+    }
+
+    @Test fun bulkRemovalInvalidatesOnceAndStaleSelectionDoesNotInvalidate() = runBlocking(Dispatchers.IO) {
+        check(app.packageName.endsWith(".nativedebug"))
+        app.ready.first { it }
+        val videos = List(3) { Video(Site.R34, UUID.randomUUID().toString(), "Bulk", "https://example.invalid/") }
+        try {
+            val rows = videos.map { video ->
+                assertTrue(app.enqueue(video, "720p") { _, _ -> Unit })
+                val row = checkNotNull(app.findDownload(video.recordId("720p")))
+                assertTrue(app.updateProgress(row, 4, 9))
+                row
+            }
+            val selected = rows.take(2)
+            val revision = downloadChanges.records.value
+            assertEquals(RemovalResult(2, 2), app.removeDownloads(selected, DeleteMode.RECORDS))
+            assertEquals(revision + 1, downloadChanges.records.value)
+            selected.forEach { row ->
+                assertNull(app.findDownload(row.id))
+                assertNull(downloadChanges.progress.value[row.task])
+            }
+            assertEquals(RemovalResult(2, 0), app.removeDownloads(selected, DeleteMode.RECORDS))
+            assertEquals(revision + 1, downloadChanges.records.value)
+            assertEquals(DownloadProgress(4, 9), downloadChanges.progress.value[rows.last().task])
+        } finally {
+            withContext(NonCancellable) {
+                val remaining = videos.mapNotNull { app.findDownload(it.recordId("720p")) }
+                app.removeDownloads(remaining, DeleteMode.RECORDS)
             }
         }
     }

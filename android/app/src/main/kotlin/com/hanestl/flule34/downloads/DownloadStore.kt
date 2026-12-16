@@ -19,9 +19,26 @@ internal class DownloadChanges {
     val records = MutableStateFlow(0L)
     val progress = MutableStateFlow<Map<String, DownloadProgress>>(emptyMap())
 
+    private fun clearProgress(task: String) {
+        progress.update { if (task in it) it - task else it }
+    }
+
     fun changed(task: String) {
-        progress.update { it - task }
+        clearProgress(task)
         records.update { it + 1 }
+    }
+
+    // Only writes made through this callback join the batch. Other callers still notify immediately.
+    suspend fun <T> batch(block: suspend (onChanged: (String) -> Unit) -> T): T {
+        var dirty = false
+        try {
+            return block { task ->
+                dirty = true
+                clearProgress(task)
+            }
+        } finally {
+            if (dirty) records.update { it + 1 }
+        }
     }
 
     fun progressed(task: String, bytes: Long, total: Long) {
@@ -86,25 +103,30 @@ private suspend fun HaruApp.writeDownload(
 }
 
 internal suspend fun HaruApp.updateDownload(
-    row: Download, activeOnly: Boolean = false, block: ContentValues.() -> Unit,
+    row: Download, activeOnly: Boolean = false, onChanged: (String) -> Unit = downloadChanges::changed,
+    block: ContentValues.() -> Unit,
 ): Boolean {
     val updated = writeDownload(row, ContentValues().apply { put("updated_at", now()); block() }, activeOnly)
-    if (updated) downloadChanges.changed(row.task)
+    if (updated) onChanged(row.task)
     return updated
 }
 
-internal suspend fun HaruApp.updateProgress(row: Download, bytes: Long, total: Long): Boolean {
-    val updated = writeDownload(row, ContentValues().apply {
-        put("updated_at", now()); put("bytes_downloaded", bytes); put("total_bytes", total)
-    })
-    if (updated) downloadChanges.progressed(row.task, bytes, total)
-    return updated
-}
+// Retiring a generation must not clear its progress between a successful write and its tick.
+internal suspend fun HaruApp.updateProgress(row: Download, bytes: Long, total: Long): Boolean =
+    downloadPublications.withLock(row.id) {
+        val updated = writeDownload(row, ContentValues().apply {
+            put("updated_at", now()); put("bytes_downloaded", bytes); put("total_bytes", total)
+        })
+        if (updated) downloadChanges.progressed(row.task, bytes, total)
+        updated
+    }
 
-internal suspend fun HaruApp.deleteDownload(row: Download): Boolean {
+internal suspend fun HaruApp.deleteDownload(
+    row: Download, onChanged: (String) -> Unit = downloadChanges::changed,
+): Boolean {
     val deleted = store.withDb { db ->
         db.delete(TABLE, "id=? AND user_id=? AND COALESCE(task_id,'')=?", arrayOf(row.id, OWNER, row.task)) == 1
     }
-    if (deleted) downloadChanges.changed(row.task)
+    if (deleted) onChanged(row.task)
     return deleted
 }

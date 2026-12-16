@@ -66,7 +66,8 @@ internal fun UploaderScreen(uploader: Uploader, open: (Video) -> Unit, back: () 
     val listing = remember(path) { Listing(Site.R34, null, "", Filters(), path) }
     val timeline = remember(listing) { state.timeline(listing) }
     val tasks = rememberTasks()
-    val subscriptions = rememberTasks()
+    val subscriptions = key(path) { rememberTasks() }
+    val lookup = remember(path) { SubscriptionLookup(setOf(path)) }
     var profile by remember(uploader) { mutableStateOf<Profile?>(null) }
     var subscribed by remember(uploader) { mutableStateOf<Boolean?>(null) }
     var login by remember { mutableStateOf(false) }
@@ -76,7 +77,7 @@ internal fun UploaderScreen(uploader: Uploader, open: (Video) -> Unit, back: () 
     fun subscription() {
         if (!signedIn()) return
         subscriptions.launchRead {
-            subscribed = api.page(Shelf.FOLLOWING, 1).items.any { it.path.trimEnd('/') == path.trimEnd('/') }
+            subscribed = lookup.next { page -> api.page(Shelf.FOLLOWING, page).items }[path]
         }
     }
     LaunchedEffect(uploader) { refresh(); subscription() }
@@ -107,6 +108,8 @@ internal fun UploaderScreen(uploader: Uploader, open: (Video) -> Unit, back: () 
                             subscribed == null -> subscription()
                             else -> subscriptions.launchTask {
                                 val next = subscribed != true
+                                subscribed = null
+                                lookup.restart()
                                 api.follow(null, FollowTarget("user", uploader.id, uploader.name, path), next)
                                 subscribed = next
                             }
@@ -114,7 +117,11 @@ internal fun UploaderScreen(uploader: Uploader, open: (Video) -> Unit, back: () 
                     }
                     if (subscriptions.busy) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
                     else if (subscribed == true) OutlinedButton(toggle) { Text(stringResource(R.string.uploader_subscribed)) }
-                    else Button(toggle) { Text(stringResource(R.string.account_follow)) }
+                    else if (signedIn() && subscribed == null) {
+                        if (subscriptions.error == 0) TextButton(toggle) {
+                            Text(stringResource(if (lookup.hasMore) R.string.account_more else R.string.account_retry))
+                        }
+                    } else Button(toggle) { Text(stringResource(R.string.account_follow)) }
                 }
                 if (subscriptions.error != 0) subscriptions.Status(Site.R34, ::subscription)
                 if (value.stats.isNotEmpty()) FlowRow(Modifier.padding(top = 12.dp),

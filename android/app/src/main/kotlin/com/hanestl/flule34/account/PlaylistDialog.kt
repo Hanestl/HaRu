@@ -36,6 +36,9 @@ import com.hanestl.flule34.R
 import com.hanestl.flule34.network.VerificationRequired
 import com.hanestl.flule34.player.VideoPlayer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -81,6 +84,7 @@ internal fun PlaylistDialog(
     videos: List<Video>, start: Video, end: Boolean, loadMore: suspend () -> Unit, close: () -> Unit,
     title: String,
     loadDetail: (suspend (Video) -> Detail)? = null,
+    queuePages: ShelfPages? = null,
     destinations: NavGraphBuilder.(NavHostController) -> Unit = { videoDestinations(it) },
 ) {
     val app = app()
@@ -88,61 +92,74 @@ internal fun PlaylistDialog(
     var mode by rememberSaveable { mutableStateOf(QueueMode.ORDER) }
     val cache = remember { QueueDetails() }
     var detail by remember { mutableStateOf<Detail?>(null) }
-    var pending by remember { mutableStateOf<QueueRequest?>(QueueRequest(index)) }
+    var loading by remember { mutableStateOf(true) }
     var failedTarget by remember { mutableStateOf<QueueRequest?>(null) }
     val messages = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val lastMessage = stringResource(R.string.queue_last)
     var verify by remember { mutableStateOf(false) }
     var showList by rememberSaveable { mutableStateOf(false) }
-    val video = videos.getOrNull(index) ?: return
-    val pause = remember(video.site, video.id) { PlaybackPauseHandle() }
-    val loading = pending != null
+    // Only unfiltered queues are backed by live shelf pages. Their caller may not
+    // recompose between successive page loads while the activity is stopped.
     val latestVideos by rememberUpdatedState(videos)
     val latestEnd by rememberUpdatedState(end)
-    fun select(target: Int, notifyEnd: Boolean = false) {
-        if (pending != null) return
-        messages.currentSnackbarData?.dismiss()
-        failedTarget = null
-        showList = false
-        if (target != index || detail == null) pending = QueueRequest(target, notifyEnd)
-    }
-    fun next(automatic: Boolean) = select(index + 1, notifyEnd = !automatic)
-    LaunchedEffect(pending) {
-        val request = pending ?: return@LaunchedEffect
+    fun entries() = queuePages?.content?.videos ?: latestVideos
+    fun complete() = queuePages?.end ?: latestEnd
+    fun repeatCurrent() = mode == QueueMode.ONE || (mode == QueueMode.ALL && complete() && entries().size == 1)
+    val video = entries().getOrNull(index) ?: return
+    val pause = remember { PlaybackPauseHandle() }
+
+    suspend fun switch(request: QueueRequest) {
         val requested = request.index
         var target = requested
         try {
-            if (requested == videos.size && !end) {
+            if (requested == entries().size && !complete()) {
                 loadMore()
-                snapshotFlow { latestVideos.size > requested || latestEnd }.first { it }
+                if (queuePages == null) snapshotFlow { latestVideos.size > requested || latestEnd }.first { it }
+                else check(entries().size > requested || complete())
             }
-            if (requested >= latestVideos.size) {
-                // The final page can be empty. Reassigning the same detail would leave Media3 ended.
-                when (val step = mode.next(index, latestVideos.size)) {
+            val items = entries()
+            if (requested >= items.size) {
+                when (val step = mode.next(index, items.size)) {
                     QueueStep.End -> {
                         if (request.notifyEnd) scope.launch { messages.showSnackbar(lastMessage) }
-                        return@LaunchedEffect
+                        return
                     }
                     QueueStep.Replay -> {
                         pause.replayQueueItem()
-                        return@LaunchedEffect
+                        return
                     }
                     is QueueStep.Select -> target = step.index
                 }
             }
-            val item = latestVideos.getOrNull(target) ?: return@LaunchedEffect
-            // A failed switch must not detach the current player or move the queue cursor.
+            val item = items.getOrNull(target) ?: return
             val loaded = cache.get(item) { loadDetail?.invoke(it) ?: app.api.detail(it) }
+            currentCoroutineContext().ensureActive()
+            // Commit only after a successful load. The active binding starts the next
+            // item immediately; recomposition merely displays the new cursor.
+            pause.queueDetail = loaded
+            pause.selectQueueItem?.invoke(loaded, repeatCurrent())
             detail = loaded
             index = target
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             failedTarget = request.copy(index = target)
             verify = e is VerificationRequired
         } finally {
-            pending = null
+            loading = false
         }
     }
+    fun select(target: Int, notifyEnd: Boolean = false) {
+        if (loading) return
+        messages.currentSnackbarData?.dismiss()
+        failedTarget = null
+        showList = false
+        if (target == index && detail != null) return
+        // Claim synchronously, then leave the Media3 listener before replacing its source.
+        loading = true
+        scope.launch(Dispatchers.Main) { switch(QueueRequest(target, notifyEnd)) }
+    }
+    fun next(automatic: Boolean) = select(index + 1, notifyEnd = !automatic)
+    LaunchedEffect(Unit) { switch(QueueRequest(index)) }
     LaunchedEffect(detail, videos.size, loading) {
         if (loading || detail == null || !app.prefs.getBoolean("prefetch", true)) return@LaunchedEffect
         for (item in lookAhead(videos, index)) {
@@ -181,7 +198,7 @@ internal fun PlaylistDialog(
                             return@Column
                         }
                         VideoPlayer(current, pauseHandle = pause, queueSwitching = loading,
-                            queueRepeat = mode == QueueMode.ONE || (mode == QueueMode.ALL && end && videos.size == 1),
+                            queueRepeat = repeatCurrent(),
                             onEnded = { if (nav.currentBackStackEntry == page) next(automatic = true) })
                         failedTarget?.let { target ->
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {

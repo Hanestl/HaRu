@@ -89,13 +89,14 @@ internal fun CollectionFollowRow(
     onResolved: (Boolean) -> Unit = {},
     change: (Boolean) -> Unit,
 ) {
+    val lookup = remember(target, signedIn) { SubscriptionLookup(setOf(target.path)) }
     var retry by remember(target) { mutableIntStateOf(0) }
     var pending by remember(target, signedIn, retry) { mutableStateOf(signedIn) }
     var followed by remember(target, signedIn, retry) { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(target, signedIn, retry) {
         if (signedIn) {
             try {
-                followed = collectionFollowed(target.path, load)
+                followed = lookup.next(load)[target.path]
                 followed?.let(onResolved)
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -109,6 +110,7 @@ internal fun CollectionFollowRow(
     val unknown = signedIn && followed == null
     val label = when {
         !signedIn -> R.string.account_login
+        unknown && lookup.hasMore -> R.string.account_more
         unknown -> R.string.account_retry
         followed == true -> R.string.account_unfollow
         else -> R.string.account_follow
@@ -354,11 +356,13 @@ internal fun FollowPicker(
     targets: List<FollowTarget>, load: suspend (Int) -> List<CollectionItem>,
     write: suspend (FollowTarget, Boolean) -> Unit, close: () -> Unit,
 ) {
-    val tasks = rememberTasks()
     val paths = remember(targets) { targets.map { it.path }.toSet() }
+    val tasks = key(paths) { rememberTasks() }
+    val lookup = remember(paths) { SubscriptionLookup(paths) }
+    val confirmed = remember(paths) { mutableMapOf<String, Boolean>() }
     var statuses by remember(paths) { mutableStateOf(emptyMap<String, Boolean>()) }
     fun refresh() {
-        tasks.launchRead { statuses = collectionStatuses(paths, load) }
+        tasks.launchRead { statuses = lookup.next(load) + confirmed }
     }
     LaunchedEffect(paths) { refresh() }
     AlertDialog(onDismissRequest = close, title = { Text(stringResource(Shelf.FOLLOWING.label)) },
@@ -372,7 +376,10 @@ internal fun FollowPicker(
                             Text(target.name, Modifier.weight(1f).padding(vertical = 12.dp))
                             if (followed != null) TextButton(enabled = !tasks.busy && tasks.error == 0, onClick = {
                                 tasks.launchTask {
+                                    lookup.restart()
+                                    confirmed.remove(target.path)
                                     write(target, !followed)
+                                    confirmed[target.path] = !followed
                                     statuses = statuses + (target.path to !followed)
                                 }
                             }) { Text(stringResource(if (followed) R.string.account_unfollow else R.string.account_follow)) }
@@ -380,7 +387,9 @@ internal fun FollowPicker(
                     }
                 }
                 if (!tasks.busy && tasks.error == 0 && statuses.size < paths.size) {
-                    TextButton(onClick = ::refresh) { Text(stringResource(R.string.account_retry)) }
+                    TextButton(onClick = ::refresh) {
+                        Text(stringResource(if (lookup.hasMore) R.string.account_more else R.string.account_retry))
+                    }
                 }
             }
         },

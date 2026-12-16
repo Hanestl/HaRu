@@ -45,4 +45,24 @@ class DownloadConcurrencyTest {
         assertNull(changes.progress.value["first"])
         assertEquals(DownloadProgress(1, 2), changes.progress.value["unrelated"])
     }
+
+    @Test fun cancelledBatchPublishesCommittedChangesWithoutDelayingOtherDownloads() = runTest {
+        val changes = DownloadChanges()
+        changes.progressed("retired", 1, 2)
+        val removal = launch(start = CoroutineStart.UNDISPATCHED) {
+            changes.batch { changed ->
+                changed("retired")
+                changed("deleted")
+                awaitCancellation()
+            }
+        }
+        assertNull(changes.progress.value["retired"])
+        assertEquals(0L, changes.records.value)
+        changes.changed("single")
+        changes.progressed("running", 5, 10)
+        assertEquals(1L, changes.records.value)
+        removal.cancelAndJoin()
+        assertEquals(2L, changes.records.value)
+        assertEquals(DownloadProgress(5, 10), changes.progress.value["running"])
+    }
 }
