@@ -41,11 +41,14 @@
     <string name="haru_orientation">Full-screen orientation</string>
     <string name="haru_preview">Video preview</string>
     <string name="haru_prefetch">Prefetch next page</string>
+    <string name="haru_idle_preload">Preload while idle</string>
+    <string name="haru_idle_preload_hint">When HaRu is open and idle, load the first page of home categories, library tabs and account profiles. Uses additional data.</string>
     <string name="haru_history">Save search history</string>
     <string name="haru_blur">Blur video thumbnails</string>
     <string name="haru_about">About HaRu</string>
     <string name="haru_update_source">Update source: %1$s</string>
     <string name="haru_channel">Update channel</string>
+    <string name="haru_channel_hint">Stable checks only official releases. Preview also includes newer pre-releases.</string>
     <string name="haru_stable">Stable</string>
     <string name="haru_preview_channel">Pre-release</string>
     <string name="haru_check">Check for updates</string>

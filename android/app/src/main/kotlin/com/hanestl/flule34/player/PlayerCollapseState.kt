@@ -31,13 +31,17 @@ internal class PlayerCollapseState(
     fun updatePlayback(paused: Boolean, fullscreen: Boolean) {
         this.paused = paused
         this.fullscreen = fullscreen
-        if (!paused || fullscreen) flingVelocityY = 0f
+        // Playback events can repeat during a fling. Only folding requires a pause.
+        if (!canFling(flingVelocityY)) flingVelocityY = 0f
     }
+
+    private fun canFling(y: Float) = !fullscreen && !composingComment &&
+        (paused || (y > 0f && hiddenPx > 0f))
 
     // Let the list drive a single decay. Its per-frame deltas are SideEffect, as are
     // unrelated programmatic scrolls, so only accept them during a vertical fling.
     override suspend fun onPreFling(available: Velocity): Velocity {
-        flingVelocityY = if (paused && !fullscreen && !composingComment) available.y else 0f
+        flingVelocityY = if (canFling(available.y)) available.y else 0f
         return Velocity.Zero
     }
 

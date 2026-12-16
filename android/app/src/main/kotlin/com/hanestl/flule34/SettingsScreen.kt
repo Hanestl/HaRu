@@ -329,6 +329,7 @@ internal fun SettingsScreen(
                 SettingsDropdown(R.string.haru_default_orientation, ContentOrientation.entries.associate { it.key to it.label() },
                     orientation.key) { prefs.edit { putString("defaultOrientation", it) } }
                 toggle("blurThumbnails", R.string.haru_blur, hint = R.string.haru_blur_hint)
+                toggle("idlePreload", R.string.haru_idle_preload, true, R.string.haru_idle_preload_hint)
                 toggle("prefetch", R.string.haru_prefetch, true)
             }
             SettingsGroup.Privacy -> Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -375,7 +376,7 @@ internal fun SettingsScreen(
                     }
                 }
                 action(stringResource(R.string.support_help), Icons.AutoMirrored.Outlined.HelpOutline) { navigate("help") }
-                SettingsField(R.string.haru_channel) {
+                SettingsField(R.string.haru_channel, R.string.haru_channel_hint) {
                     val channels = mapOf("stable" to stringResource(R.string.haru_stable),
                         "prerelease" to stringResource(R.string.haru_preview_channel))
                     SettingsSegments(channels, text("updateChannel", "stable")) { channel ->

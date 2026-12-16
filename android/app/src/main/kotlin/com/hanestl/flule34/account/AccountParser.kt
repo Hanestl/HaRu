@@ -3,6 +3,7 @@ package com.hanestl.flule34.account
 import com.hanestl.flule34.*
 import com.hanestl.flule34.network.absolute
 import com.hanestl.flule34.network.imageUrl
+import com.hanestl.flule34.network.resolvePage
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -220,6 +221,16 @@ internal object AccountParser {
         return photos.firstNotNullOfOrNull { it.subscriptionImage() }.orEmpty()
     }
 
+    // The member area can include other users (navigation, comments and recommendations).
+    // Only read a profile header, even when the author has no image of their own.
+    fun memberAvatar(doc: Document): String =
+        doc.select(".ma-hero .ma-av, .channel_logo .avatar")
+            .firstNotNullOfOrNull { it.subscriptionAvatar().ifBlank { null } }.orEmpty()
+
+    fun modelAvatar(doc: Document): String =
+        doc.select(".brand_image_wrapper, .brand_image, .model-avatar")
+            .firstNotNullOfOrNull { it.subscriptionAvatar().ifBlank { null } }.orEmpty()
+
     fun subscriptions(site: Site, doc: Document): List<CollectionItem> {
         if (site == Site.HANIME) return doc.select(".subscriptions-nav .subscriptions-artist-card").mapNotNull { card ->
             val name = card.label(".card-mobile-title").ifEmpty { return@mapNotNull null }
@@ -233,7 +244,7 @@ internal object AccountParser {
                 if (slug.isNotBlank()) return@mapNotNull CollectionItem(slug, category, "/categories/$slug/", card.subscriptionAvatar())
             }
             for (a in card.select("a[href]")) {
-                val path = site.base.toHttpUrl().resolve(a.attr("href"))?.encodedPath ?: continue
+                val path = runCatching { site.resolvePage(a.attr("href")) }.getOrNull()?.encodedPath ?: continue
                 if (!subscriptionPath.matches(path)) continue
                 val name = card.attr("data-title").ifBlank { a.attr("title") }
                     .ifBlank { card.selectFirst("img")?.attr("alt").orEmpty() }

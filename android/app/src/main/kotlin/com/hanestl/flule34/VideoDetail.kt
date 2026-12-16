@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -42,6 +43,8 @@ import com.hanestl.flule34.feed.PreviewDialog
 import com.hanestl.flule34.player.PlaybackPauseHandle
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import kotlin.math.roundToInt
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
@@ -292,7 +295,7 @@ internal fun DetailLoading(video: Video, back: () -> Unit) {
             CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
             IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.haru_go_back), tint = Color.White) }
         }
-        DetailTabs(0, enabled = false) {}
+        DetailTabs(null) {}
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, top = 16.dp, end = 16.dp)) {
             if (video.title.isNotBlank()) Text(video.title.trim(), style = MaterialTheme.typography.headlineSmall)
             else LoadingBlock(Modifier.fillMaxWidth().height(24.dp), 6)
@@ -353,20 +356,32 @@ private fun StatChip(icon: ImageVector, label: String) {
 }
 
 @Composable
-private fun DetailTabs(selected: Int, enabled: Boolean = true, select: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().height(36.dp).background(MaterialTheme.colorScheme.surface)) {
-        listOf(R.string.vdetail_intro, R.string.account_comments).forEachIndexed { index, title ->
-            val active = selected == index
-            Box(Modifier.weight(1f).fillMaxHeight().selectable(active, enabled, Role.Tab) { select(index) },
-                contentAlignment = Alignment.Center) {
-                Text(stringResource(title), style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    color = if (active) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else .6f))
-                if (active && enabled) Box(Modifier.align(Alignment.BottomCenter).width(40.dp).height(3.dp)
-                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)))
+internal fun DetailTabs(pager: PagerState?, select: (Int) -> Unit) {
+    val selected = pager?.currentPage ?: 0
+    val enabled = pager != null
+    Box(Modifier.fillMaxWidth().height(36.dp).background(MaterialTheme.colorScheme.surface)) {
+        Row(Modifier.matchParentSize()) {
+            listOf(R.string.vdetail_intro, R.string.account_comments).forEachIndexed { index, title ->
+                val active = selected == index
+                Box(Modifier.weight(1f).fillMaxHeight().selectable(active, enabled, Role.Tab) { select(index) },
+                    contentAlignment = Alignment.Center) {
+                    Text(stringResource(title), style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else .6f))
+                }
             }
         }
+        if (pager != null) Spacer(Modifier.align(Alignment.BottomStart).layout { measurable, constraints ->
+            val line = measurable.measure(constraints)
+            val tabWidth = constraints.maxWidth / 2f
+            layout(constraints.maxWidth, line.height) {
+                val page = (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
+                val x = (tabWidth - line.width) / 2f + tabWidth * page
+                line.placeRelative(x.roundToInt(), 0)
+            }
+        }.width(40.dp).height(3.dp).testTag("detail-tab-indicator")
+            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)))
     }
     HorizontalDivider()
 }
@@ -403,7 +418,7 @@ internal fun DetailBody(
         val body = Modifier.weight(1f).nestedScroll(collapse)
         if (comments == null) Box(body) { content() }
         else {
-            DetailTabs(pager.currentPage) { scope.launch { pager.scrollToPage(it) } }
+            DetailTabs(pager) { scope.launch { pager.animateScrollToPage(it) } }
             var visited by rememberSaveable(data.video.id) { mutableStateOf(false) }
             LaunchedEffect(pager.currentPage) { if (pager.currentPage == 1) visited = true }
             HorizontalPager(state = pager, modifier = body, beyondViewportPageCount = 1) { page ->

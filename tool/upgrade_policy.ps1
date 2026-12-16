@@ -9,7 +9,7 @@ function Assert-HaruAbis {
 function Test-HaruPackage {
     param([Parameter(Mandatory)][string[]]$Badging, [string]$ExpectedVersion)
 
-    if ($badging[0] -cnotmatch "^package: name='com[.]hanestl[.]flule34' versionCode='([0-9]+)' versionName='([0-9]+[.][0-9]+[.][0-9]+)'") {
+    if ($badging[0] -cnotmatch "^package: name='com[.]hanestl[.]flule34' versionCode='([0-9]+)' versionName='((?:0|[1-9][0-9]*)[.](?:0|[1-9][0-9]*)[.](?:0|[1-9][0-9]*)(?:-(?:alpha|beta|rc)[.][1-9][0-9]*)?)'") {
         throw "Unexpected package or version format"
     }
     $code = [long]$Matches[1]
@@ -27,7 +27,7 @@ function Test-HaruPackage {
     }
     if ($Badging -contains "application-debuggable") { throw "Release must not be debuggable" }
     # The legacy updater compares versionName. Android also checks the split APK versionCode.
-    if ($code -le 2052 -or [version]$name -le [version]"2.7.0") {
+    if ($code -le 2052 -or [version]($name.Split('-')[0]) -le [version]"2.7.0") {
         throw "Not an upgrade from HaRu 2.7.0 (2052)"
     }
     [pscustomobject]@{ Name = $name; Code = $code }

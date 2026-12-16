@@ -19,6 +19,13 @@ $target = "targetSdkVersion:'36'"
 $good = @($header, $sdk, $abi, $target)
 $info = Test-HaruPackage $good "2.7.1"
 if ($info.Code -ne 20053 -or $info.Name -ne "2.7.1") { throw "Wrong version parsed" }
+foreach ($v in @("2.8.0-alpha.1", "2.8.0-beta.3", "2.8.0-rc.12")) {
+    Test-HaruPackage ($good -replace "2[.]7[.]1", $v) $v | Out-Null
+}
+foreach ($v in @("2.8.0-rc.0", "2.8.0-rc.01", "2.8.0-debug", "2.8.0-rc", "02.8.0")) {
+    Assert-Rejected { Test-HaruPackage ($good -replace "2[.]7[.]1", $v) } "Unexpected package"
+}
+Assert-Rejected { Test-HaruPackage ($good -replace "2[.]7[.]1", "2.8.0-rc.1") "2.8.0" } "release tag"
 Assert-Rejected { Test-HaruPackage ($good -creplace "hanestl", "Hanestl") } "Unexpected package"
 Assert-Rejected { Test-HaruPackage ($good -replace "flule34", "flule34.nativedebug") } "Unexpected package"
 Assert-Rejected { Test-HaruPackage ($good + "application-debuggable") } "debuggable"
@@ -91,4 +98,4 @@ Assert-HaruDownloadPaths $paths
 Assert-Rejected { Assert-HaruDownloadPaths ($paths -creplace "Download/Flule34/", "Download/") } "shared download directory"
 Assert-Rejected { Assert-HaruDownloadPaths ($paths + "  E: root-path") } "shared download directory"
 Assert-Rejected { Assert-HaruDownloadPaths ($paths -creplace "external-path", "files-path") } "shared download directory"
-Write-Host "Upgrade policy passed: 7 accepted and 36 rejected cases"
+Write-Host "Upgrade policy passed: 10 accepted and 42 rejected cases"

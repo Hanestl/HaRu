@@ -21,7 +21,11 @@ private fun OkHttpClient.metadata(url: String, accept: String, limit: Long = 2_0
     }
 }
 
-private val previewTitle = Regex("""\b(alpha|beta|preview|rc|pre-release)\b""", RegexOption.IGNORE_CASE)
+// GitHub Atom entries lack the API prerelease flag; also recognize numbered and localized titles.
+private val previewTitle = Regex(
+    """\b(?:alpha|beta|preview|rc|pre[ -]?release)[0-9]*\b|预发布|预览版|测试版|候选版""",
+    RegexOption.IGNORE_CASE,
+)
 
 private fun OkHttpClient.feedEntries(): JSONArray {
     val xml = metadata("$releaseRepository.atom", "application/atom+xml, application/xml")

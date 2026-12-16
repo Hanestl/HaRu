@@ -83,6 +83,20 @@ class ReleaseLookupTest {
         assertFalse(preview.installable)
     }
 
+    @Test fun atomRecognizesPreviewTitlesAndPromotesAnInstalledRcOnEitherChannel() {
+        val xml = """
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry><title>HaRu RC1</title><link rel="alternate" href="$releaseRepository/tag/v3.0.0"/></entry>
+              <entry><title>HaRu 预发布版</title><link rel="alternate" href="$releaseRepository/tag/v2.9.0"/></entry>
+              <entry><title>HaRu 2.8.0</title><link rel="alternate" href="$releaseRepository/tag/$tag"/></entry>
+            </feed>
+        """.trimIndent()
+        assertEquals("2.8.0", lookupRelease(client(xml = xml), false, "2.8.0-rc.1")?.version)
+        assertEquals("3.0.0", lookupRelease(client(xml = xml), true, "2.8.0-rc.1")?.version)
+        val finalOnly = xml.lineSequence().filterNot { "RC1" in it || "预发布版" in it }.joinToString("\n")
+        assertEquals("2.8.0", lookupRelease(client(xml = finalOnly), true, "2.8.0-rc.1")?.version)
+    }
+
     @Test fun validApiWithoutNewerVersionSkipsFeed() {
         assertNull(lookupRelease(client(200, "[]"), false, "2.7.1"))
         assertEquals(1, requests.size)

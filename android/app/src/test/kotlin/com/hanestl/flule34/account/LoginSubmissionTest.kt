@@ -14,6 +14,21 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LoginSubmissionTest {
+    @Test fun onlyAnExplicitVerificationResponseContinuesToTheOfficialPage() = runTest {
+        val tasks = Tasks(this)
+        var opens = 0
+        fun submit(label: Int) = tasks.submitLogin(request = { throw AccountError(label) },
+            onVerification = { opens++ }) { error("Unexpected success") }
+        submit(com.hanestl.flule34.R.string.signin_form_failed)
+        runCurrent()
+        assertEquals(0, opens)
+        assertEquals(com.hanestl.flule34.R.string.signin_form_failed, tasks.error)
+        submit(com.hanestl.flule34.R.string.account_verify)
+        runCurrent()
+        assertEquals(1, opens)
+        assertEquals(0, tasks.error)
+    }
+
     @Test fun releasedLoginPageIgnoresLateCompletionAndRedirects() {
         val checks = WebLoginChecks()
         val site = com.hanestl.flule34.Site.HANIME

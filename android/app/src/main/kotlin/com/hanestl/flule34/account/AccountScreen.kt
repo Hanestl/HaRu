@@ -56,9 +56,7 @@ fun AccountScreen(site: Site, onVideo: (Video) -> Unit, session: String = "") = 
 internal fun AccountLibraryContent(
     site: Site, user: String?, session: String = "", content: @Composable (Shelf, Boolean) -> Unit,
 ) {
-    val tabs = if (site == Site.HANIME) {
-        listOf(Shelf.HISTORY, Shelf.PLAYLISTS, Shelf.FOLLOWING, Shelf.LIKES, Shelf.SAVED)
-    } else listOf(Shelf.HISTORY, Shelf.PLAYLISTS, Shelf.FOLLOWING, Shelf.FAVORITES)
+    val tabs = libraryShelves(site)
     var selected by rememberSaveable { mutableIntStateOf(0) }
     // Keep the selected tab across sign-in, but never reuse another account’s shelf state.
     val owner = user?.takeIf { it.isNotBlank() }?.let { "${site.name}:$session:$it" }
@@ -382,7 +380,7 @@ private fun ShelfResults(
                 }
             } else if (shelf == Shelf.FOLLOWING && child == null) {
                 SubscriptionBrowser(pages, tasks, LayoutColumns.SUBSCRIPTIONS.read(app().prefs), open,
-                    { deletion = it }, api.activityCache, active) {
+                    { deletion = it }, api.activityCache, active, avatars = app().subscriptionAvatars) {
                     api.page(Shelf.FOLLOWING, 1, it).videos
                 }
             } else if (hanimeDirectory && page.empty && tasks.error == 0) {

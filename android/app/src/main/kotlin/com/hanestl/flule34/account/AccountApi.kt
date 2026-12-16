@@ -124,9 +124,9 @@ internal fun passwordChangeError(length: Int, matching: Boolean): Int = when {
 
 private val r34Favorites = R34Favorites()
 
-internal class AccountApi(private val app: HaruApp, val site: Site) {
+internal class AccountApi(private val app: HaruApp, val site: Site, private val background: Boolean = false) {
     private val origin = site.base.toHttpUrl()
-    private val client = app.client.newBuilder().followRedirects(false).retryOnConnectionFailure(false).build()
+    private val client = (if (background) app.preloadClient else app.client).newBuilder().followRedirects(false).retryOnConnectionFailure(false).build()
     private val accountKey = "account_${site.name}_id"
     private val hanime get() = site == Site.HANIME
     private val user get() = app.prefs.getString(accountKey, null) ?: requireLogin()
@@ -137,6 +137,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site) {
     }
 
     private fun rememberUser(id: String?) {
+        if (background) return
         if (app.prefs.getString(accountKey, null) != id) {
             app.prefs.edit { putString(accountKey, id) }
             if (!hanime) r34Favorites.session(id)
@@ -217,10 +218,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site) {
     suspend fun login(email: String, password: String) = withContext(Dispatchers.IO) {
         if (email.isBlank() || password.isEmpty()) throw AccountError(R.string.signin_form_failed)
         val account = if (hanime) {
-            hanimeLogin(::document) { token ->
-                val fields = mapOf("_token" to token, "email" to email.trim(), "password" to password)
-                Jsoup.parse(request("/login", fields, referrer = site.base + "/login"), site.base)
-            }
+            hanimeLogin(client, email, password)
         } else {
             try {
                 val fields = mapOf(

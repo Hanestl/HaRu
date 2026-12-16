@@ -19,8 +19,16 @@ class HaruApp : Application(), SingletonImageLoader.Factory {
     val prefs: SharedPreferences by lazy { getSharedPreferences("haru", MODE_PRIVATE) }
     val store by lazy { LocalStore(this) }
     internal val downloadSlots = DownloadSlots { parallelism }
-    val client: OkHttpClient by lazy { createClient(this) }
+    internal val idlePreloader = IdlePreloader()
+    internal val foregroundLoads = ForegroundLoads()
+    internal val preloadDispatcher = okhttp3.Dispatcher()
+    val client: OkHttpClient by lazy { createClient(this).newBuilder().eventListener(foregroundLoads).build() }
+    internal val preloadClient by lazy {
+        client.newBuilder().dispatcher(preloadDispatcher).eventListener(okhttp3.EventListener.NONE)
+            .callTimeout(12, java.util.concurrent.TimeUnit.SECONDS).build()
+    }
     val api by lazy { SiteApi(client) }
+    internal val subscriptionAvatars by lazy { com.hanestl.flule34.account.SubscriptionAvatars(client) }
     internal val diagnostics by lazy { DiagnosticLog(java.io.File(noBackupFilesDir, "diagnostics")) }
     internal fun logEvent(event: DiagnosticEvent, status: Int = 0) {
         appScope.launch(Dispatchers.IO) {

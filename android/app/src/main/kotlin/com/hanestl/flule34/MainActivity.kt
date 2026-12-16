@@ -3,6 +3,9 @@ package com.hanestl.flule34
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.MotionEvent
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -24,6 +27,35 @@ internal fun HaruApp.localizedContext(): Context = withHaruLanguage(prefs.getStr
 
 class MainActivity : ComponentActivity() {
     private var attachedLanguage: String? = null
+    internal val idleWindow = MutableStateFlow(IdleWindow())
+
+    override fun onResume() {
+        super.onResume()
+        idleWindow.update { it.copy(resumed = true, focused = hasWindowFocus(), revision = it.revision + 1) }
+    }
+
+    override fun onPause() {
+        idleWindow.update { it.copy(resumed = false, touching = false) }
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        idleWindow.update { it.copy(focused = hasFocus, touching = false, revision = it.revision + 1) }
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        idleWindow.update { it.copy(revision = it.revision + 1) }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> idleWindow.update { it.copy(touching = true) }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> idleWindow.update { it.copy(touching = false) }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
 
     override fun attachBaseContext(base: Context) {
         val language = base.getSharedPreferences("haru", MODE_PRIVATE).getString("language", "system")

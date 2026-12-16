@@ -2,15 +2,24 @@ package com.hanestl.flule34.feed
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.hanestl.flule34.R
 import com.hanestl.flule34.Site
 import kotlin.math.abs
 import org.junit.Rule
@@ -22,13 +31,76 @@ class HomeChannelSwipeTest {
     @Test fun ruleChipsAreCenteredAsAGroup() {
         ui.setContent {
             MaterialTheme {
-                ChannelTabs(listOf("A", "B", "C", "D"), 1, home = Site.R34) {}
+                CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                    ChannelTabs(homeChannels(Site.R34).map { it.title }, 1, home = Site.R34) {}
+                }
             }
         }
         val strip = ui.onNode(hasScrollToIndexAction()).fetchSemanticsNode().boundsInRoot
-        val first = ui.onNodeWithText("A").fetchSemanticsNode().boundsInRoot
-        val last = ui.onNodeWithText("D").fetchSemanticsNode().boundsInRoot
+        val first = ui.onNodeWithText(ui.activity.getString(R.string.feed_following)).fetchSemanticsNode().boundsInRoot
+        val last = ui.onNodeWithText(ui.activity.getString(R.string.feed_rated)).fetchSemanticsNode().boundsInRoot
         check(abs((first.left - strip.left) - (strip.right - last.right)) < 3f)
+    }
+
+    @Test fun quickFiltersCenterWhenTheyFitAndScrollWhenNarrow() {
+        val width = mutableStateOf(480.dp)
+        ui.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                    Box(Modifier.width(width.value).testTag("ranges")) { HomeRanges(Filters()) {} }
+                }
+            }
+        }
+        val strip = ui.onNodeWithTag("ranges").fetchSemanticsNode().boundsInRoot
+        val first = ui.onNodeWithText(ui.activity.getString(R.string.feed_orientation))
+        val middle = ui.onNodeWithText(ui.activity.getString(R.string.feed_home_duration))
+        val last = ui.onNodeWithText(ui.activity.getString(R.string.feed_home_date))
+        val left = first.fetchSemanticsNode().boundsInRoot
+        val center = middle.fetchSemanticsNode().boundsInRoot
+        val right = last.fetchSemanticsNode().boundsInRoot
+        check(left.right < center.left && center.right < right.left)
+        check(abs((left.left - strip.left) - (strip.right - right.right)) < 3f)
+        ui.runOnIdle { width.value = 180.dp }
+        first.assertIsDisplayed()
+        last.performScrollTo().assertIsDisplayed()
+        first.performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun tabColorsFollowDragAndReverseBeforeSelectionCommits() {
+        val state = FeedState()
+        val channels = listOf("A", "B", "C").map { Channel("path", it, it) }
+        ui.setContent {
+            MaterialTheme(colorScheme = lightColorScheme(secondaryContainer = Color.Black)) {
+                Box(Modifier.fillMaxSize().background(Color.White)) {
+                    HomeChannelPager(state, Site.HANIME, channels, openFilters = {}) {
+                        Spacer(Modifier.fillMaxSize())
+                    }
+                }
+            }
+        }
+        val root = ui.onRoot()
+        val start = ui.onNodeWithText("B")
+        val end = ui.onNodeWithText("C")
+        // Sample the empty leading padding, away from both the label and the outline.
+        fun fill(tab: SemanticsNodeInteraction): Float {
+            val image = tab.captureToImage().toPixelMap()
+            return image[image.width / 5, image.height / 2].red
+        }
+        val selected = fill(start)
+        val idle = fill(end)
+        root.performTouchInput {
+            down(center.copy(x = width * 0.9f))
+            moveTo(center.copy(x = width * 0.2f), delayMillis = 200)
+        }
+        val outgoing = fill(start)
+        val incoming = fill(end)
+        check(selected < incoming && incoming < outgoing && outgoing < idle)
+        start.assertIsSelected()
+        root.performTouchInput { moveTo(center.copy(x = width * 0.65f), delayMillis = 200) }
+        check(fill(start) < outgoing && fill(end) > incoming)
+        root.performTouchInput { up() }
+        start.assertIsSelected()
+        end.assertIsNotSelected()
     }
 
     @Test fun ruleHomeSwipes() = checkSwipes(Site.R34)

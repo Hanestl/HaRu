@@ -57,6 +57,33 @@ class PlayerCollapseStateTest {
         expectHidden(185f)
     }
 
+    @Test fun resumedPlaybackKeepsDownwardFlingAcrossPlaybackEventsButCannotFold() = runTest {
+        state.updatePlayback(paused = true, fullscreen = false)
+        drag(-120f)
+        state.updatePlayback(paused = false, fullscreen = false)
+        assertEquals(0f, drag(-30f), 0f)
+        val up = Velocity(0f, -1500f)
+        state.onPreFling(up)
+        assertEquals(Offset.Zero, state.onPreScroll(Offset(0f, -40f), inertia))
+        state.onPostFling(up, Velocity.Zero)
+        expectHidden(120f)
+
+        atTop = false
+        val down = Velocity(0f, 1500f)
+        assertEquals(Velocity.Zero, state.onPreFling(down))
+        val frame = Offset(0f, 60f)
+        assertEquals(Offset.Zero, state.onPreScroll(frame, inertia))
+        state.updatePlayback(paused = false, fullscreen = false)
+        atTop = true
+        val remainder = Offset(0f, 20f)
+        assertEquals(remainder, state.onPostScroll(frame - remainder, remainder, inertia))
+        expectHidden(100f)
+        assertEquals(frame, state.onPreScroll(frame, inertia))
+        assertEquals(Offset(0f, 40f), state.onPreScroll(frame, inertia))
+        expectHidden(0f)
+        state.onPostFling(down, Velocity.Zero)
+    }
+
     @Test fun horizontalFlingNewDragAndResumingPlaybackDoNotCarryVerticalInertia() = runTest {
         state.updatePlayback(paused = true, fullscreen = false)
         val frame = Offset(0f, -50f)

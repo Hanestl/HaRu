@@ -1,10 +1,21 @@
 package com.hanestl.flule34.account
 
 import com.hanestl.flule34.Site
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 internal const val ACCOUNT_CACHE_MS = 120_000L
 internal const val SHELF_CACHE_MS = 30 * 60_000L
 internal fun accountClockMs(): Long = System.nanoTime() / 1_000_000L
+
+internal fun libraryShelves(site: Site) = if (site == Site.HANIME) {
+    listOf(Shelf.HISTORY, Shelf.PLAYLISTS, Shelf.FOLLOWING, Shelf.LIKES, Shelf.SAVED)
+} else listOf(Shelf.HISTORY, Shelf.PLAYLISTS, Shelf.FOLLOWING, Shelf.FAVORITES)
+
+internal fun firstShelfKey(site: Site, session: String, owner: String, shelf: Shelf) =
+    ShelfKey(site, "$session:$owner", shelf, historyOrder = if (site == Site.HANIME && shelf == Shelf.HISTORY) {
+        PlaylistFilter().historyPageOrder
+    } else null)
 
 // Only remote query inputs belong here. Local filters are applied to the restored rows.
 internal data class ShelfKey(
@@ -34,6 +45,17 @@ internal class ShelfCache(private val capacity: Int = 32, private val clock: () 
     @Synchronized fun isCurrent(key: ShelfKey, token: Entry) = entries[key] === token
 
     fun fresh(entry: Entry): Boolean = entry.loadedAt?.let { clock() - it in 0L until SHELF_CACHE_MS } == true
+
+    // Never replace a retained range or extend its TTL from just the first page.
+    suspend fun preload(key: ShelfKey, fetch: suspend () -> Page) {
+        val token = synchronized(this) {
+            if (lookup(key) != null) return
+            begin(key)
+        }
+        val first = Page().append(fetch())
+        currentCoroutineContext().ensureActive()
+        publish(key, token, first, 1, first.empty, refresh = true)
+    }
 
     @Synchronized fun begin(key: ShelfKey): Entry {
         val entry = entries[key]?.copy(loadedAt = null) ?: Entry()

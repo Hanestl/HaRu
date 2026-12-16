@@ -135,6 +135,7 @@ internal fun SubscriptionBrowser(
     pages: ShelfPages, tasks: Tasks, columns: Int, open: (CollectionItem) -> Unit,
     unfollow: (CollectionItem) -> Unit,
     cache: SubscriptionActivityCache? = null, active: Boolean = true,
+    avatars: SubscriptionAvatars? = null,
     recent: suspend (CollectionItem) -> List<Video>,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -214,7 +215,8 @@ internal fun SubscriptionBrowser(
     val focus = LocalFocusManager.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val emptyHeight = (maxHeight - 90.dp).coerceAtLeast(0.dp)
-        SubscriptionGrid(visible, columns, !tasks.busy && !pages.needsSubscriptionRefill, open, unfollow, state = state, header = {
+        SubscriptionGrid(visible, columns, !tasks.busy && !pages.needsSubscriptionRefill, open, unfollow,
+            state = state, avatars = avatars, active = active, header = {
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 LibrarySearchField(query, R.string.subscription_search, Modifier.weight(1f)) { query = it }
@@ -259,11 +261,31 @@ private fun List<Video>.minOfOrNullPublishedAge(now: Long): Long? =
     mapNotNull { publishedAge(it.publishedLabel, now) }.minOrNull()
 
 @Composable
+private fun subscriptionImage(
+    item: CollectionItem, avatars: SubscriptionAvatars?, state: LazyGridState, active: Boolean,
+): String {
+    if (item.image.isNotBlank() || avatars == null) return item.image
+    var image by remember(item.path, avatars) { mutableStateOf(avatars.cached(item.path).orEmpty()) }
+    if (active && image.isEmpty()) {
+        LaunchedEffect(item.path, avatars, state) {
+            // A grid can precompose rows that never become visible during a fling.
+            delay(200)
+            snapshotFlow {
+                !state.isScrollInProgress && state.layoutInfo.visibleItemsInfo.any { it.key == item.id }
+            }.first { it }
+            image = avatars.resolve(item)
+        }
+    }
+    return image
+}
+
+@Composable
 internal fun SubscriptionGrid(
     subscriptions: List<CollectionItem>, columns: Int, enabled: Boolean,
     open: (CollectionItem) -> Unit, unfollow: (CollectionItem) -> Unit,
     header: (@Composable () -> Unit)? = null,
     state: LazyGridState = rememberLazyGridState(),
+    avatars: SubscriptionAvatars? = null, active: Boolean = true,
     footer: @Composable () -> Unit,
 ) {
     val compact = columns == 2
@@ -290,7 +312,10 @@ internal fun SubscriptionGrid(
                     .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 10.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     val diameter = if (compact) 38 else 44
-                    SiteAvatar(Site.R34, item.image, diameter, icon)
+                    val image = if (kind == "models" || kind == "members") {
+                        subscriptionImage(item, avatars, state, active)
+                    } else item.image
+                    SiteAvatar(Site.R34, image, diameter, icon)
                     Spacer(Modifier.width(if (compact) 9.dp else 12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(item.name, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)

@@ -14,7 +14,7 @@ internal class ShelfPages(
         if (number == 0) return true
         val key = cacheKey ?: return false
         val current = cache.lookup(key) ?: return true
-        return current !== entry || !cache.fresh(current)
+        return current !== entry || !cache.fresh(current) || (playlistSite != null && !end)
     }
 
     private fun publish(refresh: Boolean) {
@@ -26,9 +26,14 @@ internal class ShelfPages(
     // scroll anchor and invalidate the next offset when the remote order changes.
     suspend fun revalidate() {
         val key = checkNotNull(cacheKey)
+        // Idle loading caches only the directory head. Complete it on a foreground visit,
+        // preserving the usual all-or-nothing publication and never replaying page one.
+        val head = entry?.takeIf { playlistSite != null && !it.end && cache.fresh(it) && cache.isCurrent(key, it) }
         val token = cache.begin(key)
         entry = token
-        val updated = ShelfPages(playlistSite, fetch = fetch)
+        val updated = ShelfPages(playlistSite) { page ->
+            if (page == 1 && head != null) head.content else fetch(page)
+        }
         try {
             do {
                 updated.load(updated.number + 1)

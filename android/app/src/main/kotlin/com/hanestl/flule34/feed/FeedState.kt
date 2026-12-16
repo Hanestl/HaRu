@@ -10,6 +10,9 @@ import com.hanestl.flule34.network.LoadIssue
 import com.hanestl.flule34.network.loadIssue
 import kotlinx.coroutines.*
 
+// Only the two top-level destinations share their actual timelines with idle loading.
+internal val LocalHomeFeeds = staticCompositionLocalOf<Map<Site, FeedState>> { emptyMap() }
+
 internal class Timeline {
     val grid = LazyStaggeredGridState()
     var videos by mutableStateOf<List<Video>>(emptyList())
@@ -26,6 +29,15 @@ internal class Timeline {
     var issue by mutableStateOf(LoadIssue.GENERIC)
 
     val canPrefetchFirstPage get() = next == 1 && !busy && !pending && !refresh
+
+    fun acceptIdlePage(first: List<Video>) {
+        if (!canPrefetchFirstPage || failed != 0) return
+        if (first.isNotEmpty()) acceptPrefetch(first)
+        else if (videos.isEmpty()) {
+            more = false
+            next = 2
+        }
+    }
 
     fun acceptPrefetch(firstPage: List<Video>) {
         // Foreground requests may have advanced the page while prefetch was in flight.
@@ -135,6 +147,18 @@ internal class HomeChannels {
 
 internal class HomeNavigation : ViewModel() {
     val channels = HomeChannels()
+
+    // Retain just the current pair of owners: searches can switch sites within either home.
+    private var owners: Map<Site, String>? = null
+    private var state: FeedState? = null
+
+    fun current(sessions: Map<Site, String>): FeedState {
+        if (sessions != owners) {
+            owners = sessions
+            state = FeedState(channels)
+        }
+        return checkNotNull(state)
+    }
 }
 
 internal class FeedState(private val home: HomeChannels = HomeChannels()) : ViewModel() {
@@ -207,6 +231,9 @@ internal class FeedState(private val home: HomeChannels = HomeChannels()) : View
         return entry
     }
     fun canPrefetch(listing: Listing) = cache[listing.cacheKey()]?.canPrefetchFirstPage != false
+    fun canPreload(listing: Listing) = cache[listing.cacheKey()]?.let { it.canPrefetchFirstPage && it.failed == 0 } ?: true
+    fun homeListing(site: Site, channel: Channel, page: Int) =
+        Listing(site, channel, "", if (channel.following) Filters() else filtersFor(page), "")
     private var collectionDefaultSort = "post_date"
     val hasCollectionConditions get() = collection?.let { item ->
         item.kind in setOf("tag", "category", "model") && item.id.isNotBlank() &&

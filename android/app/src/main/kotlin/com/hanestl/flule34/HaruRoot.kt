@@ -28,6 +28,10 @@ import com.hanestl.flule34.account.LibraryScopes
 import com.hanestl.flule34.downloads.DownloadsScreen
 import com.hanestl.flule34.downloads.DownloadSettings
 import com.hanestl.flule34.feed.FeedScreen
+import com.hanestl.flule34.feed.LocalHomeFeeds
+import com.hanestl.flule34.feed.FeedState
+import com.hanestl.flule34.feed.HomeNavigation
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hanestl.flule34.network.DiscoveryItem
 import androidx.compose.material.icons.outlined.*
 import com.hanestl.flule34.translate.TranslationScreen
@@ -214,6 +218,12 @@ internal fun HaruRoot(
         val profiles = rememberProfileSlots(values)
         val ruleSession = rememberLibrarySession(Site.R34, values)
         val hanimeSession = rememberLibrarySession(Site.HANIME, values)
+        val sessions = mapOf(Site.R34 to ruleSession, Site.HANIME to hanimeSession)
+        val feeds = mutableMapOf<Site, FeedState>()
+        for (site in Site.entries) {
+            val navigation: HomeNavigation = viewModel(key = "home:$site") { HomeNavigation() }
+            feeds[site] = navigation.current(sessions)
+        }
         var startupItem by remember { mutableStateOf<Release?>(null) }
         StartupUpdate { item ->
             startupItem = item
@@ -221,6 +231,9 @@ internal fun HaruRoot(
         }
         val entry by nav.currentBackStackEntryAsState()
         val current = entry?.destination?.route
+        (LocalActivity.current as? MainActivity)?.let { activity ->
+            IdlePreload(current in tabs && values["idlePreload"] != false, activity.idleWindow, feeds, profiles, sessions)
+        }
         // Reordering tabs should only change the start destination on the next launch.
         val first = rememberSaveable { initialTab(values["navigationOrder"] as? String) }
         val openVideo: (Video) -> Unit = { nav.openVideoDetail(it) }
@@ -248,7 +261,9 @@ internal fun HaruRoot(
                                 if (hidden) hiddenEntries[page.id] = true else hiddenEntries.remove(page.id)
                             }
                         }
-                        CompositionLocalProvider(LocalHideBottomBar provides setHidden) { feed(site, openVideo) }
+                        CompositionLocalProvider(LocalHideBottomBar provides setHidden, LocalHomeFeeds provides feeds) {
+                            feed(site, openVideo)
+                        }
                     }
                 }
                 composable("library") {

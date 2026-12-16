@@ -8,6 +8,10 @@
 
 ## 2. 本地原生构建
 
+两个更新通道共用包名和正式签名。稳定版只接收正式发布；预发布版在正式版和预发布版中选取比当前版本更新的最高版本。切回稳定版不会降级。
+
+正式标签使用 `v2.8.0` 这样的三段版本号。测试标签可以使用 `v2.8.0-alpha.1`、`v2.8.0-beta.1` 或 `v2.8.0-rc.1`，末尾序号从 1 开始。发布流程将测试标签标为 GitHub Pre-release，并保留原 Latest。每次发版都要将 `versionName` 设为去掉 v 的完整标签，并在两个通道间持续递增 `versionCode`。转正时用新标签和新版本码重新构建。
+
 在 Android Studio 中打开 `android`。使用 JDK 21 和 Android SDK 37.1，最低支持 API 24。调试版包名以 `.nativedebug` 结尾。
 
 使用 AGP 9.5.3（内置 D8 9.5.29）处理 Coil 3.7.0 带入的 Kotlin 2.5.0 标准库。AGP 9.3.1 的 D8 9.3.16 只能读取到 2.4 元数据。以后调整工具链时，先用 `:app:dependencyInsight --configuration releaseRuntimeClasspath --dependency org.jetbrains.kotlin:kotlin-stdlib` 核对解析版本，再在独立 Gradle 用户目录用 `--no-build-cache --info :app:assembleRelease` 验证标准库实际执行了非增量 dexing；仅重新打包不能证明元数据警告已解决。

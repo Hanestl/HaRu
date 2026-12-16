@@ -24,6 +24,28 @@ class ReleaseSelectionTest {
         assertNull(selectRelease(entries, true, "3.0.0"))
     }
 
+    @Test fun bothChannelsPromoteRcToFinalWithoutDowngradingNewerPreviews() {
+        val rc = entry("v2.8.0-rc.10").put("prerelease", true)
+        val finalRelease = entry("v2.8.0")
+        for (preview in listOf(false, true)) {
+            for (entries in listOf(JSONArray().put(rc).put(finalRelease), JSONArray().put(finalRelease).put(rc))) {
+                val item = requireNotNull(selectRelease(entries, preview, "2.8.0-rc.2"))
+                assertEquals("2.8.0", item.version)
+                assertTrue(item.acceptsArchive("2.8.0", 20058, 20057))
+                assertNull(selectRelease(entries, preview, "2.9.0-beta.1"))
+            }
+        }
+    }
+
+    @Test fun malformedTagsCannotHideAValidUpdateAndNumericIdentifiersDoNotOverflow() {
+        val entries = JSONArray().put(entry("v2.8.0")).put(entry("v03.0.0"))
+            .put(entry("v3.0.0-rc.02")).put(entry("v3.0.0+build..1"))
+        assertEquals("2.8.0", selectRelease(entries, true, "2.7.1")?.version)
+        assertTrue(isNewer("2.8.0-rc.10000000000000000000", "2.8.0-rc.9999999999999999999"))
+        assertFalse(isNewer("2.8.0-rc.-1", "2.8.0-rc.alpha"))
+        assertTrue(isNewer("2.8.0-01beta+001", "2.8.0-1"))
+    }
+
     @Test fun stableIgnoresExplicitPrereleaseAndForeignPage() {
         val entries = JSONArray().put(entry("v2.9.0").put("prerelease", true))
             .put(entry("v3.0.0").put("html_url", "https://example.invalid/"))

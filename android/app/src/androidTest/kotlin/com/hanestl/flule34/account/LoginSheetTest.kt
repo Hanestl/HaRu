@@ -1,5 +1,11 @@
 package com.hanestl.flule34.account
 
+import android.annotation.SuppressLint
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.ui.viewinterop.AndroidView
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -42,5 +48,54 @@ class LoginSheetTest {
         ui.onNodeWithText(label(R.string.signin_form_web)).assertExists()
         ui.onNodeWithText(label(R.string.signin_form_register)).assertExists()
         ui.onNodeWithText(label(R.string.signin_form_forgot)).assertDoesNotExist()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Test fun verificationPrefillsOnlyTheOfficialFormOnceWithoutSubmitting() {
+        val draft = LoginDraft().apply { email = "offline@example.invalid"; password = "fixture + " }
+        val verification = HanimeVerification(draft)
+        val page = Site.HANIME.base + "/login"
+        val loaded = CountDownLatch(1)
+        val filled = CountDownLatch(1)
+        lateinit var web: WebView
+        ui.setContent {
+            AndroidView(factory = { context ->
+                WebView(context).apply {
+                    web = this
+                    settings.blockNetworkLoads = true
+                    settings.javaScriptEnabled = true
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView, url: String) {
+                            if (url == page) loaded.countDown()
+                        }
+                        override fun doUpdateVisitedHistory(view: WebView, url: String, reload: Boolean) {
+                            if (url == "$page#filled") filled.countDown()
+                        }
+                    }
+                    val html = """
+                        <form action="https://example.invalid/login" method="post">
+                          <input name=email><input name=password type=password>
+                        </form>
+                        <form action="/login" method="post" onsubmit="window.sent=true;return false">
+                          <input name=email><input name=password type=password oninput="location.hash='filled'">
+                        </form>
+                    """
+                    loadDataWithBaseURL(page, html, "text/html", "UTF-8", page)
+                }
+            }, onRelease = { verification.close(); it.destroy() })
+        }
+        check(loaded.await(10, TimeUnit.SECONDS))
+        ui.runOnIdle { verification.prepare(web) { true } }
+        check(filled.await(10, TimeUnit.SECONDS))
+        val verified = CountDownLatch(1)
+        ui.runOnIdle {
+            web.evaluateJavascript("""
+                !window.sent && !document.forms[0].password.value && !document.forms[0].email.value &&
+                document.forms[1].email.value === "offline@example.invalid" &&
+                document.forms[1].password.value === "fixture + "
+            """) { if (it == "true") verified.countDown() }
+        }
+        check(verified.await(5, TimeUnit.SECONDS))
+        ui.runOnIdle { verification.prepare(web) { error("A second fill was attempted") } }
     }
 }

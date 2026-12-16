@@ -41,11 +41,14 @@
     <string name="haru_orientation">全屏方向</string>
     <string name="haru_preview">视频预览</string>
     <string name="haru_prefetch">预取下一页</string>
+    <string name="haru_idle_preload">空闲时预加载</string>
+    <string name="haru_idle_preload_hint">在应用前台空闲时，提前加载首页分类、媒体库各页和账号主页的首屏内容。会额外消耗流量。</string>
     <string name="haru_history">保存搜索历史</string>
     <string name="haru_blur">模糊视频封面</string>
     <string name="haru_about">关于 HaRu</string>
     <string name="haru_update_source">更新源：%1$s</string>
     <string name="haru_channel">更新通道</string>
+    <string name="haru_channel_hint">稳定版只接收正式版本。预发布版也会收到更新的测试版本。</string>
     <string name="haru_stable">稳定版</string>
     <string name="haru_preview_channel">预发布版</string>
     <string name="haru_check">检查更新</string>

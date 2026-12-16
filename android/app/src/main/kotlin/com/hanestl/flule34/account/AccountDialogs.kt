@@ -274,7 +274,10 @@ internal fun OfficialPageHeader(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal fun OfficialPage(site: Site, path: String, login: Boolean, dismiss: () -> Unit, done: () -> Unit) = key(site, path, login) {
+internal fun OfficialPage(
+    site: Site, path: String, login: Boolean, dismiss: () -> Unit, done: () -> Unit,
+    verification: HanimeVerification? = null,
+) = key(site, path, login) {
     val api = accountApi(site)
     val tasks = rememberTasks()
     val checks = remember { WebLoginChecks() }
@@ -354,6 +357,7 @@ internal fun OfficialPage(site: Site, path: String, login: Boolean, dismiss: () 
                             }
                             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                                 if (view !== web || checks.closed) return
+                                verification?.onNavigation(url)
                                 checks.reset()
                                 tasks.error = 0
                                 progress = 0
@@ -363,11 +367,16 @@ internal fun OfficialPage(site: Site, path: String, login: Boolean, dismiss: () 
                                 if (view !== web || view.url != url || checks.closed) return
                                 progress = 100
                                 checks.offer(site, login, url)
+                                val form = checks.form ?: return
+                                verification?.prepare(view) {
+                                    !checks.closed && web === view && checks.form === form && view.url == url
+                                }
                             }
                         }
                         loadUrl(site.base + path)
                     }
                 }, onRelease = { view ->
+                    verification?.close()
                     checks.close()
                     web = null
                     view.stopLoading()

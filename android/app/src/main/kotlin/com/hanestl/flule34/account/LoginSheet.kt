@@ -47,7 +47,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-// Scoped to one open sheet, never saved in a Bundle or shared with the WebView.
+// Scoped to one open sheet, never saved in a Bundle. Manual Web / Google sign-in stays separate.
 internal class LoginDraft {
     var email by mutableStateOf("")
     var password by mutableStateOf("")
@@ -88,8 +88,12 @@ internal fun LoginSheet(site: Site, onDismiss: () -> Unit, onLoggedIn: () -> Uni
     val loggedIn by rememberUpdatedState(onLoggedIn)
     var webLogin by remember(site) { mutableStateOf(false) }
     val draft = rememberLoginDraft(site)
-    if (webLogin) {
-        OfficialPage(site, if (hanime) "/login" else "/login/", true, { webLogin = false }, onLoggedIn)
+    var verification by remember(site) { mutableStateOf<HanimeVerification?>(null) }
+    if (webLogin || verification != null) {
+        OfficialPage(site, if (hanime) "/login" else "/login/", true, {
+            webLogin = false
+            verification = null
+        }, { draft.clear(); loggedIn() }, verification)
         return
     }
 
@@ -113,7 +117,9 @@ internal fun LoginSheet(site: Site, onDismiss: () -> Unit, onLoggedIn: () -> Uni
             modifier = Modifier.imePadding(),
             onWeb = { webLogin = true }, openWebsite = ::openWebsite,
         ) { email, password, clearPassword ->
-            tasks.submitLogin(request = { api.login(email, password) }) {
+            tasks.submitLogin(request = { api.login(email, password) }, onVerification = if (hanime) {
+                { verification = HanimeVerification(draft) }
+            } else null) {
                 clearPassword()
                 loggedIn()
             }
@@ -132,7 +138,9 @@ private fun LoginHeading(site: Site) {
     Spacer(Modifier.height(16.dp))
 }
 
-internal fun Tasks.submitLogin(request: suspend () -> Unit, success: () -> Unit) {
+internal fun Tasks.submitLogin(
+    request: suspend () -> Unit, onVerification: (() -> Unit)? = null, success: () -> Unit,
+) {
     launchTask {
         try {
             request()
@@ -140,7 +148,8 @@ internal fun Tasks.submitLogin(request: suspend () -> Unit, success: () -> Unit)
             throw cancelled
         } catch (failure: Exception) {
             currentCoroutineContext().ensureActive()
-            error = (failure as? AccountError)?.label ?: failure.loadIssue().messageId
+            val label = (failure as? AccountError)?.label ?: failure.loadIssue().messageId
+            if (label == R.string.account_verify && onVerification != null) onVerification() else error = label
             return@launchTask
         }
         // A late result must not close the next sheet after dismissal or a site change.

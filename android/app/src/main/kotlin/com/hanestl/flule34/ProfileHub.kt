@@ -50,6 +50,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.hanestl.flule34.account.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 internal val Site.fullName get() = if (this == Site.R34) "Rule34Video" else "Hanime"
 internal val Site.accountTitle get() = if (this == Site.R34) R.string.hub_r34_account else R.string.hub_hanime_account
@@ -147,6 +149,14 @@ internal class ProfileSlot(val id: String?, private val clock: () -> Long = ::ac
     }
 
     fun beginRead(): Long = ++nextRead
+
+    suspend fun preload(current: () -> Boolean, load: suspend () -> Profile?) {
+        if (id == null || freshDetails() || !current()) return
+        val read = beginRead()
+        val fresh = load()
+        currentCoroutineContext().ensureActive()
+        if (read == nextRead && current() && fresh?.id == id) update(fresh, read)
+    }
 
     var member by mutableStateOf<Profile?>(null)
         private set

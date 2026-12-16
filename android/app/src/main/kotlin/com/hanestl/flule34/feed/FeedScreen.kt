@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -47,8 +48,8 @@ import com.hanestl.flule34.network.LoadIssue
 import androidx.compose.material.icons.outlined.Brush
 import com.hanestl.flule34.translate.TranslatedText
 import com.hanestl.flule34.translate.matchingTitles
+import kotlin.math.abs
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.collectLatest
 
 @Composable
 internal fun SearchSites(state: FeedState, site: Site) {
@@ -79,6 +80,7 @@ internal fun rememberFeedBack(state: FeedState, onExit: (() -> Unit)? = null): (
 internal fun rememberFeedState(
     homeSite: Site, owners: Map<Site, String?>, initialKind: String = "", initialQuery: String = "",
 ): FeedState {
+    if (initialKind.isEmpty() && initialQuery.isEmpty()) LocalHomeFeeds.current[homeSite]?.let { return it }
     // Only the channel strip survives sign-in. Keep queries and timelines scoped to their owners.
     val navigation: HomeNavigation = viewModel(key = "channels:$homeSite:$initialKind:$initialQuery") { HomeNavigation() }
     return viewModel(key = "feed:$homeSite:$owners:$initialKind:$initialQuery") { FeedState(navigation.channels) }
@@ -254,7 +256,7 @@ internal fun HomeChannelPager(
         snapshotFlow { pager.settledPage }.collect { state.selectChannel(site, it) }
     }
     Column(Modifier.fillMaxSize()) {
-        HomeHeader(state, site, channels, chooseChannel = { page ->
+        HomeHeader(state, site, channels, pager = pager, chooseChannel = { page ->
             animation?.cancel()
             animation = scope.launch { pager.animateScrollToPage(page) }
         }, openFilters = openFilters)
@@ -268,7 +270,7 @@ internal fun HomeChannelPager(
                 val onlyQuick = site == Site.R34 && filters.entities.isEmpty() &&
                     filters.fields.keys.all { it in quickFilterKeys }
                 if (filters.count > 0 && !onlyQuick) ActiveFilters(filters, update)
-                content(Listing(site, channel, "", filters, ""))
+                content(state.homeListing(site, channel, page))
             }
         }
     }
@@ -300,6 +302,7 @@ internal fun FollowingSignedOut(site: Site, modifier: Modifier = Modifier, onLog
 @Composable
 internal fun HomeHeader(
     state: FeedState, site: Site, channels: List<Channel>,
+    pager: PagerState? = null,
     chooseChannel: (Int) -> Unit = { state.selectChannel(site, it) }, openFilters: () -> Unit,
 ) {
     val channel = channels[state.index]
@@ -327,7 +330,8 @@ internal fun HomeHeader(
                 leadingIcon = { Icon(Icons.Default.Tune, null) }, onClick = { menu = false; openFilters() })
         }
     }
-    ChannelTabs(channels.map { it.title }, state.index, home = site, scroll = state.channelScroll, choose = chooseChannel)
+    ChannelTabs(channels.map { it.title }, state.index, home = site, scroll = state.channelScroll,
+        pager = pager, choose = chooseChannel)
 }
 
 @Composable
@@ -466,6 +470,7 @@ private fun FilterAction(filters: Filters, open: () -> Unit, collection: Boolean
 internal fun ChannelTabs(
     labels: List<String>, index: Int, home: Site? = null,
     scroll: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+    pager: PagerState? = null,
     choose: (Int) -> Unit,
 ) {
     var previous by remember(scroll) { mutableIntStateOf(index) }
@@ -494,12 +499,30 @@ internal fun ChannelTabs(
         horizontalArrangement = Arrangement.spacedBy(8.dp, if (home == Site.R34) Alignment.CenterHorizontally else Alignment.Start),
         contentPadding = PaddingValues(horizontal = if (home == Site.R34) 12.dp else 16.dp)) {
         items(labels.size) { i ->
-            FilterChip(index == i, { choose(i) }, label = { Text(labels[i], maxLines = 1) },
+            if (pager != null) {
+                PagerChannelChip(pager, i, index == i, labels[i]) { choose(i) }
+            } else FilterChip(index == i, { choose(i) }, label = { Text(labels[i], maxLines = 1) },
                 leadingIcon = if (home == null && index == i) {
                     { Icon(Icons.Default.Check, null, Modifier.size(18.dp)) }
                 } else null)
         }
     }
+}
+
+@Composable
+private fun PagerChannelChip(pager: PagerState, page: Int, selected: Boolean, label: String, onClick: () -> Unit) {
+    // Only the visible pair changes color. Selection and filters still commit on settledPage.
+    val fraction by remember(pager, page) {
+        derivedStateOf { (1f - abs(pager.getOffsetDistanceInPages(page))).coerceAtLeast(0f) }
+    }
+    val defaults = FilterChipDefaults.filterChipColors()
+    val fill = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = MaterialTheme.colorScheme.secondaryContainer.alpha * fraction)
+    val text = lerp(MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.onSecondaryContainer, fraction)
+    val outline = MaterialTheme.colorScheme.outlineVariant
+    FilterChip(selected, onClick, label = { Text(label, maxLines = 1) },
+        colors = defaults.copy(containerColor = fill, selectedContainerColor = fill,
+            labelColor = text, selectedLabelColor = text),
+        border = BorderStroke(1.dp, outline.copy(alpha = outline.alpha * (1f - fraction))))
 }
 
 @Composable
@@ -519,7 +542,7 @@ internal fun VideoTimeline(
     // Cached rows can render immediately; defer all channel network work together.
     val pending = channel != null && (state.channelPending || channels.getOrNull(state.index) != channel)
     LaunchedEffect(hanHome, pending) {
-        if (!pending && hanHome && state.seeds.isEmpty()) {
+        if (!pending && hanHome && timeline.next == 1 && state.seeds.isEmpty()) {
             val sections = runCatching { app.api.homeSections() }.getOrNull() ?: return@LaunchedEffect
             ensureActive()
             state.seeds = sections.associate { normalizeSection(it.title) to it.videos }
@@ -530,7 +553,7 @@ internal fun VideoTimeline(
             timeline.videos = state.seeds[channel?.value].orEmpty().distinctBy { it.identity() }
         }
     }
-    val threshold = with(LocalDensity.current) { 800.dp.roundToPx() }
+    val threshold = with(LocalDensity.current) { if (prefetch) 800.dp.roundToPx() else 1 }
     LaunchedEffect(timeline.retry, pending, threshold) {
         if (pending || timeline.failed != 0) return@LaunchedEffect
         if (timeline.refresh || timeline.next == 1) timeline.load(1, fetch)
@@ -545,28 +568,6 @@ internal fun VideoTimeline(
             val indicator = grid.scrollIndicatorState ?: return@collect
             if (indicator.contentSize - indicator.viewportSize - indicator.scrollOffset < threshold) {
                 timeline.load(timeline.next, fetch)
-            }
-        }
-    }
-    LaunchedEffect(prefetch, pending) {
-        if (pending || !prefetch || site != Site.HANIME) return@LaunchedEffect
-        snapshotFlow {
-            if (timeline.busy || grid.isScrollInProgress || timeline.failed != 0) emptyList()
-            else grid.layoutInfo.visibleItemsInfo.mapNotNull { timeline.videos.getOrNull(it.index) }.take(3)
-        }.collectLatest { visible ->
-            if (visible.isEmpty() || timeline.next == 1) return@collectLatest
-            delay(700)
-            for (video in visible) {
-                runCatching { app.api.detail(video) }
-                delay(180)
-            }
-            if (hanHome || channel?.following == true) for (adjacent in adjacentChannels(channels, state.index)) {
-                val other = Listing(site, adjacent, "", Filters(), "")
-                if (!state.canPrefetch(other)) continue
-                val videos = runCatching { app.api.feed(site, "", 1, other.params()) }.getOrNull() ?: continue
-                ensureActive()
-                if (videos.isNotEmpty()) state.timeline(other).acceptPrefetch(videos)
-                delay(180)
             }
         }
     }

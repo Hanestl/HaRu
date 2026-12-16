@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -24,8 +25,8 @@ internal val quickFilterKeys = setOf("flag1", "duration_from", "duration_to", "p
 @Composable
 internal fun HomeRanges(filters: Filters, update: (Filters) -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-        .padding(start = 12.dp, top = 4.dp, end = 20.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        .padding(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
         val current = ContentOrientation.from(filters.fields["flag1"])
         var menu by remember { mutableStateOf(false) }
         Box {

@@ -41,11 +41,14 @@
     <string name="haru_orientation">全画面の向き</string>
     <string name="haru_preview">動画プレビュー</string>
     <string name="haru_prefetch">次のページを先読み</string>
+    <string name="haru_idle_preload">待機時に先読み</string>
+    <string name="haru_idle_preload_hint">アプリを開いて操作していないときに、ホームの各カテゴリ、ライブラリの各タブ、プロフィールの先頭を読み込みます。通信量が増えます。</string>
     <string name="haru_history">検索履歴を保存</string>
     <string name="haru_blur">動画のサムネイルをぼかす</string>
     <string name="haru_about">HaRuについて</string>
     <string name="haru_update_source">更新元：%1$s</string>
     <string name="haru_channel">更新チャンネル</string>
+    <string name="haru_channel_hint">安定版は正式リリースのみ、プレビュー版は新しいテスト版も受け取ります。</string>
     <string name="haru_stable">安定版</string>
     <string name="haru_preview_channel">プレビュー版</string>
     <string name="haru_check">更新を確認</string>
