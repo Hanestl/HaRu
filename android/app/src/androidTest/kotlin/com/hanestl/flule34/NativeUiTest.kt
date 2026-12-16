@@ -123,6 +123,7 @@ class NativeUiTest {
 
     @Before fun keepTestActivityVisible() {
         ui.activityRule.scenario.onActivity { activity ->
+            activity.prepareLegacyFocusRoot()
             activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }

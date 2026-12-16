@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        prepareLegacyFocusRoot()
         enableEdgeToEdge()
         lifecycleScope.launch {
             val app = application as HaruApp
@@ -82,4 +83,14 @@ class MainActivity : ComponentActivity() {
         const val ACTION_INSTALL_COMMIT = BuildConfig.APPLICATION_ID + ".UPDATE_INSTALL_COMMIT"
         const val UPDATER_LOG_TAG = "HaruUpdater"
     }
+}
+
+// Before Android 9, clearing a field can give focus straight back to the first
+// Compose input. Let the content frame accept that fallback without opening the IME.
+internal fun ComponentActivity.prepareLegacyFocusRoot() {
+    if (android.os.Build.VERSION.SDK_INT >= 28) return
+    val content = window.decorView.findViewById<android.view.ViewGroup>(android.R.id.content)
+    content.isFocusableInTouchMode = true
+    content.descendantFocusability = android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS
+    content.requestFocus()
 }

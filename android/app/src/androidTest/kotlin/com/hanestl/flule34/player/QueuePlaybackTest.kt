@@ -210,14 +210,31 @@ class QueuePlaybackTest {
         runBlocking { app.store.record(video, 23_000, 60_000) }
         val owner = Any()
         try {
-            val chosen = ui.runOnUiThread {
-                service.player.pause()
-                app.prefs.edit().putBoolean("autoplay", true).apply()
-                // The IO read cannot resume on Main until this callback returns.
-                val options = item(video).streams + Stream(video.url, "360p")
-                service.attach(owner, Detail(video, options), true)
-                check(service.player.mediaItemCount == 0)
-                options.first { it != service.selected }.also(service::switchTo)
+            val chosen = runBlocking {
+                // A fast database read can finish before the coroutine actually suspends.
+                // Hold the history lock without writing until the quality choice is made.
+                val locked = CompletableDeferred<Unit>()
+                val release = java.util.concurrent.CountDownLatch(1)
+                launch(Dispatchers.IO) {
+                    app.store.record(video, 0, 60_000) {
+                        locked.complete(Unit)
+                        check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                        false
+                    }
+                }
+                try {
+                    withTimeout(10_000) { locked.await() }
+                    ui.runOnUiThread {
+                        service.player.pause()
+                        app.prefs.edit().putBoolean("autoplay", true).apply()
+                        val options = item(video).streams + Stream(video.url, "360p")
+                        service.attach(owner, Detail(video, options), true)
+                        check(service.player.mediaItemCount == 0)
+                        options.first { it != service.selected }.also(service::switchTo)
+                    }
+                } finally {
+                    release.countDown()
+                }
             }
             runBlocking {
                 withContext(Dispatchers.Main) {
