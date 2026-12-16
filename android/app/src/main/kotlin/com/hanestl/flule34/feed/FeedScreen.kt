@@ -44,6 +44,7 @@ import com.hanestl.flule34.account.LoginDialog
 import com.hanestl.flule34.account.VerificationDialog
 import com.hanestl.flule34.account.followingVideos
 import com.hanestl.flule34.network.DiscoveryItem
+import com.hanestl.flule34.network.FeedPage
 import com.hanestl.flule34.network.LoadIssue
 import androidx.compose.material.icons.outlined.Brush
 import com.hanestl.flule34.translate.TranslatedText
@@ -530,11 +531,15 @@ internal fun VideoTimeline(
     app: HaruApp, state: FeedState, site: Site, channels: List<Channel>, listing: Listing, timeline: Timeline,
     onVideo: (Video) -> Unit, columns: Int, hidden: Boolean, preview: Boolean, prefetch: Boolean, onVerify: () -> Unit,
     emptyMessage: Int = R.string.feed_empty,
-    fetch: suspend (Int) -> List<Video> = { page ->
-        if (listing.channel?.following == true) followingVideos(app, site, page)
-        else listing.loadFeedPage(page, { matchingTitles(app, it) }, app.api::feed)
-    },
+    fetch: (suspend (Int) -> List<Video>)? = null,
 ) {
+    val fetchPage: suspend (Int) -> FeedPage = { page ->
+        when {
+            fetch != null -> FeedPage(fetch(page))
+            listing.channel?.following == true -> FeedPage(followingVideos(app, site, page))
+            else -> listing.loadFeedResult(page, { matchingTitles(app, it) }, app.api::feedPage)
+        }
+    }
     val channel = listing.channel
     val grid = timeline.grid
     var target by remember { mutableStateOf<Video?>(null) }
@@ -556,8 +561,8 @@ internal fun VideoTimeline(
     val threshold = with(LocalDensity.current) { if (prefetch) 800.dp.roundToPx() else 1 }
     LaunchedEffect(timeline.retry, pending, threshold) {
         if (pending || timeline.failed != 0) return@LaunchedEffect
-        if (timeline.refresh || timeline.next == 1) timeline.load(1, fetch)
-        else if ((timeline.pending || timeline.needsPrefetchFill) && timeline.more) timeline.load(timeline.next, fetch)
+        if (timeline.refresh || timeline.next == 1) timeline.loadPage(1, fetchPage)
+        else if ((timeline.pending || timeline.needsPrefetchFill) && timeline.more) timeline.loadPage(timeline.next, fetchPage)
         // Content and page changes alone must not start another batch.
         var previous = grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset
         snapshotFlow { grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset }.collect { position ->
@@ -567,7 +572,7 @@ internal fun VideoTimeline(
             if (!forward || !timeline.more || timeline.failed != 0 || timeline.pending) return@collect
             val indicator = grid.scrollIndicatorState ?: return@collect
             if (indicator.contentSize - indicator.viewportSize - indicator.scrollOffset < threshold) {
-                timeline.load(timeline.next, fetch)
+                timeline.loadPage(timeline.next, fetchPage)
             }
         }
     }
@@ -599,7 +604,7 @@ internal fun VideoTimeline(
                                 }
                             }
                             timeline.busy || timeline.next == 1 -> CircularProgressIndicator(Modifier.size(if (empty) 40.dp else 24.dp))
-                            empty -> {
+                            empty && !timeline.more -> {
                                 Icon(Icons.Default.VideoLibrary, null, Modifier.size(48.dp))
                                 Spacer(Modifier.height(12.dp))
                                 Text(stringResource(emptyMessage), Modifier.padding(horizontal = 16.dp), textAlign = TextAlign.Center)

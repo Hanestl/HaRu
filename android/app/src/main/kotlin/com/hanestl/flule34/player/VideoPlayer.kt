@@ -72,19 +72,22 @@ internal fun VideoPlayer(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val video = detail.video
     var fullscreen by rememberSaveable(video.site, video.id) { mutableStateOf(false) }
-    var attempt by remember { mutableIntStateOf(0) }
-    var bound by remember(video.site, video.id, detail.streams, attempt) { mutableStateOf<PlaybackService?>(null) }
-    var disconnected by remember(video.site, video.id, attempt) { mutableStateOf(false) }
-    val available = detail.streams.any { it.url.isNotBlank() }
+    var attempt by remember(video.site, video.id) { mutableIntStateOf(0) }
+    // Refreshed signed URLs are candidates for the next switch, not a new playback session.
+    val token = remember(lifecycle, video.site, video.id, attempt) { Any() }
+    val latestDetail by rememberUpdatedState(detail)
+    var bound by remember(token) { mutableStateOf<PlaybackService?>(null) }
+    var disconnected by remember(token) { mutableStateOf(false) }
+    val available = bound != null || detail.streams.any { it.url.isNotBlank() }
     if (available) {
-        DisposableEffect(lifecycle, video.site, video.id, detail.streams, attempt) {
-            val token = Any()
+        bound?.let { service -> SideEffect { service.updateDetail(token, detail) } }
+        DisposableEffect(token) {
             var disposed = false
             val connection = object : ServiceConnection {
                 override fun onServiceConnected(name: ComponentName, binder: IBinder) {
                     if (disposed) return
                     val service = (binder as PlaybackService.LocalBinder).service
-                    service.attach(token, detail, lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+                    service.attach(token, latestDetail, lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
                         currentRepeat, pauseHandle?.takeQueueReturn())
                     bound = service
                     disconnected = false

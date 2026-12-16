@@ -13,6 +13,11 @@ import kotlinx.coroutines.withContext
 data class LocalLibrary(val id: Long, val name: String, val count: Int)
 data class HistoryEntry(val video: Video, val positionMs: Long, val durationMs: Long)
 
+private const val RESUME_MIN_MS = 5_000L
+private const val END_MARGIN_MS = 15_000L
+private const val RESUMABLE = "position_ms >= $RESUME_MIN_MS AND " +
+    "(duration_ms IS NULL OR duration_ms - position_ms > $END_MARGIN_MS)"
+
 internal fun nowSeconds() = System.currentTimeMillis() / 1000L
 internal val Video.storageId get() = if (site == Site.HANIME) "hanime1:$id" else id
 internal val Video.slug get() = if (site == Site.HANIME) id else
@@ -69,7 +74,7 @@ class LocalStore internal constructor(context: Context, path: String) :
 
     suspend fun record(video: Video, positionMs: Long, durationMs: Long) {
         if (durationMs <= 0) return
-        val position = if (durationMs - positionMs <= 15_000L) 0L else positionMs.coerceAtLeast(0L)
+        val position = if (durationMs - positionMs <= END_MARGIN_MS) 0L else positionMs.coerceAtLeast(0L)
         transaction { db ->
             db.execSQL("""
                 INSERT OR REPLACE INTO playback_positions
@@ -85,17 +90,19 @@ class LocalStore internal constructor(context: Context, path: String) :
 
     suspend fun position(video: Video): Long = withDb { db ->
         db.rows("""
-            SELECT position_ms FROM playback_positions WHERE video_id=? AND position_ms>=5000
-            AND (duration_ms IS NULL OR duration_ms-position_ms>15000)
+            SELECT position_ms FROM playback_positions WHERE video_id=? AND $RESUMABLE
         """, video.storageId) { it.getLong(0) }.firstOrNull() ?: 0L
     }
 
-    suspend fun history(): List<HistoryEntry> = withDb { db ->
+    suspend fun history(limit: Int = Int.MAX_VALUE, offset: Int = 0): List<HistoryEntry> = withDb { db ->
+        require(limit > 0 && offset >= 0)
         db.rows("""
-            SELECT * FROM playback_positions WHERE position_ms>0 AND title IS NOT NULL AND slug IS NOT NULL
-            ORDER BY updated_at DESC, rowid DESC
-        """) { HistoryEntry(it.video(false), it.getLong(it.getColumnIndexOrThrow("position_ms")),
-            it.getLong(it.getColumnIndexOrThrow("duration_ms"))) }
+            SELECT * FROM playback_positions WHERE $RESUMABLE AND title IS NOT NULL AND slug IS NOT NULL
+            ORDER BY updated_at DESC, rowid DESC LIMIT ? OFFSET ?
+        """, limit.toString(), offset.toString()) { cursor ->
+            HistoryEntry(cursor.video(false), cursor.getLong(cursor.getColumnIndexOrThrow("position_ms")),
+                cursor.getLong(cursor.getColumnIndexOrThrow("duration_ms")))
+        }
     }
 
     suspend fun removeHistory(video: Video) = withDb { db ->
@@ -160,9 +167,12 @@ class LocalStore internal constructor(context: Context, path: String) :
         }.toSet()
     }
 
-    suspend fun videos(libraryId: Long): List<Video> = withDb { db ->
-        db.rows("SELECT * FROM local_library_videos WHERE library_id=? ORDER BY added_at DESC,rowid DESC",
-            libraryId.toString()) { it.video(true) }
+    suspend fun videos(libraryId: Long, limit: Int = Int.MAX_VALUE, offset: Int = 0): List<Video> = withDb { db ->
+        require(limit > 0 && offset >= 0)
+        db.rows("""
+            SELECT * FROM local_library_videos WHERE library_id=?
+            ORDER BY added_at DESC, rowid DESC LIMIT ? OFFSET ?
+        """, libraryId.toString(), limit.toString(), offset.toString()) { it.video(true) }
     }
 
     suspend fun createLibrary(name: String): Long = withDb { it.newLibrary(name) }

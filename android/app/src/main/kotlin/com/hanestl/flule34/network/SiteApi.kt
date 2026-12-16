@@ -29,13 +29,17 @@ class SiteApi(val client: OkHttpClient) {
 
     suspend fun feed(
         site: Site, query: String = "", page: Int = 1, filters: Map<String, String> = emptyMap(),
-    ): List<Video> = withContext(Dispatchers.IO) {
+    ): List<Video> = feedPage(site, query, page, filters).videos
+
+    internal suspend fun feedPage(
+        site: Site, query: String, page: Int, filters: Map<String, String>,
+    ): FeedPage = withContext(Dispatchers.IO) {
         val url = feedUrl(site, query, page, filters)
         val body = client.getPage(url, page)
         val root = Jsoup.parse(body, url.toString())
         when (site) {
-            Site.R34 -> ruleVideos(root, filters)
-            Site.HANIME -> hanimeVideos(root)
+            Site.R34 -> ruleFeedPage(root, filters)
+            Site.HANIME -> FeedPage(hanimeVideos(root))
         }
     }
 

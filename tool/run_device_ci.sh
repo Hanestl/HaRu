@@ -3,7 +3,9 @@
 set -euo pipefail
 : "${ANDROID_HOME:?Android SDK required}"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-image='system-images;android-29;google_apis;x86_64'
+api=${HARU_DEVICE_API:-29}
+case "$api" in 25|29|33|35) ;; *) echo "Unsupported API: $api" >&2; exit 2 ;; esac
+image="system-images;android-${api};google_apis;x86_64"
 sdkmanager "emulator" "$image"
 echo no | avdmanager create avd -n haru_ci -k "$image" --device pixel_2
 sudo chgrp "$(id -gn)" /dev/kvm
@@ -45,6 +47,8 @@ cases=(
   'com.hanestl.flule34.NativeUiTest#discoverySearchHintTracksLocalAndRemoteDirectories'
   'com.hanestl.flule34.NativeUiTest#switchingSearchSiteKeepsTextButSeparatesFiltersAndTimelines'
   'com.hanestl.flule34.NativeUiTest#commentDraftSurvivesCancelButNotAnAccountOrVideoChange'
+  'com.hanestl.flule34.NativeUiTest#successiveEpisodeSelectionsReturnInOrderWithoutDuplicatePages'
+  'com.hanestl.flule34.player.PlayerCollapseFlingTest#cachedFailureRetriesWithoutReplacingPlayingMedia'
 )
 selection=$(IFS=,; echo "${cases[*]}")
 result="$RUNNER_TEMP/haru-tests.log"

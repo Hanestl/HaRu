@@ -48,15 +48,23 @@ private fun numericCount(value: String): Int {
 private val rating = Regex("""(\d{1,3})\s*%""")
 private val votes = Regex("""\(([\d,.]+\s*[KMB]?)\)""", RegexOption.IGNORE_CASE)
 
-internal fun ruleVideos(root: Element, filters: Map<String, String> = emptyMap()): List<Video> {
+// Only locally filtered pages need a second set of identities for pagination.
+internal data class FeedPage(val videos: List<Video>, val rawIds: Set<String>? = null)
+
+internal fun ruleVideos(root: Element, filters: Map<String, String> = emptyMap()): List<Video> =
+    ruleFeedPage(root, filters).videos
+
+internal fun ruleFeedPage(root: Element, filters: Map<String, String>): FeedPage {
     val minRating = filters["minRating"]?.toIntOrNull() ?: 0
     val minVotes = filters["minRatingVotes"]?.toIntOrNull() ?: 0
+    val rawIds = if (minRating > 0 || minVotes > 0) hashSetOf<String>() else null
     val items = linkedMapOf<String, Video>()
     for (card in root.select(".item.thumb, .item.ma-v, .item.ma-prow, .item.ma-row")) {
         val link = card.selectFirst("a[href*=/video/]")
         val url = card.absolute(firstValue(link?.attr("href"), card.attr("data-url"))).toHttpUrlOrNull() ?: continue
         val id = url.pathSegments.getOrNull(1) ?: continue
         if (url.pathSegments.first() != "video" || id.isEmpty() || !id.all(Char::isDigit)) continue
+        rawIds?.add(id)
         val meta = card.select(".ma-v__m span, .ma-row__m span").map { it.text() }
         val score = firstValue(card.textOf(".thumb_info .rating"), meta.firstOrNull { it.contains('%') })
         val percent = rating.find(score)?.groupValues?.get(1)?.toIntOrNull()
@@ -77,7 +85,7 @@ internal fun ruleVideos(root: Element, filters: Map<String, String> = emptyMap()
             publishedLabel = firstValue(card.textOf(".thumb_info .added"), meta.firstOrNull { it.endsWith("ago", true) }),
         )
     }
-    return items.values.toList()
+    return FeedPage(items.values.toList(), rawIds)
 }
 
 private fun cardRoot(link: Element): Element {

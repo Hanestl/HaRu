@@ -5,6 +5,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hanestl.flule34.Site
 import com.hanestl.flule34.Video
+import com.hanestl.flule34.account.PlaylistFilter
+import com.hanestl.flule34.account.PlaylistOrder
 import com.hanestl.flule34.searchOwner
 import com.hanestl.flule34.player.disablePlaybackHistory
 import java.io.File
@@ -323,6 +325,75 @@ class LocalStoreTest {
         assertEquals(0, store.importLibraries(pack(3, 42, 43), bundled = true))
         store.deleteLibrary(seed)
         assertEquals(0, store.importLibraries(pack(4, 44), bundled = true))
+    }
+
+    @Test fun continueWatchingMatchesResumeForLegacyRowsAndDurationBoundaries() = isolated { store ->
+        store.record(video, 4999, 60000)
+        assertTrue(store.history().isEmpty())
+        store.record(video, 5000, 20001)
+        assertEquals(5000L, store.position(video))
+        assertEquals(5000L, store.history().single().positionMs)
+        // A legacy database may have nonzero progress even in the last fifteen seconds.
+        store.withDb { it.execSQL("UPDATE playback_positions SET duration_ms=20000") }
+        assertEquals(0L, store.position(video))
+        assertTrue(store.history().isEmpty())
+        store.withDb { it.execSQL("UPDATE playback_positions SET duration_ms=NULL") }
+        assertEquals(5000L, store.position(video))
+        assertEquals(video, store.history().single().video)
+    }
+
+    @Test fun localPagesBreakTiesAndApplyFiltersToTheEntireLibrary() = isolated { store ->
+        val id = store.createLibrary("Pages")
+        store.transaction { db ->
+            for (i in 1..55) {
+                val title = if (i <= 3) "Äpfel $i" else "Other $i"
+                db.execSQL("""INSERT INTO local_library_videos(library_id,video_id,title,slug,added_at,rating)
+                    VALUES (?,?,?,'example',10,?)""", arrayOf<Any>(id, i.toString(), title, 100 - i))
+                db.execSQL("""INSERT INTO playback_positions(video_id,title,slug,position_ms,updated_at)
+                    VALUES (?,?,'example',6000,10)""", arrayOf(i.toString(), title))
+            }
+        }
+        val expected = (55 downTo 1).map { it.toString() }
+        val history = store.history(48) + store.history(48, 48)
+        assertEquals(expected, history.map { it.video.id })
+        assertTrue(store.history(48, 55).isEmpty())
+        val source = LocalVideoSource(store, id)
+        val first = source.page(PlaylistFilter(), 48, 0)
+        assertEquals(48, first.size)
+        assertEquals(expected, (first + source.page(PlaylistFilter(), 48, 48)).map { it.id })
+        val filter = PlaylistFilter(query = "äPFEL", order = PlaylistOrder.RATING)
+        assertEquals(listOf("1", "2"), source.page(filter, 2, 0).map { it.id })
+        assertEquals("3", source.page(filter, 2, 2).single().id)
+        assertEquals("1", source.page(filter.copy(query = ""), 1, 0).single().id)
+    }
+
+    @Test fun archiveUsesTheSameCharacterLimitForReadingImportAndExport() = isolated { store ->
+        val id = store.createLibrary("备份 \"一\"")
+        store.addToLibrary(id, video)
+        val backup = store.exportLibraries()
+        val exact = backup.padEnd(LIBRARY_ARCHIVE_CHARS)
+        assertEquals(1, store.importLibraries(exact.reader().use { it.readLibraryArchive() }))
+        val over = exact + " "
+        assertTrue(runCatching { over.reader().use { it.readLibraryArchive() } }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { store.importLibraries(over) }.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(2, store.libraryIds(video).size)
+        // Each row fits in a CursorWindow but the full backup exceeds the limit.
+        store.transaction { db ->
+            repeat(16) { i ->
+                db.execSQL("""INSERT INTO local_library_videos(library_id,video_id,title,slug)
+                    VALUES (?,?,hex(zeroblob(262144)),'large')""", arrayOf<Any>(id, i.toString()))
+            }
+        }
+        assertTrue(runCatching { store.exportLibraries() }.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(2, store.libraryIds(video).size)
+    }
+
+    @Test fun exportRejectsLegacyRowsThatCannotBeImported() = isolated { store ->
+        val id = store.createLibrary("Legacy")
+        store.addToLibrary(id, video.copy(preview = "invalid"))
+        assertTrue(runCatching { store.exportLibraries() }.exceptionOrNull() is IllegalArgumentException)
+        store.addToLibrary(id, video.copy(preview = "https://example.org/preview"))
+        assertEquals(1, store.importLibraries(store.exportLibraries()))
     }
 
     @Test fun libraryRoundTripAndMalformedArchiveRollback() = isolated { store ->

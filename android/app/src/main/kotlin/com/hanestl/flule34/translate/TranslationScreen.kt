@@ -106,7 +106,6 @@ internal fun TranslatedContent(
 ) {
     val service = Translations.get(LocalContext.current)
     val options by service.options.collectAsState()
-    val entries by service.entries.collectAsState()
     val lang = options.language(LocalConfiguration.current.locales[0].language)
     val term = remember(site, lang, kind, video?.id, text) {
         val canonical = if (kind == "title" && !video?.id.isNullOrBlank()) video.id else normalize(text)
@@ -116,11 +115,14 @@ internal fun TranslatedContent(
         content(text, null)
         return
     }
-    val translation = entries?.get(term)?.effective(text)
+    val entry by key(service, term) {
+        remember { service.catalog.observe(term) }.collectAsState(initial = service.catalog.current(term))
+    }
+    val translation = entry?.effective(text)
     val slug = video?.url?.trimEnd('/')?.substringAfterLast('/')
     var editing by remember(term, text) { mutableStateOf(false) }
     val failed by service.failed.collectAsState()
-    if (!failed && entries != null && translation == null && kind in options.automatic && options.providers.any { it.enabled }) {
+    if (!failed && entry != null && translation == null && kind in options.automatic && options.providers.any { it.enabled }) {
         LaunchedEffect(term, text, options.providers) {
             delay(350)
             try { service.online(term, text, slug, automatic = true) }
@@ -128,7 +130,7 @@ internal fun TranslatedContent(
         }
     }
     content(display(text, translation, options.mode(kind))) { editing = true }
-    if (editing && entries != null) EditEntry(service, entries?.get(term) ?: Entry(term), text, slug) { editing = false }
+    if (editing) entry?.let { EditEntry(service, it, text, slug) { editing = false } }
 }
 
 @Composable
@@ -235,13 +237,12 @@ internal fun TranslationPreferences(options: Options, save: (Options) -> Unit) {
 
 @Composable
 private fun CatalogLink(service: Translations, open: () -> Unit) {
-    val entries by service.entries.collectAsState()
+    val data by service.catalog.snapshots.collectAsState()
     val failed by service.failed.collectAsState()
-    val data = entries
     val counts by produceState<List<Int>?>(null, data) {
         value = null
-        if (data != null) value = withContext(Dispatchers.Default) {
-            val rows = data.values
+        val rows = data?.rows?.values ?: return@produceState
+        value = withContext(Dispatchers.Default) {
             listOf(rows.size, rows.count { it.builtIn != null }, rows.count { it.learned != null }, rows.count { it.user != null })
         }
     }
@@ -268,7 +269,7 @@ internal fun TranslationCatalogScreen() {
     val resourcesForImport = androidx.compose.ui.platform.LocalResources.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val entries by service.entries.collectAsState()
+    val entries by service.catalog.snapshots.collectAsState()
     val failed by service.failed.collectAsState()
     if (failed) {
         TextButton(onClick = { service.load() }) { Text(stringResource(R.string.translate_retry)) }
@@ -295,7 +296,7 @@ internal fun TranslationCatalogScreen() {
                 "source" -> compareBy { it.source }
                 else -> compareByDescending { it.updated }
             }
-            data.values.filter { item ->
+            data.rows.values.filter { item ->
                 (kind.isEmpty() || kind == item.term.kind) && (site.isEmpty() || site == item.term.site) &&
                     (language.isEmpty() || language == item.term.target) && when (source) {
                         "api" -> item.learned != null
@@ -320,7 +321,7 @@ internal fun TranslationCatalogScreen() {
     }
     val writer = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) task {
-            service.export(uri, data.values)
+            service.export(uri, data.rows.values)
             Toast.makeText(context, R.string.translate_exported, Toast.LENGTH_SHORT).show()
         }
     }
@@ -364,7 +365,7 @@ internal fun TranslationCatalogScreen() {
             }
         }
     }
-    editing?.let { data[it] }?.let { item ->
+    editing?.let { data.rows[it] }?.let { item ->
         EditEntry(service, item, item.original, item.user?.slug ?: item.learned?.slug) { editing = null }
     }
     incoming?.let { rowsToImport ->

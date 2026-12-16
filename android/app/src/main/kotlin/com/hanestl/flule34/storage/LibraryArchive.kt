@@ -1,11 +1,34 @@
 package com.hanestl.flule34.storage
 
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
+import android.net.Uri
+import java.io.Reader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+
+// The original importer counted decoded characters, not UTF-8 bytes. Keep old backups readable.
+internal const val LIBRARY_ARCHIVE_CHARS = 8 * 1024 * 1024
+
+internal fun Reader.readLibraryArchive(): String {
+    val buffer = CharArray(8192)
+    return buildString {
+        while (true) {
+            val count = read(buffer)
+            if (count < 0) break
+            require(length + count <= LIBRARY_ARCHIVE_CHARS)
+            append(buffer, 0, count)
+        }
+    }
+}
+
+internal suspend fun LocalStore.readBackup(resolver: ContentResolver, uri: Uri): Int = withContext(Dispatchers.IO) {
+    val json = requireNotNull(resolver.openInputStream(uri)).bufferedReader().use { it.readLibraryArchive() }
+    importLibraries(json)
+}
 
 private val textFields = mapOf(
     "thumbnailUrl" to "thumbnail_url", "previewUrl" to "preview_url",
@@ -74,6 +97,7 @@ private fun SQLiteDatabase.existingIds(key: String, name: String): Set<String> {
 // Bundled manifests own seed state. User imports cannot mark a bundled seed as applied.
 internal suspend fun LocalStore.importLibraries(json: String, bundled: Boolean = false): Int =
     withContext(Dispatchers.IO) {
+        require(bundled || json.length <= LIBRARY_ARCHIVE_CHARS)
         val root = JSONObject(json)
         val version = root.get("version")
         require(version is Int && version > 0)
@@ -113,26 +137,44 @@ internal suspend fun LocalStore.importLibraries(json: String, bundled: Boolean =
         }
     }
 
+private val archiveTextFields = textFields + mapOf("id" to "video_id", "title" to "title", "slug" to "slug")
+
+// Finish validation before the document provider is opened for writing. Keep only one JSON row
+// in memory besides the bounded output, even for a library too large to export.
 internal suspend fun LocalStore.exportLibraries(): String = transaction { db ->
-    val libraries = JSONArray()
-    val names = db.rows("SELECT id,name FROM local_libraries ORDER BY id") { it.getLong(0) to it.getString(1) }
-    for ((id, name) in names) {
-        val videos = JSONArray()
-        db.rawQuery("SELECT * FROM local_library_videos WHERE library_id=? ORDER BY added_at DESC,rowid DESC",
-            arrayOf(id.toString())).use { cursor ->
-            while (cursor.moveToNext()) {
-                val item = JSONObject()
-                for ((field, column) in textFields + mapOf("id" to "video_id", "title" to "title", "slug" to "slug")) {
-                    cursor.getString(cursor.getColumnIndexOrThrow(column))?.let { item.put(field, it) }
-                }
-                for ((field, column) in numberFields) {
-                    val index = cursor.getColumnIndexOrThrow(column)
-                    if (!cursor.isNull(index)) item.put(field, cursor.getLong(index))
-                }
-                videos.put(item)
-            }
-        }
-        libraries.put(JSONObject().put("key", "local_$id").put("name", name).put("videos", videos))
+    val output = StringBuilder()
+    fun emit(part: String) {
+        require(part.length <= LIBRARY_ARCHIVE_CHARS - output.length)
+        output.append(part)
     }
-    JSONObject().put("version", 1).put("libraries", libraries).toString()
+    emit("""{"version":1,"libraries":[""")
+    db.rawQuery("SELECT id,name FROM local_libraries ORDER BY id", null).use { libraries ->
+        while (libraries.moveToNext()) {
+            val id = libraries.getLong(0)
+            val name = libraries.getString(1)
+            require(name.isNotBlank())
+            if (!libraries.isFirst) emit(",")
+            emit("""{"key":"local_$id","name":${JSONObject.quote(name)},"videos":[""")
+            db.rawQuery("SELECT * FROM local_library_videos WHERE library_id=? ORDER BY added_at DESC,rowid DESC",
+                arrayOf(id.toString())).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val item = JSONObject()
+                    for ((field, column) in archiveTextFields) {
+                        cursor.getString(cursor.getColumnIndexOrThrow(column))?.let { item.put(field, it) }
+                    }
+                    for ((field, column) in numberFields) {
+                        val index = cursor.getColumnIndexOrThrow(column)
+                        if (!cursor.isNull(index)) item.put(field, cursor.getLong(index))
+                    }
+                    // Reject legacy rows that would fail import or collide after ID normalization.
+                    require(item.entry().getAsString("video_id") == item.getString("id"))
+                    if (!cursor.isFirst) emit(",")
+                    emit(item.toString())
+                }
+            }
+            emit("]}")
+        }
+    }
+    emit("]}")
+    output.toString()
 }

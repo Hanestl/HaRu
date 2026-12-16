@@ -12,6 +12,25 @@ class ShelfCacheTest {
     private val key = ShelfKey(Site.R34, "session:42", Shelf.FOLLOWING)
     private fun page(id: String) = Page(items = listOf(CollectionItem(id, id, "/$id/")))
 
+    @Test fun shelvesExpireByVolatilityWithoutDroppingVisibleRows() = runTest {
+        val directory = key.copy(shelf = Shelf.PLAYLISTS)
+        for ((query, lifetime) in listOf(
+            key.copy(shelf = Shelf.HISTORY) to 120_000L, key.copy(shelf = Shelf.UPDATES) to 120_000L,
+            key.copy(shelf = Shelf.FAVORITES) to 600_000L, key.copy(shelf = Shelf.LIKES) to 600_000L,
+            key.copy(shelf = Shelf.SAVED) to 600_000L, key.copy(id = "artist") to 600_000L,
+            directory.copy(id = "list") to 600_000L, directory to 1_800_000L, key to 1_800_000L,
+        )) {
+            now = 0
+            val pages = ShelfPages(cacheKey = query, cache = cache) { page("visible") }
+            pages.load(1)
+            now = lifetime - 1
+            assertFalse(query.toString(), pages.needsRead())
+            now++
+            assertTrue(query.toString(), pages.needsRead())
+            assertEquals(page("visible"), cache.lookup(query)?.content)
+        }
+    }
+
     @Test fun returningUsesAllRowsAndNextPageWithoutRenewingFirstPageAge() = runTest {
         val calls = mutableListOf<Int>()
         fun visit() = ShelfPages(cacheKey = key, cache = cache) { n ->

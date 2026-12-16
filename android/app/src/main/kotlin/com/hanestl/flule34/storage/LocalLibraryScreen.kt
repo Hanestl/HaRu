@@ -1,7 +1,6 @@
 package com.hanestl.flule34.storage
 
 import android.database.sqlite.SQLiteConstraintException
-import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,6 +16,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.saveable.listSaver
@@ -56,26 +56,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private suspend fun LocalStore.readBackup(app: HaruApp, uri: Uri): Int = withContext(Dispatchers.IO) {
-    val json = requireNotNull(app.contentResolver.openInputStream(uri)).bufferedReader().use { reader ->
-        val buffer = CharArray(8192)
-        buildString {
-            while (true) {
-                val size = reader.read(buffer)
-                if (size < 0) break
-                require(length + size <= 8 * 1024 * 1024)
-                append(buffer, 0, size)
-            }
-        }
-    }
-    importLibraries(json)
-}
-
 @Composable
 internal fun LocalLibraryScreen(
     onVideo: (Video) -> Unit, opened: Long?, selectLibrary: (Long?) -> Unit,
     loadLibraries: suspend LocalStore.() -> List<LocalLibrary> = { libraries() },
-    loadVideos: suspend LocalStore.(Long) -> List<Video> = { videos(it) },
+    loadVideos: (suspend LocalStore.(Long) -> List<Video>)? = null,
 ) {
     val focusManager = LocalFocusManager.current
     val resourcesForImport = androidx.compose.ui.platform.LocalResources.current
@@ -87,8 +72,6 @@ internal fun LocalLibraryScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var order by rememberSaveable { mutableStateOf(LibraryOrder.MODIFIED) }
     var libraries by remember { mutableStateOf(emptyList<LocalLibrary>()) }
-    var videos by remember { mutableStateOf(emptyList<Video>()) }
-    var history by remember { mutableStateOf(emptyList<HistoryEntry>()) }
     var loading by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -97,6 +80,7 @@ internal fun LocalLibraryScreen(
     var deleting by remember { mutableStateOf<LocalLibrary?>(null) }
     var clearing by remember { mutableStateOf(false) }
     val selected = libraries.firstOrNull { it.id == opened }
+    val history = remember(historyTab, refresh) { LocalPages<HistoryEntry>() }
     val overviewState = rememberLazyListState()
 
     fun mutate(error: Int = R.string.storage_error, block: suspend () -> Unit) {
@@ -114,7 +98,7 @@ internal fun LocalLibraryScreen(
 
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) mutate(R.string.storage_bad_file) {
-            val count = store.readBackup(app, uri)
+            val count = store.readBackup(app.contentResolver, uri)
             Toast.makeText(context, resourcesForImport.getString(R.string.storage_imported, count), Toast.LENGTH_SHORT).show()
         }
     }
@@ -132,12 +116,9 @@ internal fun LocalLibraryScreen(
         loading = true
         failed = false
         try {
-            if (historyTab) {
-                history = if (app.prefs.getBoolean("rememberPlaybackProgress", true)) store.history() else emptyList()
-            } else {
+            if (!historyTab) {
                 libraries = store.loadLibraries()
                 if (opened != null && libraries.none { it.id == opened }) selectLibrary(null)
-                else videos = if (opened == null) emptyList() else store.loadVideos(opened)
             }
         } catch (cancel: CancellationException) {
             throw cancel
@@ -218,41 +199,49 @@ internal fun LocalLibraryScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.storage_back))
                     }
                     Text(stringResource(R.string.storage_history), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    IconButton({ clearing = true }, enabled = history.isNotEmpty()) {
+                    IconButton({ clearing = true }, enabled = history.rows.isNotEmpty()) {
                         Icon(Icons.Default.DeleteSweep, stringResource(R.string.storage_clear))
                     }
                 }
             }
             var filter by rememberSaveable(opened, stateSaver = libraryFilterSaver) { mutableStateOf(PlaylistFilter()) }
-            val gridState = key(opened) { rememberLazyGridState() }
             if (!historyTab) LocalLibraryHeader(selected?.name.orEmpty(), filter, { selectLibrary(null) }) { filter = it }
-            val filtered = remember(videos, filter) { filter.select(videos) }
-            val empty = if (historyTab) history.isEmpty() else filtered.isEmpty()
-            if (loading || failed || empty) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    when {
-                        loading -> CircularProgressIndicator()
-                        failed -> Retry { refresh++ }
-                        historyTab -> Text(stringResource(R.string.storage_empty))
-                        videos.isEmpty() -> Text(stringResource(R.string.storage_library_empty))
-                        else -> Text(stringResource(R.string.storage_library_no_match))
+            if (historyTab) {
+                val state = rememberLazyListState()
+                history.Content({ state.firstVisibleItemIndex }, R.string.storage_empty, { it.video.storageId },
+                    load = { limit, offset ->
+                        if (app.prefs.getBoolean("rememberPlaybackProgress", true)) store.history(limit, offset)
+                        else emptyList()
+                    }) { rows, footer ->
+                    TopLazyColumn(state = state) {
+                        items(rows, key = { it.video.storageId }) { entry ->
+                            StoredRow(entry.video, onVideo, { mutate { store.removeHistory(entry.video) } })
+                            if (entry.durationMs > 0) LinearProgressIndicator(
+                                progress = { (entry.positionMs.toFloat() / entry.durationMs).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                        }
+                        if (footer != null) item { footer() }
                     }
                 }
-            } else if (historyTab) {
-                TopLazyColumn {
-                    items(history, key = { it.video.storageId }) { entry ->
-                        StoredRow(entry.video, onVideo, { mutate { store.removeHistory(entry.video) } })
-                        if (entry.durationMs > 0) LinearProgressIndicator(
-                            progress = { (entry.positionMs.toFloat() / entry.durationMs).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+            } else {
+                val gridState = key(opened, filter) { rememberLazyGridState() }
+                if (loading || failed) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        if (loading) CircularProgressIndicator() else Retry { refresh++ }
                     }
-                }
-            } else if (selected != null) {
-                LocalVideoGrid(filtered, LayoutColumns.VIDEO.read(app.prefs), app.prefs.getBoolean("blurThumbnails", false),
-                    app.prefs.getBoolean("preview", true), onVideo, state = gridState) { video ->
-                    mutate {
-                        store.removeFromLibrary(selected.id, video)
-                        Toast.makeText(context, R.string.storage_removed_from, Toast.LENGTH_SHORT).show()
+                } else if (selected != null) {
+                    val source = remember(selected.id, refresh, filter.active) { LocalVideoSource(store, selected.id, loadVideos) }
+                    val pages = remember(source, filter) { LocalPages<Video>() }
+                    val empty = if (selected.count == 0) R.string.storage_library_empty else R.string.storage_library_no_match
+                    pages.Content({ gridState.firstVisibleItemIndex }, empty, { it.storageId },
+                        load = { limit, offset -> source.page(filter, limit, offset) }) { rows, footer ->
+                        LocalVideoGrid(rows, LayoutColumns.VIDEO.read(app.prefs), app.prefs.getBoolean("blurThumbnails", false),
+                            app.prefs.getBoolean("preview", true), onVideo, state = gridState, footer = footer) { video ->
+                            mutate {
+                                store.removeFromLibrary(selected.id, video)
+                                Toast.makeText(context, R.string.storage_removed_from, Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     }
                 }
             }
@@ -442,7 +431,8 @@ private fun LibraryCard(library: LocalLibrary, open: () -> Unit, rename: () -> U
 @Composable
 internal fun LocalVideoGrid(
     videos: List<Video>, columns: Int, hidden: Boolean, preview: Boolean,
-    onVideo: (Video) -> Unit, state: LazyGridState = rememberLazyGridState(), remove: (Video) -> Unit,
+    onVideo: (Video) -> Unit, state: LazyGridState = rememberLazyGridState(),
+    footer: (@Composable () -> Unit)? = null, remove: (Video) -> Unit,
 ) {
     val count = columns.coerceIn(1, 2)
     var target by remember { mutableStateOf<Video?>(null) }
@@ -454,6 +444,7 @@ internal fun LocalVideoGrid(
                     compact = count == 2, onVideo = onVideo, removeFromLibrary = { remove(video) })
             }
         }
+        if (footer != null) item(span = { GridItemSpan(maxLineSpan) }) { footer() }
     }
     target?.let { video ->
         PreviewDialog(app(), video, { target = null }) { target = null; onVideo(video) }
@@ -469,7 +460,7 @@ private fun StoredRow(video: Video, onVideo: (Video) -> Unit, remove: () -> Unit
 }
 
 @Composable
-private fun Retry(reload: () -> Unit) {
+internal fun Retry(reload: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(stringResource(R.string.storage_error))
         TextButton(reload) { Text(stringResource(R.string.storage_retry)) }

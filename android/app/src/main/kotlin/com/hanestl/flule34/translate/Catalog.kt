@@ -1,6 +1,7 @@
 package com.hanestl.flule34.translate
 
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.text.SimpleDateFormat
@@ -76,6 +77,7 @@ internal fun display(original: String, translation: String?, mode: String) = whe
 internal object CatalogArchive {
     private const val FORMAT = "flule34-translation-catalog"
     private const val LIMIT = 10 * 1024 * 1024
+    private const val MAX_ROWS = 100_000
     private fun timestamp(pattern: String) = SimpleDateFormat(pattern, Locale.US).apply {
         timeZone = TimeZone.getTimeZone("UTC")
         isLenient = false
@@ -97,7 +99,7 @@ internal object CatalogArchive {
         require(root.getString("format") == FORMAT)
         val legacy = when (root.get("schemaVersion")) { 1 -> true; 2 -> false; else -> error("schema") }
         val items = root.getJSONArray("entries")
-        require(items.length() <= 100000)
+        require(items.length() <= MAX_ROWS)
         val parser = timestamp("yyyy-MM-dd'T'HH:mm:ssXXX")
         val fraction = Regex("\\.\\d+(?=Z|[+-])")
         fun seconds(value: String?) = value?.let {
@@ -127,17 +129,30 @@ internal object CatalogArchive {
     }
 
     fun write(entries: Collection<Entry>, output: OutputStream, version: String) {
-        require(entries.size <= 100000)
+        prepare(entries, version).writeTo(output)
+    }
+
+    // Validate UTF-8 bytes before opening (and potentially truncating) the destination.
+    fun prepare(entries: Collection<Entry>, version: String): ByteArrayOutputStream {
+        require(entries.size <= MAX_ROWS)
+        val bytes = object : ByteArrayOutputStream(8192) {
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                require(len <= LIMIT - size())
+                super.write(b, off, len)
+            }
+        }
         val date = timestamp("yyyy-MM-dd'T'HH:mm:ss'Z'")
         val meta = JSONObject().put("format", FORMAT).put("schemaVersion", 2).put("appVersion", version)
             .put("exportedAt", date.format(Date()))
-        val writer = output.bufferedWriter()
+        val writer = bytes.bufferedWriter(Charsets.UTF_8)
         writer.write(meta.toString().dropLast(1) + ",\"entries\":[")
         entries.forEachIndexed { index, item ->
             if (index > 0) writer.write(",")
             val term = item.term
+            require((item.builtIn?.length ?: 0) <= 8000)
+            require((item.learned?.provider?.length ?: 0) <= 500 && (item.learned?.providerId?.length ?: 0) <= 500)
             val row = JSONObject().put("siteId", term.site).put("targetLanguage", term.target)
-                .put("kind", term.kind).put("canonicalName", term.canonical).put("sourceText", item.original)
+                .put("kind", term.kind).put("canonicalName", term.canonical).put("sourceText", item.original.ifBlank { term.canonical })
                 .put("sourceLanguage", item.user?.language ?: item.learned?.language ?: "en")
                 .put("videoSlug", item.user?.slug ?: item.learned?.slug)
             item.builtIn?.let { row.put("builtIn", JSONObject().put("translation", it)) }
@@ -150,6 +165,7 @@ internal object CatalogArchive {
             writer.write(row.toString())
         }
         writer.write("]}")
-        writer.flush()
+        writer.close()
+        return bytes
     }
 }

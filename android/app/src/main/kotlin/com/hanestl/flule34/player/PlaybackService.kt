@@ -150,13 +150,25 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession = session
 
+    // Only the current screen can publish fresh candidates. Keep the prepared source, position,
+    // play intent and any pending recovery intact until a switch or a playback error.
+    internal fun updateDetail(token: Any, item: Detail): Boolean {
+        val old = detail ?: return false
+        if (owner !== token || old.video.site != item.video.site || old.video.id != item.video.id) return false
+        if (old === item) return true
+        if (old.streams != item.streams) {
+            val candidates = item.streams.filter { it.url.isNotBlank() }
+            if (candidates.isNotEmpty()) streams = candidates
+        }
+        detail = item
+        return true
+    }
+
     internal fun attach(token: Any, item: Detail, isVisible: Boolean, queueRepeat: Boolean? = null,
                         returning: QueueReturn? = null) {
         owner = token
         visible = isVisible
-        val old = detail
-        if (old != null && old.video.site == item.video.site && old.video.id == item.video.id &&
-            old.streams == item.streams) {
+        if (selected != null && updateDetail(token, item)) {
             if (!canPlay) player.pause()
             return
         }

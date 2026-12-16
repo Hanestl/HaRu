@@ -45,8 +45,36 @@ internal val scopes = listOf("local", "rule34video", "hanime")
 
 internal const val videoDetailRoute = "detail/{data}"
 
+// The route survives process death. Artwork, previews and display metadata live only in memory.
+internal class DetailRoutes(private val capacity: Int = 32) {
+    private val snapshots = LinkedHashMap<String, Video>(capacity, .75f, true)
+
+    fun add(video: Video): String {
+        val token = java.util.UUID.randomUUID().toString()
+        snapshots[token] = video
+        if (snapshots.size > capacity) snapshots.remove(snapshots.keys.first())
+        val slug = if (video.site == Site.R34) video.url.substringBefore('?').substringBefore('#')
+            .trimEnd('/').substringAfterLast('/').take(256) else ""
+        return org.json.JSONArray(listOf(video.site.name, video.id, slug, token)).toString()
+    }
+
+    fun resolve(data: String): Video {
+        val args = org.json.JSONArray(data)
+        if (args.length() != 4) return decodeVideo(data) // Back stack saved by earlier builds.
+        val site = Site.valueOf(args.getString(0))
+        val id = args.getString(1)
+        snapshots[args.getString(3)]?.let { return it }
+        val slug = args.getString(2)
+        val path = if (site == Site.HANIME) "/watch?v=$id"
+            else "/video/$id/" + if (slug.isEmpty()) "" else "$slug/"
+        return Video(site, id, id, site.base + path)
+    }
+}
+
+private val detailRoutes = DetailRoutes()
+
 internal fun androidx.navigation.NavBackStackEntry.detailVideo(): Video =
-    decodeVideo(requireNotNull(arguments?.getString("data")))
+    detailRoutes.resolve(requireNotNull(arguments?.getString("data")))
 
 internal fun androidx.navigation.NavController.openVideoDetail(video: Video) {
     // Keep distinct episodes on the stack, but ignore a second tap on the same episode.
@@ -55,7 +83,7 @@ internal fun androidx.navigation.NavController.openVideoDetail(video: Video) {
         val active = entry.detailVideo()
         if (active.site == video.site && active.id == video.id) return
     }
-    navigate("detail/" + Uri.encode(video.encode()))
+    navigate("detail/" + Uri.encode(detailRoutes.add(video)))
 }
 
 internal const val collectionRoute = "collection/{kind}/{id}/{name}/{path}"

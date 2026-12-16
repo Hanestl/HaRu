@@ -3,6 +3,7 @@ package com.hanestl.flule34
 import androidx.compose.runtime.*
 import com.hanestl.flule34.account.*
 import com.hanestl.flule34.feed.*
+import com.hanestl.flule34.network.FeedPage
 import com.hanestl.flule34.network.SiteApi
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -108,10 +109,10 @@ internal fun IdlePreload(
                         if (channel.following && site.searchOwner(owner) == null) continue
                         val listing = state.homeListing(site, channel, index)
                         add(IdlePreloader.Task(sessions to listing.cacheKey(), { current() && state.canPreload(listing) }) {
-                            val videos = if (channel.following) account.page(Shelf.UPDATES, 1).videos
-                                else publicApi.feed(site, "", 1, listing.params())
+                            val first = if (channel.following) FeedPage(account.page(Shelf.UPDATES, 1).videos)
+                                else publicApi.feedPage(site, "", 1, listing.params())
                             currentCoroutineContext().ensureActive()
-                            if (current() && state.canPreload(listing)) state.timeline(listing).acceptIdlePage(videos)
+                            if (current() && state.canPreload(listing)) state.timeline(listing).acceptIdlePage(first)
                         })
                     }
                 }

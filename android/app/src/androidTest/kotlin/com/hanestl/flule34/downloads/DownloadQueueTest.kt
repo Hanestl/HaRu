@@ -27,6 +27,67 @@ class DownloadQueueTest {
     private fun unfinished(row: Download) = manager.getWorkInfosForUniqueWork(row.task)
         .get(10, TimeUnit.SECONDS).filterNot { it.state.isFinished }
 
+    @Test fun cancellationDuringSchedulingFinishesHandoffAndFailureIsRetryable() = runBlocking(Dispatchers.IO) {
+        check(app.packageName.endsWith(".nativedebug"))
+        app.ready.first { it }
+        val video = Video(Site.R34, UUID.randomUUID().toString(), "Queue", "https://example.invalid/")
+        val id = video.recordId("720p")
+        suspend fun current() = checkNotNull(app.findDownload(id))
+        withTimeout(30_000) {
+            occupySlots(app.parallelism) {
+                val committed = CompletableDeferred<String>()
+                val release = CompletableDeferred<Unit>()
+                val submitted = CompletableDeferred<String>()
+                val caller = launch {
+                    app.enqueue(video, "720p") { record, task ->
+                        assertEquals(id, record)
+                        committed.complete(task)
+                        release.await()
+                        submitted.complete(task)
+                    }
+                }
+                try {
+                    val token = committed.await()
+                    val row = current()
+                    assertEquals(token, row.task)
+                    caller.cancel()
+                    release.complete(Unit)
+                    caller.join()
+                    assertTrue(submitted.isCompleted)
+                    assertEquals(token, submitted.await())
+                    assertTrue(app.updateDownload(row) { put("state", "running") })
+                    val revision = downloadChanges.records.value
+                    assertTrue(app.updateProgress(row, 4, 12))
+                    assertEquals(revision, downloadChanges.records.value)
+                    assertEquals(DownloadProgress(4, 12), downloadChanges.progress.value[token])
+                    assertEquals(4L, current().bytes)
+                    app.pause(row)
+                    val paused = current()
+                    assertNull(downloadChanges.progress.value[token])
+                    assertFalse(app.updateProgress(row, 9, 12))
+                    assertNull(downloadChanges.progress.value[token])
+                    try {
+                        app.restart(paused) { _, _ -> throw IllegalStateException("scheduler unavailable") }
+                        fail("restart should report the scheduling failure")
+                    } catch (expected: IllegalStateException) {
+                        assertEquals("scheduler unavailable", expected.message)
+                    }
+                    val failed = current()
+                    assertNotEquals(paused.task, failed.task)
+                    assertEquals("failed", failed.state)
+                    assertEquals("interrupted", failed.error)
+                    assertTrue(failed.canRetry(null))
+                } finally {
+                    release.complete(Unit)
+                    withContext(NonCancellable) {
+                        caller.cancelAndJoin()
+                        app.findDownload(id)?.let { app.removeDownloads(listOf(it), DeleteMode.RECORDS) }
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun rapidActionsAndRepeatedRestoreKeepOneWorkerAndRejectStaleUpdates() = runBlocking(Dispatchers.IO) {
         check(app.packageName.endsWith(".nativedebug"))
         app.ready.first { it }

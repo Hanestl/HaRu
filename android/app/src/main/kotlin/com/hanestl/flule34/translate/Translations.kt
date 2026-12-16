@@ -4,13 +4,18 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.core.database.sqlite.transaction
 import com.hanestl.flule34.*
 import com.hanestl.flule34.network.resolvePage
 import com.hanestl.flule34.network.watchUrl
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -35,6 +40,61 @@ internal data class Options(
     fun mode(kind: String) = modes[kind] ?: "bilingual"
 }
 
+// Keep identity equality for the published snapshot: comparing two full maps would scan the catalog.
+internal class CatalogSnapshot(val rows: Map<Term, Entry>)
+
+internal class CatalogIndex {
+    private val rows = mutableStateMapOf<Term, Entry>()
+    private val published = MutableStateFlow<CatalogSnapshot?>(null)
+    val snapshots = published.asStateFlow()
+
+    // Writers are serialized by Translations.lock. Only publish after the SQLite commit succeeds.
+    fun load(initial: Map<Term, Entry>) {
+        rows.clear()
+        rows.putAll(initial)
+        published.value = CatalogSnapshot(rows.toMap())
+    }
+
+    fun commit(changes: Map<Term, Entry>) {
+        if (changes.isEmpty()) return
+        for ((term, item) in changes) {
+            if (item.builtIn == null && item.user == null && item.learned == null) rows.remove(term)
+            else rows[term] = item
+        }
+        // SnapshotStateMap.toMap() returns the immutable backing map in O(1).
+        published.value = CatalogSnapshot(rows.toMap())
+    }
+
+    // null means loading; a missing row is an editable, untranslated entry.
+    private fun CatalogSnapshot.entry(term: Term) = rows[term] ?: Entry(term)
+    fun current(term: Term) = snapshots.value?.entry(term)
+    fun observe(term: Term) = snapshots.map { it?.entry(term) }.distinctUntilChanged()
+}
+
+internal class TranslationRequests(private val scope: CoroutineScope) {
+    private class Request(val result: Deferred<String>, var waiters: Int = 0)
+    private val active = mutableMapOf<Term, Request>()
+
+    suspend fun share(term: Term, translate: suspend () -> String): String {
+        val request = synchronized(active) {
+            val pending = active[term]?.takeUnless { it.result.isCompleted }
+                ?: Request(scope.async(start = CoroutineStart.LAZY) { translate() }).also { active[term] = it }
+            pending.waiters++
+            pending
+        }
+        try {
+            return request.result.await()
+        } finally {
+            val last = synchronized(active) {
+                request.waiters--
+                if (request.waiters == 0 && active[term] === request) active.remove(term)
+                request.waiters == 0
+            }
+            if (last) request.result.cancel()
+        }
+    }
+}
+
 internal class Translations private constructor(private val app: HaruApp) {
     companion object {
         @Volatile private var instance: Translations? = null
@@ -49,13 +109,13 @@ internal class Translations private constructor(private val app: HaruApp) {
         prefs.getString(MODES, "").orEmpty().split(',').associate { it.substringBefore(':') to it.substringAfter(':') },
         prefs.getString(AUTOMATIC, "").orEmpty().split(',').filter { it in kinds }.toSet(), router.load(),
     ))
-    val entries = MutableStateFlow<Map<Term, Entry>?>(null)
+    val catalog = CatalogIndex()
     val failed = MutableStateFlow(false)
     private val lock = Mutex()
-    private val active = ConcurrentHashMap.newKeySet<Term>()
     private val cooldown = ConcurrentHashMap<Term, Long>()
     private val slots = Semaphore(3)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val requests = TranslationRequests(scope)
     init { load() }
 
     fun settings(value: Options) {
@@ -121,10 +181,10 @@ internal class Translations private constructor(private val app: HaruApp) {
                             if (protect) map[term] = item.copy(learned = item.learned?.copy(protected = true))
                         }
                     }
-                    entries.value = map
+                    catalog.load(map)
                 } catch (_: Exception) {
                     failed.value = true
-                    entries.value = emptyMap()
+                    catalog.load(emptyMap())
                 }
             }
         }
@@ -156,19 +216,19 @@ internal class Translations private constructor(private val app: HaruApp) {
     private suspend fun modify(terms: List<Term>, change: (Entry, Int) -> Entry) = withContext(Dispatchers.IO) {
         lock.withLock {
             check(!failed.value)
-            val map = checkNotNull(entries.value).toMutableMap()
+            val current = checkNotNull(catalog.snapshots.value).rows
+            val changes = mutableMapOf<Term, Entry>()
             val db = app.store.writableDatabase
             db.transaction {
                 terms.forEachIndexed { index, term ->
-                    val before = map[term] ?: Entry(term)
+                    val before = changes[term] ?: current[term] ?: Entry(term)
                     val after = change(before, index)
                     if (before.learned != after.learned) persist(db, term, API, after.learned)
                     if (before.user != after.user) persist(db, term, USER, after.user)
-                    if (after.builtIn == null && after.user == null && after.learned == null) map.remove(term)
-                    else map[term] = after
+                    if (after != before) changes[term] = after
                 }
             }
-            entries.value = map
+            catalog.commit(changes)
         }
     }
     suspend fun edit(term: Term, layer: Layer?) = modify(listOf(term)) { item, _ -> item.copy(user = layer) }
@@ -188,17 +248,19 @@ internal class Translations private constructor(private val app: HaruApp) {
     }
     suspend fun export(uri: Uri, rows: Collection<Entry>) = withContext(Dispatchers.IO) {
         val version = app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
-        requireNotNull(app.contentResolver.openOutputStream(uri, "wt")).use { CatalogArchive.write(rows, it, version) }
+        val archive = CatalogArchive.prepare(rows, version)
+        requireNotNull(app.contentResolver.openOutputStream(uri, "wt")).use { archive.writeTo(it) }
     }
 
     suspend fun online(term: Term, text: String, slug: String?, automatic: Boolean = false): String {
         val now = System.currentTimeMillis()
-        if (automatic && (cooldown[term] ?: 0L) > now) return text
-        if (!active.add(term)) return text
-        try {
-            return slots.withPermit {
-                if (automatic && (term.kind !in options.value.automatic || entries.value?.get(term)?.effective(text) != null))
-                    return@withPermit text
+        if (automatic && ((cooldown[term] ?: 0L) > now || term.kind !in options.value.automatic)) return text
+        return requests.share(term) {
+            slots.withPermit {
+                if (automatic) {
+                    if (term.kind !in options.value.automatic) return@withPermit text
+                    catalog.current(term)?.effective(text)?.let { return@withPermit it }
+                }
                 if (term.target == "en" && (text.none { it.isLetter() } || text.all { it.code < 128 })) return@withPermit text
                 for (p in options.value.providers.filter { it.enabled }) {
                     val answer = try { router.translate(p, text, term) } catch (e: CancellationException) {
@@ -214,7 +276,7 @@ internal class Translations private constructor(private val app: HaruApp) {
                 cooldown[term] = now + 60000
                 error("Translation unavailable")
             }
-        } finally { active.remove(term) }
+        }
     }
 }
 
@@ -303,7 +365,7 @@ internal suspend fun matchingTitles(context: Context, query: String): List<Video
     withContext(Dispatchers.Default) {
         val service = Translations.get(context)
         val lang = service.options.value.language(context.resources.configuration.locales[0].language)
-        val entries = service.entries.first { it != null }.orEmpty().values
+        val entries = service.catalog.snapshots.filterNotNull().first().rows.values
         titleSuggestions(entries, Site.R34, lang, query).map { it.video }
     }
 
@@ -312,7 +374,7 @@ internal suspend fun translationSuggestions(context: Context, site: Site, query:
         if (query.isBlank()) return@withContext LocalSuggestions()
         val service = Translations.get(context)
         val lang = service.options.value.language(context.resources.configuration.locales[0].language)
-        val entries = service.entries.first { it != null }.orEmpty().values
+        val entries = service.catalog.snapshots.filterNotNull().first().rows.values
         val tags = tagSuggestions(entries, site, lang, query)
         LocalSuggestions(tags, titleSuggestions(entries, site, lang, query))
     }

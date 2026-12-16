@@ -93,6 +93,28 @@ class PlaylistFilterTest {
         assertTrue(result.empty)
     }
 
+    @Test fun filteredArtistPagesKeepTheirCursorAndRespectTheThreePageLimit() = kotlinx.coroutines.test.runTest {
+        val calls = mutableListOf<Int>()
+        val cache = ShelfCache()
+        val key = ShelfKey(Site.HANIME, "user", Shelf.FOLLOWING, id = "artist")
+        fun visit() = ShelfPages(cacheKey = key, cache = cache) { n ->
+            hanimeArtistPage("Nova", n) { _, _, number, _ ->
+                calls += number
+                if (number > 4) emptyList() else listOf(Video(Site.HANIME, "$number", "Test", "",
+                    author = if (number == 4) "Nova" else "Other"))
+            }
+        }
+        visit().pageRead(1, PlaylistFilter()).invoke()
+        val pages = visit()
+        assertEquals(listOf(1, 2, 3), calls)
+        assertTrue(pages.content.empty)
+        assertFalse(pages.end)
+        pages.pageRead(pages.number + 1, PlaylistFilter()).invoke()
+        assertEquals(listOf(1, 2, 3, 4, 5), calls)
+        assertEquals(listOf("4"), pages.content.videos.map { it.id })
+        assertTrue(pages.end)
+    }
+
     @Test fun hanimeArtistPageFallsBackIndependentlyOnUnlabelledPages() = kotlinx.coroutines.test.runTest {
         val calls = mutableListOf<Int>()
         val pages = ShelfPages { n ->
@@ -309,6 +331,70 @@ class PlaylistFilterTest {
         val local = java.time.LocalDateTime.of(2026, 6, 1, 12, 0).atZone(java.time.ZoneId.systemDefault()).toEpochSecond()
         assertEquals(3600L, publishedAge("2026-06-01 11:00:00", local))
         assertNull(publishedAge("2026-06-01 invalid", now))
+    }
+
+    @Test fun videoRemovalRefillsBeforeScrollSearchOrQueueCanSkipTheShiftedRow() = kotlinx.coroutines.test.runTest {
+        val tasks = Tasks(this)
+        val source = (1..7).map { video("$it", "Test", "", "") }.toMutableList()
+        val calls = mutableListOf<Int>()
+        val pages = ShelfPages { n ->
+            calls += n
+            Page(videos = source.drop((n - 1) * 2).take(2))
+        }
+        pages.load(1)
+        pages.load(2)
+        pages.videoRemoved(source.removeAt(0))
+        pages.requestNext(tasks)
+        pages.searchMore(tasks, PlaylistFilter())
+        assertFalse(tasks.busy)
+        assertTrue(pages.needsRefill)
+        pages.refillVideos()
+        assertEquals(listOf("2", "3", "4", "5"), pages.content.videos.map { it.id })
+        assertFalse(pages.needsRefill || pages.end)
+        pages.load(pages.number + 1)
+        assertEquals(source, pages.content.videos)
+        assertEquals(listOf(1, 2, 2, 3), calls)
+    }
+
+    @Test fun staleVideoProbeRetriesOnlyTheReadAndExcludesRemovedIds() = kotlinx.coroutines.test.runTest {
+        val tasks = Tasks(this)
+        val calls = mutableListOf<Int>()
+        var writes = 0
+        val pages = ShelfPages { n ->
+            calls += n
+            if (calls.size == 3) throw java.io.IOException("Offline")
+            val stale = rows.first().copy(title = "Old")
+            Page(videos = if (n == 1) listOf(stale) else listOf(stale, rows[1]))
+        }
+        pages.load(1)
+        tasks.launchTask { writes++; pages.videoRemoved(rows.first()) }
+        testScheduler.advanceUntilIdle()
+        tasks.launchRead { pages.refillVideos() }
+        testScheduler.advanceUntilIdle()
+        assertTrue(pages.needsRefill && tasks.canRetryRead && pages.content.empty)
+        assertEquals(1, pages.number)
+        tasks.retryOr { error("Expected read retry") }
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(1, 1, 2, 1, 2), calls)
+        assertEquals(listOf(rows[1]), pages.content.videos)
+        assertFalse(pages.needsRefill || pages.end)
+        assertEquals(1, writes)
+    }
+
+    @Test fun videoRefillStopsAfterOneStaleProbeAndRefreshResetsRemovedIds() = kotlinx.coroutines.test.runTest {
+        val calls = mutableListOf<Int>()
+        val pages = ShelfPages { n -> calls += n; Page(videos = rows.take(1)) }
+        pages.load(1)
+        pages.videoRemoved(rows.first())
+        pages.refillVideos()
+        assertTrue(pages.end && pages.content.empty && !pages.needsRefill)
+        pages.load(1)
+        assertEquals(rows.take(1), pages.content.videos)
+        pages.load(2)
+        pages.videoRemoved(rows.first())
+        pages.refillVideos()
+        assertTrue(pages.end && pages.content.empty && !pages.needsRefill)
+        assertEquals(listOf(1, 1, 2, 1, 2), calls)
     }
 
     @Test fun subscriptionRefillProbesPastStaleBoundaryWithoutRestoringRemovedItem() = kotlinx.coroutines.test.runTest {

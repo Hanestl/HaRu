@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import com.hanestl.flule34.*
 import com.hanestl.flule34.R
 import com.hanestl.flule34.network.DiscoveryItem
+import com.hanestl.flule34.network.FeedPage
 import com.hanestl.flule34.network.LoadIssue
 import com.hanestl.flule34.network.loadIssue
 import kotlinx.coroutines.*
@@ -30,22 +31,33 @@ internal class Timeline {
 
     val canPrefetchFirstPage get() = next == 1 && !busy && !pending && !refresh
 
-    fun acceptIdlePage(first: List<Video>) {
+    private val seenRawIds = hashSetOf<String>()
+
+    private fun acceptPage(number: Int, page: FeedPage) {
+        val first = number == 1
+        val merged = mergePage(videos, page.videos, first)
+        if (first) seenRawIds.clear()
+        // A page can advance through the source even if every new row was filtered out.
+        more = page.rawIds?.let { seenRawIds.addAll(it) }
+            ?: (page.videos.isNotEmpty() && (first || merged.size > videos.size))
+        videos = merged
+        next = number + 1
+    }
+
+    fun acceptIdlePage(first: List<Video>) = acceptIdlePage(FeedPage(first))
+
+    fun acceptIdlePage(first: FeedPage) {
         if (!canPrefetchFirstPage || failed != 0) return
-        if (first.isNotEmpty()) acceptPrefetch(first)
-        else if (videos.isEmpty()) {
-            more = false
-            next = 2
-        }
+        if (videos.isNotEmpty() && first.videos.isEmpty() && first.rawIds.isNullOrEmpty()) return
+        acceptPage(1, first)
+        needsPrefetchFill = more && videos.size < 8
     }
 
     fun acceptPrefetch(firstPage: List<Video>) {
         // Foreground requests may have advanced the page while prefetch was in flight.
         if (!canPrefetchFirstPage || firstPage.isEmpty()) return
-        videos = mergePage(videos, firstPage, true)
+        acceptPage(1, FeedPage(firstPage))
         needsPrefetchFill = videos.size < 8
-        next = 2
-        more = true
         failed = 0
         issue = LoadIssue.GENERIC
     }
@@ -66,7 +78,10 @@ internal class Timeline {
         retry++
     }
 
-    suspend fun load(page: Int, fetch: suspend (Int) -> List<Video>) {
+    suspend fun load(page: Int, fetch: suspend (Int) -> List<Video>) =
+        loadPage(page) { FeedPage(fetch(it)) }
+
+    suspend fun loadPage(page: Int, fetch: suspend (Int) -> FeedPage) {
         if (busy) return
         busy = true
         pending = false
@@ -81,10 +96,7 @@ internal class Timeline {
                     do {
                         val result = fetch(requested)
                         currentCoroutineContext().ensureActive()
-                        val merged = mergePage(videos, result, requested == 1)
-                        more = result.isNotEmpty() && (requested == 1 || merged.size > videos.size)
-                        videos = merged
-                        next = requested + 1
+                        acceptPage(requested, result)
                         if (requested == 1 && refresh && grid.canScrollBackward) grid.scrollToItem(0)
                         requested = next
                         attempts++

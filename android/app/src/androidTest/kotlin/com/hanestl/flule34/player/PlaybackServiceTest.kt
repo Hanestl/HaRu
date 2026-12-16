@@ -244,6 +244,28 @@ class PlaybackServiceTest {
                         player.play()
                         awaitState { player.isPlaying }
                     }
+                    if (server == null) {
+                        val active = player.currentMediaItem
+                        val fresh = item.copy(streams = listOf(next.copy(headers = mapOf("X-Test" to "new"))))
+                        assertFalse(updateDetail(second, fresh))
+                        assertFalse(updateDetail(first, fresh.copy(video = video.copy(site = Site.HANIME))))
+                        assertFalse(updateDetail(first, fresh.copy(video = video.copy(id = "other"))))
+                        assertEquals(item.streams, streams)
+                        assertTrue(updateDetail(first, fresh))
+                        assertEquals(fresh.streams, streams)
+                        assertEquals(next, selected)
+                        assertSame(active, player.currentMediaItem)
+                        assertTrue(player.isPlaying)
+                        player.pause()
+                        val position = player.currentPosition
+                        detach(first, changingConfiguration = true)
+                        attach(first, item, true)
+                        assertEquals(item.streams, streams)
+                        assertSame(active, player.currentMediaItem)
+                        assertFalse(player.playWhenReady)
+                        assertEquals(position, player.currentPosition)
+                        player.play()
+                    }
                     visibility(first, false)
                     assertFalse(player.playWhenReady)
                     val paused = player.currentPosition

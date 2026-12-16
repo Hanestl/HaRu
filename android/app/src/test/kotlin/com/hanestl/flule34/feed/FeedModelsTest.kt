@@ -2,6 +2,9 @@ package com.hanestl.flule34.feed
 
 import com.hanestl.flule34.Site
 import com.hanestl.flule34.Video
+import com.hanestl.flule34.network.FeedPage
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -234,6 +237,48 @@ class FeedModelsTest {
         assertEquals("Sample", state.query)
         state.changeSearchSite(Site.R34)
         assertNotSame(results, state.searchTimeline)
+    }
+
+    @Test fun reverseQueriesShareTwoSlotsAcrossSearchesAndPreserveOrder() = runTest {
+        val matches = (1..6).map { video.copy(id = "$it", title = "Original $it") }
+        var active = 0
+        var peak = 0
+        var calls = 0
+        val searches = List(2) { index ->
+            async {
+                val listing = search.copy(query = "Translated $index")
+                listing.loadFeedPage(1, { matches }) { _, text, _, _ ->
+                    if (text == listing.query) return@loadFeedPage emptyList()
+                    val match = matches.single { it.title == text }
+                    calls++
+                    active++
+                    peak = maxOf(peak, active)
+                    try {
+                        delay(10L - match.id.toLong())
+                        listOf(match.copy(views = "fresh"))
+                    } finally {
+                        active--
+                    }
+                }
+            }
+        }
+        for (task in searches) assertEquals(matches.map { it.copy(views = "fresh") }, task.await())
+        assertEquals(12, calls)
+        assertEquals(2, peak)
+        assertEquals(0, active)
+    }
+
+    @Test fun reverseMatchesDoNotAdvanceOrExhaustTheDirectQuery() = runTest {
+        val listing = search.copy(filters = Filters().set("minRating", "90"))
+        val match = video.copy(rating = 95)
+        for (raw in listOf(emptySet(), setOf("other"))) {
+            val first = listing.loadFeedResult(1, { listOf(match) }) { _, text, _, _ ->
+                if (text == search.query) FeedPage(emptyList(), raw)
+                else FeedPage(listOf(match), setOf(match.id))
+            }
+            assertEquals(listOf(match), first.videos)
+            assertEquals(raw, first.rawIds)
+        }
     }
 
     @Test fun translatedResultsUseOnlyMatchingIdsAndQueryEachOriginalOnce() = runBlocking {
@@ -521,6 +566,52 @@ class FeedModelsTest {
         assertNotSame(page, state.timeline(listing.copy(filters = Filters().set("genre", "Sample"))))
         assertNotSame(page, state.timeline(listing.copy(channel = channel.copy(value = "popular"))))
         assertNotSame(page, state.timeline(listing.copy(site = Site.R34)))
+    }
+
+    @Test fun filteredEmptyBatchCanContinueToAMatchAndStopAtAnEmptySourcePage() = runTest {
+        val timeline = Timeline()
+        val calls = mutableListOf<Int>()
+        suspend fun fetch(number: Int): FeedPage {
+            calls.add(number)
+            return when (number) {
+                in 1..3 -> FeedPage(emptyList(), setOf("hidden-$number"))
+                4 -> FeedPage(listOf(video), setOf(video.id))
+                else -> FeedPage(emptyList(), emptySet())
+            }
+        }
+        timeline.loadPage(1, ::fetch)
+        assertEquals(listOf(1, 2, 3), calls)
+        assertTrue(timeline.videos.isEmpty() && timeline.more)
+        assertEquals(4, timeline.next)
+        timeline.request(false)
+        timeline.loadPage(timeline.next, ::fetch)
+        assertEquals(listOf(1, 2, 3, 4, 5), calls)
+        assertEquals(listOf(video), timeline.videos)
+        assertFalse(timeline.more)
+    }
+
+    @Test fun filteredIdlePageCountsTowardBudgetAndRepeatedRawRowsStopUntilRefresh() = runTest {
+        val timeline = Timeline()
+        val first = FeedPage(emptyList(), setOf("a"))
+        timeline.acceptIdlePage(first)
+        assertTrue(timeline.more && timeline.needsPrefetchFill)
+        assertEquals(2, timeline.next)
+        val calls = mutableListOf<Int>()
+        timeline.loadPage(timeline.next) { number ->
+            calls.add(number)
+            FeedPage(emptyList(), setOf("a", "$number"))
+        }
+        assertEquals(listOf(2, 3), calls)
+        assertTrue(timeline.more)
+        timeline.loadPage(timeline.next) { calls.add(it); first }
+        assertEquals(listOf(2, 3, 4), calls)
+        assertFalse(timeline.more)
+        timeline.loadPage(1) { calls.add(it); first }
+        assertEquals(listOf(2, 3, 4, 1, 2), calls)
+        assertFalse(timeline.more)
+        val empty = Timeline()
+        empty.acceptIdlePage(FeedPage(emptyList(), emptySet()))
+        assertFalse(empty.more || empty.needsPrefetchFill)
     }
 
     @Test fun shortHomePagesStopAfterThreeRequestsOrEightUniqueVideos() = runTest {

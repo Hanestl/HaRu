@@ -110,43 +110,69 @@ fun VideoRow(video: Video, onVideo: (Video) -> Unit, modifier: Modifier = Modifi
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun VideoDetail(video: Video, open: (Video) -> Unit, back: () -> Unit,
-                         openUploader: (Uploader) -> Unit, openCollection: (DiscoveryItem) -> Unit,
-                         search: (String, String) -> Unit) {
-    val app = app()
-    val context = LocalContext.current
-    var detail by remember(video) { mutableStateOf(app.api.cachedDetail(video)) }
+internal fun DetailRequest(
+    video: Video, back: () -> Unit, cached: () -> Detail?, load: suspend (refresh: Boolean) -> Detail,
+    content: @Composable (Detail, @Composable () -> Unit) -> Unit,
+) {
+    var detail by remember(video) { mutableStateOf(cached()) }
     var issue by remember(video) { mutableStateOf<LoadIssue?>(null) }
-    var verify by remember { mutableStateOf(false) }
-    var picker by remember { mutableStateOf(false) }
-    var retry by remember { mutableIntStateOf(0) }
+    var verify by remember(video) { mutableStateOf(false) }
+    var retry by remember(video) { mutableIntStateOf(0) }
+    val retryLoad: () -> Unit = {
+        if (issue != null) {
+            issue = null
+            retry++
+        }
+    }
     LaunchedEffect(video, retry) {
-        issue = null
-        try { detail = if (retry == 0) app.api.detail(video) else app.api.refreshDetail(video) }
+        try { detail = load(retry != 0) }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             issue = e.loadIssue()
             verify = detail == null && issue == LoadIssue.VERIFY
         }
     }
-    if (verify) VerificationDialog(video.site, { verify = false }, { verify = false; retry++ })
-    if (picker) LibraryPicker(detail?.video ?: video) { picker = false }
+    if (verify) VerificationDialog(video.site, { verify = false }, { verify = false; retryLoad() })
     val data = detail
     val failure = issue
     if (data == null) {
-        if (failure == null) DetailLoading(video, back) else DetailLoadError(failure.messageId, back) {
-            if (issue != null) {
-                issue = null
-                retry++
-            }
-        }
+        if (failure == null) DetailLoading(video, back) else DetailLoadError(failure.messageId, back, retryLoad)
         return
     }
+    content(data) {
+        if (failure != null) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("detail-refresh-error")) {
+            com.hanestl.flule34.feed.RetryLine(failure, { verify = true }, retryLoad)
+        }
+    }
+}
+
+@Composable
+internal fun VideoDetail(video: Video, open: (Video) -> Unit, back: () -> Unit,
+                         openUploader: (Uploader) -> Unit, openCollection: (DiscoveryItem) -> Unit,
+                         search: (String, String) -> Unit) {
+    val app = app()
+    DetailRequest(video, back, cached = { app.api.cachedDetail(video) }, load = { refresh ->
+        if (refresh) app.api.refreshDetail(video) else app.api.detail(video)
+    }) { data, feedback ->
+        VideoDetailContent(video, data, open, back, openUploader, openCollection, search, feedback)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VideoDetailContent(
+    video: Video, data: Detail, open: (Video) -> Unit, back: () -> Unit,
+    openUploader: (Uploader) -> Unit, openCollection: (DiscoveryItem) -> Unit,
+    search: (String, String) -> Unit, feedback: @Composable () -> Unit,
+) {
+    val app = app()
+    val context = LocalContext.current
+    var picker by remember { mutableStateOf(false) }
+    if (picker) LibraryPicker(data.video) { picker = false }
     val columns = LayoutColumns.VIDEO.read(app.prefs)
     val grid = rememberLazyStaggeredGridState()
-    val playback = remember(data.video) { PlaybackPauseHandle() }
+    val playback = remember(data.video.site, data.video.id) { PlaybackPauseHandle() }
     var target by remember(data.video) { mutableStateOf<Video?>(null) }
     val openRelated: (Video) -> Unit = { entry -> playback.pause(); open(entry) }
     DetailInteractions(data, open, localActions = {
@@ -156,8 +182,11 @@ internal fun VideoDetail(video: Video, open: (Video) -> Unit, back: () -> Unit,
             DetailOverview(grid, data.related, columns, app.prefs.getBoolean("blurThumbnails", false),
                 app.prefs.getBoolean("preview", true), openRelated, { target = it }) {
                 item(span = StaggeredGridItemSpan.FullLine) {
-                    DetailHeading(data.video) {
-                        TranslatedText(data.video.title, Modifier.fillMaxWidth(), video = data.video)
+                    Column {
+                        feedback()
+                        DetailHeading(data.video) {
+                            TranslatedText(data.video.title, Modifier.fillMaxWidth(), video = data.video)
+                        }
                     }
                 }
                 item(span = StaggeredGridItemSpan.FullLine) {
@@ -403,7 +432,7 @@ internal fun DetailBody(
     val discussion = rememberLazyListState()
     val pager = rememberPagerState { if (comments == null) 1 else 2 }
     val scope = rememberCoroutineScope()
-    val collapse = remember(data.video, pager, overview, discussion) {
+    val collapse = remember(data.video.site, data.video.id, pager, overview, discussion) {
         PlayerCollapseState {
             val list = if (pager.currentPage == 0) overview else discussion
             !list.canScrollBackward

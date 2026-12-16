@@ -12,6 +12,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
@@ -25,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import com.hanestl.flule34.Detail
 import com.hanestl.flule34.DetailBody
+import com.hanestl.flule34.DetailRequest
 import com.hanestl.flule34.DetailTabs
 import com.hanestl.flule34.HaruApp
 import com.hanestl.flule34.Site
@@ -37,12 +44,65 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
 class PlayerCollapseFlingTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun cachedFailureRetriesWithoutReplacingPlayingMedia() {
+        val app = ui.activity.application as HaruApp
+        check(app.packageName.endsWith(".nativedebug"))
+        runBlocking { withTimeout(10_000) { app.ready.first { it } } }
+        val file = File.createTempFile("warm-", ".wav", app.cacheDir)
+        val video = Video(Site.R34, UUID.randomUUID().toString(), "Cached", file.toURI().toString())
+        val cached = Detail(video, listOf(Stream(file.path, "720p")))
+        val fresh = Detail(video.copy(title = "Updated"), listOf(Stream(video.url, "1080p")))
+        val handle = PlaybackPauseHandle()
+        val requests = mutableListOf<Boolean>()
+        try {
+            silentWav(file)
+            ui.setContent {
+                MaterialTheme {
+                    DetailRequest(video, back = {}, cached = { cached }, load = { refresh ->
+                        requests += refresh
+                        if (!refresh) throw java.net.SocketTimeoutException()
+                        fresh
+                    }) { data, feedback ->
+                        Column {
+                            VideoPlayer(data, pauseHandle = handle)
+                            feedback()
+                            Text(data.video.title)
+                        }
+                    }
+                }
+            }
+            ui.waitUntil(10_000) { ui.runOnUiThread { handle.current?.playbackState == Player.STATE_READY } }
+            ui.onNodeWithText(video.title).assertExists()
+            val player = ui.runOnIdle {
+                requireNotNull(handle.current).apply {
+                    seekTo(12_000)
+                    play()
+                }
+            }
+            ui.waitUntil(5_000) { ui.runOnUiThread { player.isPlaying && player.currentPosition >= 12_200 } }
+            val media = ui.runOnIdle { requireNotNull(player.currentMediaItem) }
+            ui.onNode(hasClickAction() and hasAnyAncestor(hasTestTag("detail-refresh-error"))).performClick()
+            ui.onNodeWithText(fresh.video.title).assertExists()
+            ui.onNodeWithTag("detail-refresh-error").assertDoesNotExist()
+            ui.runOnIdle {
+                assertEquals(listOf(false, true), requests)
+                assertSame(player, handle.current)
+                assertSame(media, player.currentMediaItem)
+                assertTrue(player.isPlaying && player.currentPosition >= 12_200)
+            }
+        } finally {
+            ui.runOnIdle { handle.pause() }
+            file.delete()
+        }
+    }
 
     @Test fun reverseFlickAfterDoubleTapResumesAndExpandsPartlyHiddenPlayer() {
         val app = ui.activity.application as HaruApp

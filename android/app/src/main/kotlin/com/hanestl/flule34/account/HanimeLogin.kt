@@ -88,19 +88,18 @@ private suspend fun OkHttpClient.loginPage(start: HttpUrl, post: FormBody? = nul
         if (index == 0 && post != null) {
             request.header("X-CSRF-TOKEN", post.value(0)).header("Origin", Site.HANIME.base).post(post)
         }
-        newCall(request.build()).execute().use { response ->
+        accountPage(request.build()).let { response ->
             coroutineContext.ensureActive()
-            if (response.header("cf-mitigated") == "challenge") throw AccountError(R.string.account_verify)
+            if (response.headers["cf-mitigated"] == "challenge") throw AccountError(R.string.account_verify)
             if (response.isRedirect) {
                 // Follow a validation redirect with GET to read its errors; otherwise check home.
-                val target = response.header("Location")?.let(url::resolve) ?: rejected()
+                val target = response.headers["Location"]?.let(url::resolve) ?: rejected()
                 if (response.code !in 301..303 || !target.isHttps || target.host != homeUrl.host ||
                     target.port != homeUrl.port || target.username.isNotEmpty() || target.password.isNotEmpty()) rejected()
                 url = if (target.isHanimeLogin()) target else homeUrl
-                return@use
+                return@let
             }
-            val text = response.body.string()
-            coroutineContext.ensureActive()
+            val text = response.body
             val doc = Jsoup.parse(text, url.toString())
             if (response.isSuccessful && AccountParser.profile(Site.HANIME, doc) != null) return doc
             if (post != null || !response.isSuccessful) {

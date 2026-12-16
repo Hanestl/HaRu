@@ -262,8 +262,14 @@ private fun ShelfResults(
     var extraPages by rememberSaveable { mutableIntStateOf(0) }
     val canRemove = playlists || shelf in listOf(Shelf.FAVORITES, Shelf.LIKES, Shelf.SAVED) ||
         shelf == Shelf.HISTORY && api.site == Site.HANIME
-    LaunchedEffect(active, queuePlayback, localFilter.active, number, tasks.busy, tasks.error, startAt) {
-        if (!active || !queuePlayback) return@LaunchedEffect
+    val refill = active && pages.needsRefill
+    LaunchedEffect(refill, tasks.busy, tasks.error) {
+        if (refill && !tasks.busy && tasks.error == 0) tasks.launchRead {
+            if (pages.needsSubscriptionRefill) pages.refillSubscriptions() else pages.refillVideos()
+        }
+    }
+    LaunchedEffect(active, queuePlayback, localFilter.active, number, tasks.busy, tasks.error, startAt, refill) {
+        if (!active || !queuePlayback || refill) return@LaunchedEffect
         if (!localFilter.active) extraPages = 0
         if (number > 0 && !tasks.busy && tasks.error == 0 && startAt == null && localFilter.shouldLoadMore(extraPages, end)) {
             tasks.launchRead {
@@ -274,7 +280,7 @@ private fun ShelfResults(
     }
     if (searchHint != null) {
         PlaylistSearch(filter, api.site == Site.R34, update,
-            ready = videos.isNotEmpty() && !tasks.busy, hint = searchHint, history = history,
+            ready = videos.isNotEmpty() && !tasks.busy && !pages.needsRefill, hint = searchHint, history = history,
             onSubmit = { pages.searchMore(tasks, localFilter) },
             onApply = { selected ->
                 update(selected)
@@ -302,11 +308,7 @@ private fun ShelfResults(
     }
     val hanimeArtists = api.site == Site.HANIME && shelf == Shelf.FOLLOWING && child == null
     val subscriptionDirectory = shelf == Shelf.FOLLOWING && child == null
-    val refill = active && subscriptionDirectory && api.site == Site.R34 && pages.needsSubscriptionRefill
-    LaunchedEffect(refill, tasks.busy, tasks.error) {
-        if (refill && !tasks.busy && tasks.error == 0) tasks.launchRead { pages.refillSubscriptions() }
-    }
-    val firstLoad = (feedFilter != null || hanimeDirectory || ruleDirectory || subscriptionDirectory) && page.empty &&
+    val firstLoad = (feedFilter != null || queuePlayback || hanimeDirectory || ruleDirectory || subscriptionDirectory) && page.empty &&
         (number == 0 || tasks.refreshing || tasks.error != 0 || refill)
     if (firstLoad && (tasks.busy || tasks.error == 0)) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -354,7 +356,7 @@ private fun ShelfResults(
     }
     val footer: @Composable () -> Unit = {
         if (!tasks.busy && !refill && tasks.error == 0 && number > 0) {
-            if (page.empty) Text(stringResource(R.string.account_empty), Modifier.padding(24.dp))
+            if (page.empty && end) Text(stringResource(R.string.account_empty), Modifier.padding(24.dp))
             if (!end) TextButton({ loadMore() }, Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.account_more))
             }
@@ -403,7 +405,7 @@ private fun ShelfResults(
                 }
             } else if (page.empty && end && number > 0 && tasks.error == 0) {
                 ShelfMessage(emptyVideoLabel(api.site, shelf), showIcon = !queuePlayback)
-            } else if (filter.active && page.videos.isNotEmpty() && videos.isEmpty()) {
+            } else if (videos.isEmpty() && (filter.active && page.videos.isNotEmpty() || page.empty && !end && number > 0)) {
                 val scanning = queuePlayback && localFilter.shouldLoadMore(extraPages, end)
                 if (!tasks.busy && tasks.error == 0 && !scanning) {
                     ShelfMessage(if (end) R.string.libscope_filtered_empty else R.string.libscope_loaded_empty,
@@ -415,11 +417,11 @@ private fun ShelfResults(
                 val preview = prefs.getBoolean("preview", true)
                 var target by remember { mutableStateOf<Video?>(null) }
                 val openVideo: (Video) -> Unit = { video ->
-                    if (!queuePlayback) onVideo(video) else if (!tasks.busy) startAt = video
+                    if (!queuePlayback) onVideo(video) else if (!tasks.busy && !pages.needsRefill) startAt = video
                 }
                 ShelfVideoGrid(videos, LayoutColumns.VIDEO.read(prefs), hidden, preview, shelf,
                     openVideo, onVideo, { target = it }, queuePlayback = queuePlayback,
-                    remove = if (canRemove && !tasks.busy) ({ removal = it }) else null,
+                    remove = if (canRemove && !tasks.busy && !pages.needsRefill) ({ removal = it }) else null,
                     onNearEnd = {
                         if (startAt == null && target == null && removal == null) loadMore()
                     }, footer = footer)
@@ -468,7 +470,10 @@ private fun ShelfResults(
     removal?.let { video ->
         Confirm(R.string.account_remove, video.title, { removal = null }) {
             removal = null
-            tasks.launchTask { api.remove(shelf, child, video); pages.content = page.copy(videos = page.videos - video) }
+            tasks.launchTask {
+                api.remove(shelf, child, video)
+                pages.videoRemoved(video)
+            }
         }
     }
 }

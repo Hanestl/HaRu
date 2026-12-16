@@ -71,6 +71,26 @@ class SiteApiTest {
                 .code(code).message("test").header("Retry-After", "0").body(body.toResponseBody()).build()
         }.build())
 
+    @Test fun localThresholdsKeepSourceIdsDistinctFromVisibleCardsAndRealEnd() = runBlocking {
+        val api = mock { 200 to """
+            <div class="item thumb"><a href="/video/1/one/"></a>
+              <div class="thumb_info"><span class="rating">83% (12)</span></div></div>
+            <div class="item thumb"><a href="/video/2/two/"></a>
+              <div class="thumb_info"><span class="rating">95% (3)</span></div></div>
+            <div class="item thumb"><a href="/video/bad/invalid/"></a></div>
+        """.trimIndent() }
+        val rating = mapOf("minRating" to "90")
+        val votes = mapOf("minRatingVotes" to "10")
+        assertEquals("2", api.feed(Site.R34, filters = rating).single().id)
+        assertEquals("1", api.feed(Site.R34, filters = votes).single().id)
+        val filtered = api.feedPage(Site.R34, "", 1, rating + votes)
+        assertTrue(filtered.videos.isEmpty())
+        assertEquals(setOf("1", "2"), filtered.rawIds)
+        val end = mock { 404 to "" }.feedPage(Site.R34, "", 2, rating + votes)
+        assertTrue(end.videos.isEmpty())
+        assertEquals(emptySet<String>(), end.rawIds)
+    }
+
     @Test fun retryAndEndOfPagination() = runBlocking {
         var attempts = 0
         val api = mock { if (++attempts == 1) 502 to "" else 404 to "" }

@@ -6,6 +6,7 @@ import kotlinx.coroutines.ensureActive
 
 internal const val ACCOUNT_CACHE_MS = 120_000L
 internal const val SHELF_CACHE_MS = 30 * 60_000L
+private const val VIDEO_SHELF_CACHE_MS = 10 * 60_000L
 internal fun accountClockMs(): Long = System.nanoTime() / 1_000_000L
 
 internal fun libraryShelves(site: Site) = if (site == Site.HANIME) {
@@ -23,6 +24,13 @@ internal data class ShelfKey(
     val id: String? = null, val path: String? = null, val artist: String? = null,
     val historyOrder: PlaylistOrder? = null,
 ) {
+    // Directories change less often than their contents. History and updates can change on every visit.
+    val freshnessMs: Long get() = when (shelf) {
+        Shelf.HISTORY, Shelf.UPDATES -> ACCOUNT_CACHE_MS
+        Shelf.FOLLOWING, Shelf.PLAYLISTS -> if (id == null) SHELF_CACHE_MS else VIDEO_SHELF_CACHE_MS
+        Shelf.FAVORITES, Shelf.LIKES, Shelf.SAVED -> VIDEO_SHELF_CACHE_MS
+    }
+
     fun query(child: CollectionItem?, order: PlaylistOrder?) = copy(
         id = child?.id, path = child?.path, historyOrder = order,
         artist = child?.name.takeIf { site == Site.HANIME && shelf == Shelf.FOLLOWING },
@@ -44,7 +52,8 @@ internal class ShelfCache(private val capacity: Int = 32, private val clock: () 
     // A retained page may refresh after its old snapshot was invalidated or evicted.
     @Synchronized fun isCurrent(key: ShelfKey, token: Entry) = entries[key] === token
 
-    fun fresh(entry: Entry): Boolean = entry.loadedAt?.let { clock() - it in 0L until SHELF_CACHE_MS } == true
+    fun fresh(key: ShelfKey, entry: Entry): Boolean =
+        entry.loadedAt?.let { clock() - it in 0L until key.freshnessMs } == true
 
     // Never replace a retained range or extend its TTL from just the first page.
     suspend fun preload(key: ShelfKey, fetch: suspend () -> Page) {
@@ -52,9 +61,10 @@ internal class ShelfCache(private val capacity: Int = 32, private val clock: () 
             if (lookup(key) != null) return
             begin(key)
         }
-        val first = Page().append(fetch())
+        val batch = fetch()
+        val first = Page().append(batch)
         currentCoroutineContext().ensureActive()
-        publish(key, token, first, 1, first.empty, refresh = true)
+        publish(key, token, first, 1, first.empty && !batch.filteredOut, refresh = true)
     }
 
     @Synchronized fun begin(key: ShelfKey): Entry {

@@ -1,7 +1,9 @@
 package com.hanestl.flule34.account
 
 import com.hanestl.flule34.*
+import com.hanestl.flule34.network.PageResponse
 import com.hanestl.flule34.network.isChallenge
+import com.hanestl.flule34.network.readPage
 import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -10,6 +12,8 @@ import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Request
 import org.json.JSONObject
@@ -24,7 +28,11 @@ internal enum class Shelf(val label: Int) {
     UPDATES(R.string.account_updates),
 }
 
-internal data class Page(val items: List<CollectionItem> = emptyList(), val videos: List<Video> = emptyList()) {
+internal data class Page(
+    val items: List<CollectionItem> = emptyList(), val videos: List<Video> = emptyList(),
+    // Hint for a single response only: append() deliberately drops it from the displayed range.
+    val filteredOut: Boolean = false,
+) {
     fun append(next: Page) = Page((items + next.items).distinctBy { it.id }, (videos + next.videos).distinctBy { it.id })
     val empty get() = items.isEmpty() && videos.isEmpty()
 }
@@ -37,7 +45,8 @@ internal suspend fun hanimeArtistPage(
     // Some result pages omit authors entirely. Decide the fallback before merging pages.
     if (videos.none { it.author.isNotBlank() }) return Page(videos = videos)
     val name = artist.trim().lowercase()
-    return Page(videos = videos.filter { it.author.isNotBlank() && it.author.trim().lowercase() == name })
+    val matches = videos.filter { it.author.isNotBlank() && it.author.trim().lowercase() == name }
+    return Page(videos = matches, filteredOut = matches.isEmpty())
 }
 
 internal fun pagePath(site: Site, user: String, shelf: Shelf, page: Int, item: CollectionItem?, sort: String): String {
@@ -125,9 +134,32 @@ internal fun passwordChangeError(length: Int, matching: Boolean): Int = when {
 private val r34Favorites = R34Favorites()
 private val hanimeInteractions = HanimeInteractionCache()
 
+// A write must not be replayed, even on a 503 with Retry-After: 0. Redirects are handled by the caller.
+internal fun OkHttpClient.accountClient(): OkHttpClient = newBuilder()
+    .followRedirects(false).retryOnConnectionFailure(false)
+    .addInterceptor { chain ->
+        val request = chain.request()
+        val body = request.body ?: return@addInterceptor chain.proceed(request)
+        val singleUse = object : RequestBody() {
+            override fun contentType() = body.contentType()
+            override fun contentLength() = body.contentLength()
+            override fun writeTo(sink: okio.BufferedSink) = body.writeTo(sink)
+            override fun isOneShot() = true
+        }
+        chain.proceed(request.newBuilder().method(request.method, singleUse).build())
+    }.build()
+
+internal suspend fun OkHttpClient.accountPage(request: Request): PageResponse {
+    coroutineContext.ensureActive()
+    val call = newCall(request)
+    // Logout is a mutation despite using GET. Keep writes synchronous on the caller’s IO dispatcher.
+    return if (request.method == "GET" && request.url.encodedPath.trimEnd('/') != "/logout") call.readPage()
+    else call.execute().use(::PageResponse)
+}
+
 internal class AccountApi(private val app: HaruApp, val site: Site, private val background: Boolean = false) {
     private val origin = site.base.toHttpUrl()
-    private val client = (if (background) app.preloadClient else app.client).newBuilder().followRedirects(false).retryOnConnectionFailure(false).build()
+    private val client = (if (background) app.preloadClient else app.client).accountClient()
     private val accountKey = "account_${site.name}_id"
     private val hanime get() = site == Site.HANIME
     private val user get() = app.prefs.getString(accountKey, null) ?: requireLogin()
@@ -178,12 +210,12 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
                 (deleteToken ?: form["_token"])?.let { builder.header("X-CSRF-TOKEN", it) }
                 if (deleteToken != null) builder.delete(body) else builder.post(body)
             }
-            client.newCall(builder.build()).execute().use { response ->
-                val body = response.body?.string().orEmpty()
+            client.accountPage(builder.build()).let { response ->
+                val body = response.body
                 ensureActive()
                 if (response.code == 403 || isChallenge(body)) throw AccountError(R.string.account_verify)
                 if (response.isRedirect) {
-                    url = url.resolve(response.header("Location") ?: rejected()) ?: rejected()
+                    url = url.resolve(response.headers["Location"] ?: rejected()) ?: rejected()
                     if (url.encodedPath.trimEnd('/') == "/login") {
                         // Only the selected origin can confirm that its session expired.
                         if (url.scheme != origin.scheme || url.host != origin.host || url.port != origin.port) rejected()
@@ -437,6 +469,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         val state = AccountParser.actions(site, doc)
         if ((if (positive) state.liked else state.disliked) == enable) {
             hanimeInteractions.update(session, video.id) { it.withRating(positive, enable) }
+            invalidateShelfCache(site, Shelf.LIKES)
             return
         }
         val fields = mutableMapOf("like-foreign-id" to video.id, "like-user-id" to user,

@@ -11,6 +11,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Cookie
 import okhttp3.CookieJar
+import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -111,15 +112,22 @@ internal fun retryAfterMs(header: String?, now: Long = System.currentTimeMillis(
     catch (_: java.text.ParseException) { null }
 }
 
-private data class PageResponse(val code: Int, val body: String, val retry: String?)
+internal class PageResponse(response: Response) {
+    val code = response.code
+    val headers: Headers = response.headers
+    val isRedirect = response.isRedirect
+    val isSuccessful = response.isSuccessful
+    val body = response.body.string()
+}
 
-private suspend fun Call.readPage(): PageResponse = suspendCancellableCoroutine { pending ->
+// One exchange only. Keep cancellation wired to the call through the entire body read.
+internal suspend fun Call.readPage(): PageResponse = suspendCancellableCoroutine { pending ->
     pending.invokeOnCancellation { cancel() }
     enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) { pending.resumeWithException(e) }
         override fun onResponse(call: Call, response: Response) {
             try {
-                val result = response.use { PageResponse(it.code, it.body?.string().orEmpty(), it.header("Retry-After")) }
+                val result = response.use(::PageResponse)
                 pending.resume(result)
             } catch (e: IOException) { pending.resumeWithException(e) }
         }
@@ -135,7 +143,7 @@ internal suspend fun OkHttpClient.getPage(url: HttpUrl, page: Int = 1): String {
         if (response.code == 404 && page > 1) return ""
         if (isChallenge(response.body)) throw VerificationRequired(url.toString())
         if (response.code in 200..299) return response.body
-        val retry = retryAfterMs(response.retry)
+        val retry = retryAfterMs(response.headers["Retry-After"])
         if (attempt >= 2 || response.code !in setOf(429, 500, 502, 503, 504) || (retry ?: 0L) > 2000L) {
             throw HttpFailure(response.code, retry)
         }

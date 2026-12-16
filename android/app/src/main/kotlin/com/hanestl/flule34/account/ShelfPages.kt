@@ -3,6 +3,9 @@ package com.hanestl.flule34.account
 import androidx.compose.runtime.*
 import com.hanestl.flule34.R
 import com.hanestl.flule34.Site
+import com.hanestl.flule34.Video
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 internal class ShelfPages(
     private val playlistSite: Site? = null, private val cacheKey: ShelfKey? = null,
@@ -11,10 +14,11 @@ internal class ShelfPages(
     private var entry = cacheKey?.let(cache::lookup)
 
     fun needsRead(): Boolean {
+        if (needsRefill) return false
         if (number == 0) return true
         val key = cacheKey ?: return false
         val current = cache.lookup(key) ?: return true
-        return current !== entry || !cache.fresh(current) || (playlistSite != null && !end)
+        return current !== entry || !cache.fresh(key, current) || (playlistSite != null && !end)
     }
 
     private fun publish(refresh: Boolean) {
@@ -28,7 +32,9 @@ internal class ShelfPages(
         val key = checkNotNull(cacheKey)
         // Idle loading caches only the directory head. Complete it on a foreground visit,
         // preserving the usual all-or-nothing publication and never replaying page one.
-        val head = entry?.takeIf { playlistSite != null && !it.end && cache.fresh(it) && cache.isCurrent(key, it) }
+        val head = entry?.takeIf {
+            playlistSite != null && !it.end && cache.fresh(key, it) && cache.isCurrent(key, it)
+        }
         val token = cache.begin(key)
         entry = token
         val updated = ShelfPages(playlistSite) { page ->
@@ -48,7 +54,7 @@ internal class ShelfPages(
         content = next.content
         number = next.number
         end = next.end
-        removedPath = null
+        clearRemovals()
     }
 
     // Keep the sorted grid stable while a subscription detail replaces the directory UI.
@@ -72,7 +78,22 @@ internal class ShelfPages(
         private set
 
     private var removedPath by mutableStateOf<String?>(null)
+    private val removedVideos = mutableSetOf<String>()
+    private var pendingVideo by mutableStateOf<String?>(null)
     val needsSubscriptionRefill: Boolean get() = removedPath != null
+    val needsRefill: Boolean get() = needsSubscriptionRefill || pendingVideo != null
+
+    private fun clearRemovals() {
+        removedPath = null
+        pendingVideo = null
+        removedVideos.clear()
+    }
+
+    fun videoRemoved(video: Video) {
+        removedVideos.add(video.id)
+        content = content.copy(videos = content.videos.filterNot { it.id == video.id })
+        if (!end && number > 0) pendingVideo = video.id
+    }
 
     fun subscriptionRemoved(item: CollectionItem) {
         subscriptionStamps.remove(item.id)
@@ -82,34 +103,50 @@ internal class ShelfPages(
 
     suspend fun refillSubscriptions() {
         val removed = removedPath ?: return
-        // Offset pagination shifts the first unseen row onto the last loaded page.
+        refill<CollectionItem>({ removedPath == removed }, { it.items }, { rows -> content.copy(items = rows) },
+            { it.path }, { it.path == removed })
+        if (removedPath == removed) removedPath = null
+    }
+
+    suspend fun refillVideos() {
+        val removed = pendingVideo ?: return
+        refill<Video>({ pendingVideo == removed }, { it.videos }, { rows -> content.copy(videos = rows) },
+            { it.id }, { it.id in removedVideos })
+        if (pendingVideo == removed) pendingVideo = null
+    }
+
+    // Deleting a row shifts the first unseen row onto the last loaded page. Commit the
+    // offset only after both reads succeed, so retry never skips a shifted row.
+    private suspend fun <T> refill(current: () -> Boolean, select: (Page) -> List<T>,
+                                   replace: (List<T>) -> Page, key: (T) -> String, removed: (T) -> Boolean) {
         val boundaryPage = number
-        val existing = content.items
-        fun merge(batch: List<CollectionItem>) =
-            (existing + batch.filterNot { it.path == removed }).distinctBy { it.path }
-        val boundary = fetch(boundaryPage).items
+        val existing = select(content)
+        fun merge(batch: List<T>) = (existing + batch.filterNot(removed)).distinctBy(key)
+        val boundary = select(fetch(boundaryPage))
+        currentCoroutineContext().ensureActive()
+        if (!current() || number != boundaryPage) return
         var rows = merge(boundary)
         var lastPage = boundaryPage
         // A nonempty duplicate boundary may be stale. Probe once, never scan unbounded pages.
         if (boundary.isNotEmpty() && rows.size == existing.size) {
             lastPage++
-            rows = merge(fetch(lastPage).items)
+            rows = merge(select(fetch(lastPage)))
         }
-        if (removedPath != removed || number != boundaryPage) return
+        currentCoroutineContext().ensureActive()
+        if (!current() || number != boundaryPage) return
         end = rows.size == existing.size
-        content = content.copy(items = rows)
+        content = replace(rows)
         number = lastPage
-        removedPath = null
     }
 
     fun requestNext(tasks: Tasks) {
-        if (number == 0 || end || needsSubscriptionRefill || tasks.busy || tasks.error != 0) return
+        if (number == 0 || end || needsRefill || tasks.busy || tasks.error != 0) return
         val next = number + 1
         tasks.launchRead { load(next) }
     }
 
     fun searchMore(tasks: Tasks, filter: PlaylistFilter) {
-        if (number == 0 || end || tasks.busy || tasks.error != 0) return
+        if (number == 0 || end || needsRefill || tasks.busy || tasks.error != 0) return
         tasks.launchRead(pageRead(number + 1, filter))
     }
 
@@ -126,7 +163,7 @@ internal class ShelfPages(
     }
 
     suspend fun load(n: Int) {
-        require(n == 1 || n == number + 1)
+        require(n == 1 || !needsRefill && n == number + 1)
         if (n == 1) entry = cacheKey?.let(cache::begin)
         if (playlistSite != null) {
             require(n == 1)
@@ -136,6 +173,7 @@ internal class ShelfPages(
             var stalled = 0
             while (playlistSite == Site.R34 || last < 50) {
                 val batch = fetch(++last).items
+                currentCoroutineContext().ensureActive()
                 if (batch.isEmpty()) break
                 val before = items.size
                 for (item in batch) {
@@ -153,10 +191,13 @@ internal class ShelfPages(
             return
         }
         val batch = fetch(n)
-        if (n == 1) removedPath = null
+        currentCoroutineContext().ensureActive()
+        if (n == 1) clearRemovals()
         val previous = if (n == 1) Page() else content
-        val merged = previous.append(batch)
-        end = merged == previous
+        val visible = if (removedVideos.isEmpty()) batch
+            else batch.copy(videos = batch.videos.filterNot { it.id in removedVideos })
+        val merged = previous.append(visible)
+        end = !batch.filteredOut && merged == previous
         content = merged
         number = n
         publish(refresh = n == 1)

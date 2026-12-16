@@ -4,6 +4,7 @@ import com.hanestl.flule34.Site
 import com.hanestl.flule34.feed.resolveLocalTag
 import com.hanestl.flule34.network.DiscoveryItem
 import com.hanestl.flule34.network.detailUrl
+import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -180,6 +181,97 @@ class TranslationTest {
         item.put("canonicalName", "tag"); root.put("schemaVersion", 3)
         invalid()
         assertThrows(IllegalArgumentException::class.java) { CatalogArchive.parse(ByteArray(10 * 1024 * 1024 + 1).inputStream()) }
+    }
+
+    @Test fun archiveChecksEncodedBytesAndRowsBeforeWritingAnything() {
+        val output = ByteArrayOutputStream()
+        val entry = Entry(key, learned = api.copy(value = "字".repeat(8000)))
+        // Below 10 MiB in characters, but above it when encoded as UTF-8.
+        assertThrows(IllegalArgumentException::class.java) {
+            CatalogArchive.write(List(450) { entry }, output, "1.0")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            CatalogArchive.write(List(100_001) { entry }, output, "1.0")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            CatalogArchive.write(listOf(Entry(key, learned = api.copy(provider = "x".repeat(501)))), output, "1.0")
+        }
+        assertEquals(0, output.size())
+        CatalogArchive.write(listOf(entry), output, "1.0")
+        assertEquals(entry, CatalogArchive.parse(output.toByteArray().inputStream()).single())
+    }
+
+    @Test fun catalogCommitsPreserveSnapshotsAndOnlyEmitChangedTerms() = runBlocking {
+        val index = CatalogIndex()
+        val other = key.copy(canonical = "other")
+        val saved = Entry(key, user = user)
+        val observed = mutableListOf<Entry?>()
+        val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+            index.observe(key).collect { observed.add(it) }
+        }
+        index.load(mapOf(key to saved))
+        yield()
+        val old = checkNotNull(index.snapshots.value)
+        val unrelated = Entry(other, learned = api)
+        index.commit(mapOf(other to unrelated))
+        yield()
+        index.commit(mapOf(key to Entry(key)))
+        yield()
+        watcher.cancelAndJoin()
+        assertEquals(listOf(null, saved, Entry(key)), observed)
+        assertEquals(mapOf(key to saved), old.rows)
+        assertEquals(mapOf(other to unrelated), index.snapshots.value?.rows)
+    }
+
+    @Test fun simultaneousRequestsShareTheAnswerAndSurviveOneCancellation() = runBlocking {
+        val requests = TranslationRequests(this)
+        val answer = CompletableDeferred<String>()
+        var calls = 0
+        fun request() = async(start = CoroutineStart.UNDISPATCHED) {
+            requests.share(key) { calls++; answer.await() }
+        }
+        val first = request()
+        val second = request()
+        val third = request()
+        first.cancelAndJoin()
+        assertEquals("別", requests.share(key.copy(target = "ja")) { "別" })
+        answer.complete("译文")
+        assertEquals("译文", second.await())
+        assertEquals("译文", third.await())
+        assertEquals(1, calls)
+        assertEquals("刷新", requests.share(key) { "刷新" })
+    }
+
+    @Test fun sharedFailureReachesEveryWaiterAndAllowsRetry() = runBlocking {
+        supervisorScope {
+            val requests = TranslationRequests(this)
+            var calls = 0
+            fun request() = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { requests.share(key) { calls++; error("offline") } }.exceptionOrNull()
+            }
+            val first = request()
+            val second = request()
+            assertEquals("offline", first.await()?.message)
+            assertEquals("offline", second.await()?.message)
+            assertEquals(1, calls)
+            assertEquals("重试", requests.share(key) { "重试" })
+        }
+    }
+
+    @Test fun cancellingTheLastWaiterCancelsTheProvider() = runBlocking {
+        val requests = TranslationRequests(this)
+        val started = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        val waiter = launch {
+            requests.share(key) {
+                started.complete(Unit)
+                try { awaitCancellation() } finally { stopped.complete(Unit) }
+            }
+        }
+        started.await()
+        waiter.cancelAndJoin()
+        withTimeout(5000) { stopped.await() }
+        assertEquals("重试", requests.share(key) { "重试" })
     }
 
     @Test fun providerUrlsAndCredentialScope() {

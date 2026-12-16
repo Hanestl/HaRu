@@ -1,12 +1,15 @@
 package com.hanestl.flule34.feed
 
 import com.hanestl.flule34.*
+import com.hanestl.flule34.network.FeedPage
 import com.hanestl.flule34.network.HttpFailure
 import com.hanestl.flule34.network.VerificationRequired
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -116,7 +119,16 @@ internal fun Video.identity() = id.ifBlank { url }
 internal suspend fun Listing.loadFeedPage(
     page: Int, titles: suspend (String) -> List<Video>,
     fetch: suspend (Site, String, Int, Map<String, String>) -> List<Video>,
-): List<Video> {
+): List<Video> = loadFeedResult(page, titles) { site, text, number, params ->
+    FeedPage(fetch(site, text, number, params))
+}.videos
+
+private val reverseSearchSlots = Semaphore(2)
+
+internal suspend fun Listing.loadFeedResult(
+    page: Int, titles: suspend (String) -> List<Video>,
+    fetch: suspend (Site, String, Int, Map<String, String>) -> FeedPage,
+): FeedPage {
     val params = params()
     if (site != Site.R34 || page != 1 || channel != null || path.isNotBlank() || query.isBlank()) {
         return fetch(site, query, page, params)
@@ -125,7 +137,7 @@ internal suspend fun Listing.loadFeedPage(
         .distinctBy { it.id }.take(6).toList()
     if (matches.isEmpty()) return fetch(site, query, page, params)
 
-    suspend fun search(text: String): Result<List<Video>> = try {
+    suspend fun search(text: String): Result<FeedPage> = try {
         Result.success(fetch(site, text, 1, params))
     } catch (e: java.io.IOException) {
         currentCoroutineContext().ensureActive()
@@ -134,15 +146,17 @@ internal suspend fun Listing.loadFeedPage(
     }
 
     val direct = search(query)
-    val byId = direct.getOrNull().orEmpty().associateByTo(linkedMapOf()) { it.identity() }
+    val byId = direct.getOrNull()?.videos.orEmpty().associateByTo(linkedMapOf()) { it.identity() }
     // Several translated records can have the same original title. Query each title once.
     val originals = matches.map { it.title }.distinct().filter { it.isNotBlank() && it != query }
     val reverse = coroutineScope {
-        originals.associateWith { text -> async { search(text) } }.mapValues { it.value.await() }
+        originals.associateWith { text ->
+            async { reverseSearchSlots.withPermit { search(text) } }
+        }.mapValues { it.value.await() }
     }
     val merged = buildList {
         for (match in matches) {
-            val found = reverse[match.title]?.getOrNull()?.firstOrNull { it.site == site && it.id == match.id }
+            val found = reverse[match.title]?.getOrNull()?.videos?.firstOrNull { it.site == site && it.id == match.id }
             val existing = byId.remove(match.id)
             val result = found ?: existing ?: match.takeIf { filters.count == 0 }
             if (result != null) add(result)
@@ -154,7 +168,8 @@ internal suspend fun Listing.loadFeedPage(
         direct.getOrThrow()
         reverse.values.forEach { it.getOrThrow() }
     }
-    return merged
+    // Reverse lookups only supplement page one; later pages always use the direct query.
+    return FeedPage(merged, direct.getOrNull()?.rawIds)
 }
 
 // A seed is a placeholder for page one, never an additional page.

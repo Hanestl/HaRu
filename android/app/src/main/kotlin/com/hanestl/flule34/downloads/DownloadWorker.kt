@@ -13,7 +13,6 @@ import com.hanestl.flule34.*
 import com.hanestl.flule34.R
 import java.io.IOException
 import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.withLock
 
 private const val GROUP = "flule34-background-tasks"
 
@@ -62,7 +61,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val first = app.findDownload(record) ?: return@withContext Result.success()
         if (!first.active || first.task != token) return@withContext Result.success()
         app.downloadSlots.withSlot {
-            first.fileLock.withLock {
+            downloadFiles.withLock(record) {
                 val row = app.findDownload(record)
                 if (row == null || row.task != token || !row.active) Result.success()
                 else perform(row)
@@ -116,9 +115,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     private suspend fun progress(row: Download, bytes: Long, total: Long) {
-        if (!app.updateDownload(row) {
-            put("bytes_downloaded", bytes); put("total_bytes", total)
-        }) throw CancellationException("Obsolete task")
+        if (!app.updateProgress(row, bytes, total)) throw CancellationException("Obsolete task")
     }
 
     private fun notification(percent: Int?): ForegroundInfo {

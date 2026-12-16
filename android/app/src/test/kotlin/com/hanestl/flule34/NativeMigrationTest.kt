@@ -181,6 +181,20 @@ class NativeMigrationTest {
             ordered(tabs, "library,hanime,unknown,library"))
     }
 
+    @Test fun detailRoutesRecoverAfterEvictionAndProcessDeathWithoutSavingImages() {
+        val routes = DetailRoutes(capacity = 1)
+        val video = Video(Site.R34, "42", "old title", "https://rule34video.com/video/42/a-b/",
+            thumbnail = "x".repeat(12_000), preview = "p".repeat(4_000))
+        val first = routes.add(video)
+        assertTrue(first.length < 128)
+        assertEquals(video, routes.resolve(first))
+        val han = Video(Site.HANIME, "42", "same number", "https://hanime1.me/watch?v=42")
+        val second = routes.add(han)
+        assertEquals(video.url, routes.resolve(first).url)
+        assertEquals(han.url, DetailRoutes().resolve(second).url)
+        assertEquals(video, routes.resolve(video.encode()))
+    }
+
     @Test fun detailArgumentsRoundTrip() {
         val video = Video(Site.HANIME, "100", "わたし #?& 中文", "https://hanime1.me/watch?v=100")
         assertEquals(video, decodeVideo(video.encode()))
