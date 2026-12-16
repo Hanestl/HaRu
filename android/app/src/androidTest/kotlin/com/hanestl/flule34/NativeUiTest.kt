@@ -4096,11 +4096,16 @@ class NativeUiTest {
         fun control(id: Int) = ui.onNodeWithContentDescription(app.getString(id))
         fun label(id: Int) = ui.onNodeWithText(app.getString(id))
         fun choose(id: Int, value: String) {
-            control(id).performScrollTo().assertIsDisplayed().performClick()
+            // The sheet can still be moving after a scroll on API 24. Activate the
+            // displayed node itself, not its previous position in the window.
+            val click = androidx.compose.ui.semantics.SemanticsActions.OnClick
+            control(id).performScrollTo().assertIsDisplayed().performSemanticsAction(click) { check(it()) }
+            awaitNode(isPopup())
             val option = hasText(value) and hasAnyAncestor(isPopup())
             awaitNode(option)
-            ui.onNode(option).performScrollTo().assertIsDisplayed().performClick()
+            ui.onNode(option).performScrollTo().assertIsDisplayed().performSemanticsAction(click) { check(it()) }
             ui.waitUntil(5000) { ui.onAllNodes(isPopup()).fetchSemanticsNodes().isEmpty() }
+            control(id).assertTextContains(value)
         }
         val title = app.getString(R.string.feed_han_filter)
         awaitNode(hasText(title))
