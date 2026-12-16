@@ -40,7 +40,7 @@ private suspend fun ContentResolver.newDocument(tree: Uri, name: String, media: 
 }
 
 // Some providers return pipes and stale size columns. Verify the actual stream, including EOF.
-private suspend fun ContentResolver.matchesSource(uri: Uri, source: File, size: Long): Boolean {
+internal suspend fun ContentResolver.matchesSource(uri: Uri, source: File, size: Long): Boolean {
     val input = openInputStream(uri) ?: throw IOException("Cannot read document")
     input.use { remote ->
         if (size == 0L) return remote.read() == -1

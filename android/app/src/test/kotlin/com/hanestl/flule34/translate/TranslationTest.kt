@@ -167,6 +167,40 @@ class TranslationTest {
         assertEquals("en", decoded.user?.language)
     }
 
+    @Test fun archiveRoundTripKeepsEachTitleLayerAndItsMissingRoute() {
+        val title = Term(RULE, ZH, "title", "123")
+        val learned = api.copy(original = "Original", language = "en", slug = "original-123")
+        val edited = user.copy(original = "編集済み", language = "ja", slug = "edited-123")
+        val rows = listOf(
+            Entry(title, learned = learned, user = edited),
+            Entry(title.copy(canonical = "124"), learned = learned.copy(slug = null), user = edited),
+            Entry(title.copy(canonical = "125"), learned = learned, user = edited.copy(original = "", slug = null)),
+        )
+        val bytes = ByteArrayOutputStream()
+        CatalogArchive.write(rows, bytes, "1.0")
+        val decoded = CatalogArchive.parse(bytes.toByteArray().inputStream())
+        assertEquals(rows, decoded)
+        assertEquals(learned.value, decoded.first().effective("Original"))
+        assertEquals(edited.value, decoded.first().effective("編集済み"))
+    }
+
+    @Test fun archiveReadsSharedMetadataFromOlderRows() {
+        val row = JSONObject().put("kind", "title").put("canonicalName", "123").put("targetLanguage", ZH)
+            .put("sourceText", "Shared").put("sourceLanguage", "ko").put("videoSlug", "shared-123")
+            .put("learned", JSONObject().put("translation", api.value))
+            .put("userOverride", JSONObject().put("translation", user.value))
+        val root = JSONObject().put("format", "flule34-translation-catalog").put("entries", JSONArray().put(row))
+        for (version in 1..2) {
+            root.put("schemaVersion", version)
+            val decoded = CatalogArchive.parse(root.toString().byteInputStream()).single()
+            for (layer in listOf(checkNotNull(decoded.learned), checkNotNull(decoded.user))) {
+                assertEquals("Shared", layer.original)
+                assertEquals(if (version == 1) "en" else "ko", layer.language)
+                assertEquals("shared-123", layer.slug)
+            }
+        }
+    }
+
     @Test fun invalidArchivesAreRejectedBeforeImport() {
         val item = JSONObject().put("kind", "tag").put("canonicalName", "tag").put("sourceText", "Tag")
             .put("targetLanguage", "fr")

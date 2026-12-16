@@ -26,9 +26,10 @@ import com.hanestl.flule34.R
 import com.hanestl.flule34.network.DiscoveryItem
 import com.hanestl.flule34.network.LoadIssue
 import com.hanestl.flule34.network.loadIssue
+import com.hanestl.flule34.translate.LocalSearch
 import com.hanestl.flule34.translate.LocalSuggestions
+import com.hanestl.flule34.translate.Translations
 import com.hanestl.flule34.translate.normalize
-import com.hanestl.flule34.translate.translationSuggestions
 import kotlinx.coroutines.*
 
 @Composable
@@ -252,22 +253,45 @@ internal fun rememberLocalTagAction(
 }
 
 @Composable
+internal fun rememberLocalSearch(app: HaruApp): LocalSearch {
+    val service = Translations.get(app)
+    val options by service.options.collectAsState()
+    val locale = language()
+    return remember(service, options.target, locale) { LocalSearch(service.catalog, options, locale) }
+}
+
+internal suspend fun debouncedSuggestions(query: String, lookup: suspend (String) -> LocalSuggestions): LocalSuggestions {
+    delay(150)
+    return try {
+        lookup(query)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        LocalSuggestions()
+    }
+}
+
+@Composable
 internal fun SearchAutocomplete(
     app: HaruApp, state: FeedState, site: Site, query: String, submit: (String) -> Unit, verify: () -> Unit,
     onVideo: (Video) -> Unit, openTag: (String) -> Unit,
-    local: suspend (String) -> LocalSuggestions = { translationSuggestions(app, site, it) },
+    local: (suspend (String) -> LocalSuggestions)? = null,
     fetch: suspend (String) -> List<DiscoveryItem> = { remote(app, it) },
 ) = key(site, query, state.verificationRevision) {
     val focus = LocalFocusManager.current
-    var translations by remember { mutableStateOf(LocalSuggestions()) }
-    var localLoading by remember { mutableStateOf(true) }
+    val search = rememberLocalSearch(app)
+    val target = search.language
+    var translations by remember(target) { mutableStateOf(LocalSuggestions()) }
+    var localLoading by remember(target) { mutableStateOf(true) }
     var suggestions by remember { mutableStateOf<List<DiscoveryItem>>(emptyList()) }
     var issue by remember { mutableStateOf<LoadIssue?>(null) }
     val remoteEnabled = site == Site.R34 && query.length >= 2
     var loading by remember { mutableStateOf(remoteEnabled) }
     var revision by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        val result = runCatching { local(query) }.getOrDefault(LocalSuggestions())
+    LaunchedEffect(target) {
+        val result = debouncedSuggestions(query) { text ->
+            local?.invoke(text) ?: search.suggestions(site, text)
+        }
         ensureActive()
         translations = result
         localLoading = false

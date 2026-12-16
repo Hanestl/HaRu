@@ -4,8 +4,10 @@ import androidx.compose.runtime.*
 import com.hanestl.flule34.R
 import com.hanestl.flule34.Site
 import com.hanestl.flule34.Video
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 internal class ShelfPages(
     private val playlistSite: Site? = null, private val cacheKey: ShelfKey? = null,
@@ -46,6 +48,9 @@ internal class ShelfPages(
                 if (!cache.isCurrent(key, token)) return
             } while (!updated.end && updated.number < number)
         } catch (e: java.io.IOException) {
+            // A preloaded directory head is not a complete fallback. Expose the read retry
+            // even if the head has expired or a previous completion attempt failed.
+            if (playlistSite != null && !end) throw e
             if (e is AccountError && e.label != R.string.account_failure) throw e
             return // Keep the last complete range and retry on the next visit.
         }
@@ -158,7 +163,11 @@ internal class ShelfPages(
             do {
                 load(next)
                 next++
-            } while (filter != null && !end && next < first + 3 && filter.select(content.videos).size < 8)
+                if (filter == null || end || next >= first + 3) break
+                val videos = content.videos
+                val enough = if (videos.size < 128) filter.hasEnoughMatches(videos)
+                    else withContext(Dispatchers.Default) { filter.hasEnoughMatches(videos) }
+            } while (!enough)
         }
     }
 

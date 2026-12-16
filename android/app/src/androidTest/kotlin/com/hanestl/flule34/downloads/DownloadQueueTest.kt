@@ -88,6 +88,49 @@ class DownloadQueueTest {
         }
     }
 
+    @Test fun failedDeletionRetiresWorkAcrossRestoreAndAllowsManualRetry() = runBlocking(Dispatchers.IO) {
+        check(app.packageName.endsWith(".nativedebug"))
+        app.ready.first { it }
+        val video = Video(Site.R34, UUID.randomUUID().toString(), "Remove", "https://example.invalid/")
+        val id = video.recordId("720p")
+        val trigger = "fail_remove_${video.id.replace("-", "")}"
+        suspend fun current() = checkNotNull(app.findDownload(id))
+        withTimeout(30_000) {
+            occupySlots(app.parallelism) {
+                try {
+                    assertTrue(app.enqueue(video, "720p"))
+                    val initial = current()
+                    val data = byteArrayOf(8, 7, 6)
+                    app.partial(initial).writeBytes(data)
+                    app.store.withDb { db ->
+                        db.execSQL("""
+                            CREATE TEMP TRIGGER $trigger BEFORE DELETE ON download_records
+                            WHEN OLD.id = '$id' BEGIN SELECT RAISE(ABORT, 'simulated delete failure'); END
+                        """)
+                    }
+                    val result = app.removeDownloads(listOf(initial), DeleteMode.RECORDS)
+                    assertEquals(1, result.failed)
+                    val paused = current()
+                    assertEquals("paused", paused.state)
+                    assertNotEquals(initial.task, paused.task)
+                    assertFalse(app.updateProgress(initial, 1, 9))
+                    assertArrayEquals(data, app.partial(paused).readBytes())
+                    restoreDownloads(app)
+                    assertEquals(paused, current())
+                    assertTrue(unfinished(initial).isEmpty())
+                    assertTrue(unfinished(paused).isEmpty())
+                    assertTrue(app.restart(paused))
+                    assertEquals(1, unfinished(current()).size)
+                } finally {
+                    withContext(NonCancellable) {
+                        app.store.withDb { it.execSQL("DROP TRIGGER IF EXISTS $trigger") }
+                        app.findDownload(id)?.let { app.removeDownloads(listOf(it), DeleteMode.RECORDS) }
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun rapidActionsAndRepeatedRestoreKeepOneWorkerAndRejectStaleUpdates() = runBlocking(Dispatchers.IO) {
         check(app.packageName.endsWith(".nativedebug"))
         app.ready.first { it }

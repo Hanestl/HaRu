@@ -181,7 +181,7 @@ internal object AccountParser {
         return (value * scale).takeIf { it <= Int.MAX_VALUE }?.toInt()
     }
 
-    fun playlists(site: Site, doc: Document): List<CollectionItem> {
+    fun playlists(site: Site, doc: Element): List<CollectionItem> {
         val result = linkedMapOf<String, CollectionItem>()
         if (site == Site.HANIME) {
             for (card in doc.select(".user-tab-item-wrapper")) {
@@ -244,7 +244,7 @@ internal object AccountParser {
         doc.select(".brand_image_wrapper, .brand_image, .model-avatar")
             .firstNotNullOfOrNull { it.subscriptionAvatar().ifBlank { null } }.orEmpty()
 
-    fun subscriptions(site: Site, doc: Document): List<CollectionItem> {
+    fun subscriptions(site: Site, doc: Element): List<CollectionItem> {
         if (site == Site.HANIME) return doc.select(".subscriptions-nav .subscriptions-artist-card").mapNotNull { card ->
             val name = card.label(".card-mobile-title").ifEmpty { return@mapNotNull null }
             CollectionItem(name, name, "", card.subscriptionAvatar(hanime = true))

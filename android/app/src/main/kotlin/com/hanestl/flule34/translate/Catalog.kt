@@ -120,7 +120,11 @@ internal object CatalogArchive {
                     val item = row.optJSONObject(key) ?: return null
                     val value = item.field("translation", 8000) ?: return null
                     val updated = seconds(item.field("updatedAt", 100)) ?: System.currentTimeMillis() / 1000
-                    return Layer(value, text, source, slug, updated, seconds(item.field("createdAt", 100)) ?: updated,
+                    // Older backups only have row metadata. An explicit null slug belongs to this layer.
+                    val original = item.opt("sourceText") as? String ?: text
+                    val language = item.opt("sourceLanguage") as? String ?: source
+                    val layerSlug = if (item.has("videoSlug")) item.field("videoSlug", 2000) else slug
+                    return Layer(value, original, language, layerSlug, updated, seconds(item.field("createdAt", 100)) ?: updated,
                         item.field("providerName", 500), item.field("providerId", 500), item.optBoolean("preferOverBuiltIn"))
                 }
                 add(Entry(Term(site, target, kind, canonical), layer("builtIn")?.value, layer("learned"), layer("userOverride")))
@@ -157,6 +161,7 @@ internal object CatalogArchive {
                 .put("videoSlug", item.user?.slug ?: item.learned?.slug)
             item.builtIn?.let { row.put("builtIn", JSONObject().put("translation", it)) }
             fun Layer.json() = JSONObject().put("translation", value).put("updatedAt", date.format(Date(updated * 1000)))
+                .put("sourceText", original).put("sourceLanguage", language).put("videoSlug", slug ?: JSONObject.NULL)
             item.user?.let { row.put("userOverride", it.json()) }
             item.learned?.let {
                 row.put("learned", it.json().put("providerName", it.provider).put("providerId", it.providerId)

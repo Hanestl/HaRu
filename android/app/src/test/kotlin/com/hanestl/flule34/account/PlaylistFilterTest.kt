@@ -289,6 +289,41 @@ class PlaylistFilterTest {
         assertEquals(listOf("3", "1", "2", "4"), PlaylistFilter(order = PlaylistOrder.VIEWS).select(rows).map { it.id })
     }
 
+    @Test fun viewCountsKeepExactIntegersAndRejectInvalidOrOverflowingLabels() {
+        val cases = mapOf(
+            "0" to 0L, "1,234" to 1234L, " 1.001 k " to 1001L, "1.2M" to 1200000L,
+            "4.5b" to 4500000000L, "3.2万" to 32000L, "3.2萬" to 32000L,
+            "2.01亿" to 201000000L, "2.01億" to 201000000L, Long.MAX_VALUE.toString() to Long.MAX_VALUE,
+        )
+        for ((raw, expected) in cases) assertEquals(raw, expected, rows.first().copy(views = raw).viewCount())
+        for (raw in listOf("", "--", "-1", "bad42", "1.2.3M", "0.0001K", "9223372036854775808", "99999999999B")) {
+            assertNull(raw, rows.first().copy(views = raw).viewCount())
+        }
+    }
+
+    @Test fun sortKeysKeepStableTiesAndUnknownValuesAfterZero() {
+        val source = listOf(
+            video("a", "beta", "", "?"), video("b", "Alpha", "01:00", "1.2K"),
+            video("c", "alpha", "0:01:00", "1,200"), video("d", "Gamma", "00:00", "0"),
+            video("e", "Delta", "1:60", ""), video("f", "Beta", "1:01", "1.21k"),
+        )
+        fun ids(order: PlaylistOrder, bounds: DurationBounds = DurationBounds(null, null)) =
+            PlaylistFilter(order = order, custom = bounds).select(source).joinToString("") { it.id }
+        assertEquals("bcafed", ids(PlaylistOrder.TITLE))
+        assertEquals("fbcdae", ids(PlaylistOrder.VIEWS))
+        assertEquals("fbcdae", ids(PlaylistOrder.LONGEST))
+        assertEquals("fbc", ids(PlaylistOrder.LONGEST, DurationBounds(60, 61)))
+    }
+
+    @Test fun paginationThresholdUsesTheSamePredicatesWithoutSorting() {
+        val filter = PlaylistFilter(query = " Test ", order = PlaylistOrder.LONGEST, minVotes = 2,
+            custom = DurationBounds(300, 1200))
+        val source = List(5) { rows }.flatten().map { it.copy(ratingVotes = 2) }
+        assertFalse(filter.hasEnoughMatches(source.take(13)))
+        assertTrue(filter.hasEnoughMatches(source.take(14)))
+        assertFalse(filter.copy(minVotes = 3).hasEnoughMatches(source))
+    }
+
     @Test fun customBoundsSupportOneSidedAndExactSecondRanges() {
         fun filter(min: String, max: String) = PlaylistFilter(custom = requireNotNull(DurationBounds.parse(min, max)))
         assertEquals(rows.take(1), filter("1200", "1200").select(rows))

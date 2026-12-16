@@ -28,7 +28,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.activity.compose.BackHandler
 import android.content.SharedPreferences
 
@@ -225,6 +227,18 @@ internal fun ShelfContents(api: AccountApi, shelf: Shelf, child: CollectionItem?
     }
 }
 
+@Composable
+private fun rememberShelfVideos(source: List<Video>, filter: PlaylistFilter): List<Video>? {
+    // The unfiltered queue appends synchronously: PlaylistDialog observes its size and end together.
+    if (!filter.active || source.isEmpty()) return source
+    // A new input gets an empty state immediately, before the previous effect is cancelled.
+    val result = remember(source, filter) { mutableStateOf<List<Video>?>(null) }
+    LaunchedEffect(result) {
+        result.value = withContext(Dispatchers.Default) { filter.select(source) }
+    }
+    return result.value
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ShelfResults(
@@ -258,7 +272,15 @@ private fun ShelfResults(
         if (!active) return
         if (feedFilter == null) pages.requestNext(tasks) else pages.searchMore(tasks, feedFilter)
     }
-    val videos = remember(page.videos, localFilter) { localFilter.select(page.videos) }
+    val videos = rememberShelfVideos(page.videos, localFilter)
+    val gridState = rememberSaveableStateHolder()
+    var pendingApply by remember { mutableStateOf<PlaylistFilter?>(null) }
+    LaunchedEffect(pendingApply, localFilter, videos != null) {
+        val applied = pendingApply ?: return@LaunchedEffect
+        if (applied == localFilter && videos == null) return@LaunchedEffect
+        pendingApply = null
+        if (applied == localFilter && videos != null && videos.size < 8) pages.searchMore(tasks, applied)
+    }
     var extraPages by rememberSaveable { mutableIntStateOf(0) }
     val canRemove = playlists || shelf in listOf(Shelf.FAVORITES, Shelf.LIKES, Shelf.SAVED) ||
         shelf == Shelf.HISTORY && api.site == Site.HANIME
@@ -280,19 +302,17 @@ private fun ShelfResults(
     }
     if (searchHint != null) {
         PlaylistSearch(filter, api.site == Site.R34, update,
-            ready = videos.isNotEmpty() && !tasks.busy && !pages.needsRefill, hint = searchHint, history = history,
+            ready = !videos.isNullOrEmpty() && !tasks.busy && !pages.needsRefill, hint = searchHint, history = history,
             onSubmit = { pages.searchMore(tasks, localFilter) },
             onApply = { selected ->
                 update(selected)
                 val reload = history && selected.historyPageOrder != filter.historyPageOrder
-                if (!queuePlayback && !reload) {
-                    val next = if (history) selected.historyLocalFilter() else selected
-                    if (next.select(page.videos).size < 8) pages.searchMore(tasks, next)
-                }
+                pendingApply = if (queuePlayback || reload || tasks.busy || pages.needsRefill) null
+                    else if (history) selected.historyLocalFilter() else selected
             },
-            play = if (queuePlayback) ({ startAt = videos.firstOrNull() }) else null)
+            play = if (queuePlayback) ({ startAt = videos?.firstOrNull() }) else null)
     }
-    startAt?.let { start ->
+    if (videos != null) startAt?.let { start ->
         PlaylistDialog(videos, start, filter.queueComplete(end), { pages.load(number + 1) },
             { startAt = null }, title = child?.name.orEmpty())
     }
@@ -405,6 +425,10 @@ private fun ShelfResults(
                 }
             } else if (page.empty && end && number > 0 && tasks.error == 0) {
                 ShelfMessage(emptyVideoLabel(api.site, shelf), showIcon = !queuePlayback)
+            } else if (videos == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.testTag("shelf-filtering"))
+                }
             } else if (videos.isEmpty() && (filter.active && page.videos.isNotEmpty() || page.empty && !end && number > 0)) {
                 val scanning = queuePlayback && localFilter.shouldLoadMore(extraPages, end)
                 if (!tasks.busy && tasks.error == 0 && !scanning) {
@@ -419,12 +443,14 @@ private fun ShelfResults(
                 val openVideo: (Video) -> Unit = { video ->
                     if (!queuePlayback) onVideo(video) else if (!tasks.busy && !pages.needsRefill) startAt = video
                 }
-                ShelfVideoGrid(videos, LayoutColumns.VIDEO.read(prefs), hidden, preview, shelf,
-                    openVideo, onVideo, { target = it }, queuePlayback = queuePlayback,
-                    remove = if (canRemove && !tasks.busy && !pages.needsRefill) ({ removal = it }) else null,
-                    onNearEnd = {
-                        if (startAt == null && target == null && removal == null) loadMore()
-                    }, footer = footer)
+                gridState.SaveableStateProvider("videos") {
+                    ShelfVideoGrid(videos, LayoutColumns.VIDEO.read(prefs), hidden, preview, shelf,
+                        openVideo, onVideo, { target = it }, queuePlayback = queuePlayback,
+                        remove = if (canRemove && !tasks.busy && !pages.needsRefill) ({ removal = it }) else null,
+                        onNearEnd = {
+                            if (startAt == null && target == null && removal == null) loadMore()
+                        }, footer = footer)
+                }
                 target?.let { video ->
                     PreviewDialog(app(), video, { target = null }) { target = null; openVideo(video) }
                 }

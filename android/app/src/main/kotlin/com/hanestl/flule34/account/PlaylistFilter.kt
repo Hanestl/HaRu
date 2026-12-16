@@ -49,18 +49,24 @@ private fun Video.seconds(): Long? {
     return total
 }
 
-private val countPattern = Regex("""([0-9]+(?:[.][0-9]+)?)\s*([kKmMbB万萬億亿]?)""")
-private fun Video.viewCount(): Double {
-    val match = countPattern.find(views.replace(",", "")) ?: return -1.0
-    val multiplier = when (match.groupValues[2].lowercase()) {
-        "k" -> 1e3
-        "m" -> 1e6
-        "b" -> 1e9
-        "万", "萬" -> 1e4
-        "亿", "億" -> 1e8
-        else -> 1.0
+private val countPattern = Regex("""([0-9]+(?:,[0-9]{3})*(?:[.][0-9]+)?)\s*([kKmMbB万萬億亿]?)""")
+
+// Keep the sort key identical to the integer stored in a library and its archive.
+internal fun Video.viewCount(): Long? {
+    val value = views.trim()
+    value.toLongOrNull()?.let { return it.takeIf { count -> count >= 0 } }
+    val match = countPattern.matchEntire(value) ?: return null
+    val digits = when (match.groupValues[2].lowercase()) {
+        "k" -> 3
+        "m" -> 6
+        "b" -> 9
+        "万", "萬" -> 4
+        "亿", "億" -> 8
+        else -> 0
     }
-    return match.groupValues[1].toDouble() * multiplier
+    return try {
+        match.groupValues[1].replace(",", "").toBigDecimal().movePointRight(digits).longValueExact()
+    } catch (_: ArithmeticException) { null }
 }
 
 private val relativeAge = Regex("""(\d+)\s*(second|minute|hour|day|week|month|year)s?\s+ago|(\d+)\s*(秒|分钟|分鐘|小时|小時|天|周|週|个月|個月|月|年)\s*前""")
@@ -129,30 +135,59 @@ internal data class PlaylistFilter(
     // History order reflects viewing activity, not publication dates or raw view counts.
     fun historyLocalFilter() = if (historyPageOrder == null) this else copy(order = PlaylistOrder.SOURCE)
 
+    private inline fun forEachMatch(source: List<Video>, needDuration: Boolean, emit: (Video, Long?) -> Unit) {
+        val term = query.trim()
+        val durationFilter = custom.active || length != PlaylistLength.ANY
+        for (video in source) {
+            if ((video.rating ?: 0) < minRating || (video.ratingVotes ?: 0) < minVotes) continue
+            if (term.isNotEmpty() && !video.title.contains(term, ignoreCase = true)) continue
+            val seconds = if (durationFilter || needDuration) video.seconds() else null
+            if (custom.active) {
+                if (!custom.includes(seconds)) continue
+            } else if (!length.includes(seconds)) continue
+            emit(video, seconds)
+        }
+    }
+
+    fun hasEnoughMatches(source: List<Video>, minimum: Int = 8): Boolean {
+        if (minimum <= 0) return true
+        if (!active || source.size < minimum) return source.size >= minimum
+        var count = 0
+        forEachMatch(source, needDuration = false) { _, _ -> if (++count == minimum) return true }
+        return false
+    }
+
+    private inline fun <K : Comparable<K>> sortedMatches(
+        source: List<Video>, descending: Boolean = false, key: (Video, Long?) -> K,
+    ): List<Video> {
+        val keyed = ArrayList<Pair<Video, K>>()
+        forEachMatch(source, order == PlaylistOrder.LONGEST) { video, seconds ->
+            keyed.add(video to key(video, seconds))
+        }
+        if (descending) keyed.sortByDescending { it.second } else keyed.sortBy { it.second }
+        return keyed.map { it.first }
+    }
+
     fun select(source: List<Video>): List<Video> {
         if (!active) return source
-        val term = query.trim()
-        val matches = source.filter { it.title.contains(term, ignoreCase = true) &&
-            (it.rating ?: 0) >= minRating && (it.ratingVotes ?: 0) >= minVotes &&
-            when {
-                custom.active -> custom.includes(it.seconds())
-                length == PlaylistLength.ANY -> true
-                else -> length.includes(it.seconds())
-            }
-        }
         return when (order) {
-            PlaylistOrder.SOURCE -> matches
-            PlaylistOrder.RATING -> matches.sortedByDescending { it.rating ?: -1 }
-            PlaylistOrder.VOTES -> matches.sortedByDescending { it.ratingVotes ?: -1 }
+            PlaylistOrder.TITLE -> sortedMatches(source) { video, _ -> video.title.lowercase() }
+            PlaylistOrder.VIEWS -> sortedMatches(source, descending = true) { video, _ -> video.viewCount() ?: -1L }
+            PlaylistOrder.LONGEST -> sortedMatches(source, descending = true) { _, seconds -> seconds ?: -1L }
             PlaylistOrder.NEWEST, PlaylistOrder.OLDEST -> {
                 val now = System.currentTimeMillis() / 1000
-                matches.map { it to publishedAge(it.publishedLabel, now) }.sortedBy { (_, age) ->
+                sortedMatches(source) { video, _ ->
+                    val age = publishedAge(video.publishedLabel, now)
                     if (age == null) Long.MAX_VALUE else if (order == PlaylistOrder.OLDEST) -age else age
-                }.map { it.first }
+                }
             }
-            PlaylistOrder.TITLE -> matches.sortedBy { it.title.lowercase() }
-            PlaylistOrder.VIEWS -> matches.sortedByDescending { it.viewCount() }
-            PlaylistOrder.LONGEST -> matches.sortedByDescending { it.seconds() ?: -1L }
+            PlaylistOrder.SOURCE, PlaylistOrder.RATING, PlaylistOrder.VOTES -> {
+                val matches = ArrayList<Video>()
+                forEachMatch(source, needDuration = false) { video, _ -> matches.add(video) }
+                if (order == PlaylistOrder.RATING) matches.sortByDescending { it.rating ?: -1 }
+                if (order == PlaylistOrder.VOTES) matches.sortByDescending { it.ratingVotes ?: -1 }
+                matches
+            }
         }
     }
 

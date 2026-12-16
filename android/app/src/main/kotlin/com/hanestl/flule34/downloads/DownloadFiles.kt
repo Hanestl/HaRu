@@ -120,24 +120,16 @@ internal fun HaruApp.removeFile(path: String): Boolean = runCatching {
     }
 }.getOrDefault(false)
 
-@Suppress("DEPRECATION")
+@androidx.annotation.RequiresApi(29)
 private fun HaruApp.createTarget(name: String, media: DownloadMedia): Uri {
-    if (Build.VERSION.SDK_INT >= 29) {
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, name)
-            put(MediaStore.Downloads.MIME_TYPE, media.mime)
-            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$PUBLIC_FOLDER")
-            put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        return contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: throw IOException("Cannot create download")
+    val values = ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, name)
+        put(MediaStore.Downloads.MIME_TYPE, media.mime)
+        put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$PUBLIC_FOLDER")
+        put(MediaStore.Downloads.IS_PENDING, 1)
     }
-    val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), PUBLIC_FOLDER)
-    if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Cannot create directory")
-    var file = File(dir, name)
-    var n = 0
-    while (!file.createNewFile()) file = File(dir, "${name.removeSuffix(media.suffix)} (${++n})${media.suffix}")
-    return Uri.fromFile(file)
+    return contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        ?: throw IOException("Cannot create download")
 }
 
 private suspend fun HaruApp.finishFile(row: Download, uri: Uri, size: Long) {
@@ -145,11 +137,15 @@ private suspend fun HaruApp.finishFile(row: Download, uri: Uri, size: Long) {
     if (size != bytes || bytes <= 0) throw IOException("Size mismatch")
     currentCoroutineContext().ensureActive()
     withContext(NonCancellable) {
-        if (Build.VERSION.SDK_INT >= 29 && uri.authority == MediaStore.AUTHORITY) {
-            val values = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
-            if (contentResolver.update(uri, values, null, null) <= 0) throw IOException("Cannot publish")
+        downloadPublications.withLock(row.id) {
+            val current = findDownload(row.id)
+            if (current == null || current.task != row.task || !current.active) return@withLock
+            if (Build.VERSION.SDK_INT >= 29 && uri.authority == MediaStore.AUTHORITY) {
+                val values = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                if (contentResolver.update(uri, values, null, null) <= 0) throw IOException("Cannot publish")
+            }
+            commitDownload(row, uri, name, size)
         }
-        commitDownload(row, uri, name, size)
     }
 }
 
@@ -177,6 +173,7 @@ internal suspend fun HaruApp.publish(row: Download, tree: String?) {
     }
     currentCoroutineContext().ensureActive()
     if (tree != null) return publishDocument(row, tree.toUri(), source, size, media)
+    if (Build.VERSION.SDK_INT < 29) return publishLegacyFile(row, source, size, media)
     val target = createTarget(row.video.filename(row.quality, media), media)
     try {
         // Persist the exact URI before copying, so recovery never has to guess by file name.
@@ -213,10 +210,19 @@ internal fun HaruApp.ownedPending(uri: Uri, row: Download): Boolean {
 }
 
 internal suspend fun HaruApp.recoverPublished(row: Download, tree: String? = downloadTree): Boolean {
+    if (row.active && row.task.startsWith(TASK_PREFIX) && stageReceipt(row).isFile) cleanLegacyStage(row)
     if (!row.active || row.path.isBlank() || !row.task.startsWith(TASK_PREFIX) || row.total <= 0) return false
     val uri = location(row.path)
     if (uri.scheme == "content" && uri.authority != MediaStore.AUTHORITY) {
         return recoverDocument(row, uri, tree?.toUri())
+    }
+    if (uri.scheme == "file") {
+        // Old direct copies and replaced files can have the expected length but different bytes.
+        val source = partial(row)
+        if (row.name.isBlank() || !source.isFile || source.length() != row.total || !validFile(row) ||
+            !contentResolver.matchesSource(uri, source, row.total)) return false
+        finishFile(row, uri, row.total)
+        return true
     }
     if (validFile(row)) {
         finishFile(row, uri, row.total)

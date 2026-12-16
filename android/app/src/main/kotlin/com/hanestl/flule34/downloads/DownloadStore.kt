@@ -75,14 +75,20 @@ internal suspend fun HaruApp.insertDownload(video: Video, quality: String, id: S
     return inserted
 }
 
-private suspend fun HaruApp.writeDownload(row: Download, values: ContentValues): Boolean = store.withDb { db ->
+private suspend fun HaruApp.writeDownload(
+    row: Download, values: ContentValues, activeOnly: Boolean = false,
+): Boolean = store.withDb { db ->
     // A cancelled or replaced worker must not publish even a progress tick to a new generation.
-    db.update(TABLE, values, "id=? AND user_id=? AND COALESCE(task_id,'')=?",
-        arrayOf(row.id, OWNER, row.task)) == 1
+    val states = if (activeOnly) activeDownloadStates else emptySet()
+    val guard = if (activeOnly) " AND state IN (${states.joinToString { "?" }})" else ""
+    db.update(TABLE, values, "id=? AND user_id=? AND COALESCE(task_id,'')=?$guard",
+        arrayOf(row.id, OWNER, row.task) + states) == 1
 }
 
-internal suspend fun HaruApp.updateDownload(row: Download, block: ContentValues.() -> Unit): Boolean {
-    val updated = writeDownload(row, ContentValues().apply { put("updated_at", now()); block() })
+internal suspend fun HaruApp.updateDownload(
+    row: Download, activeOnly: Boolean = false, block: ContentValues.() -> Unit,
+): Boolean {
+    val updated = writeDownload(row, ContentValues().apply { put("updated_at", now()); block() }, activeOnly)
     if (updated) downloadChanges.changed(row.task)
     return updated
 }

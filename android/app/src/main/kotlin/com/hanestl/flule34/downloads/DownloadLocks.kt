@@ -3,10 +3,11 @@ package com.hanestl.flule34.downloads
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-// A worker owns only the file lock. An action may cancel that worker before waiting
-// for its file; never acquire an action lock from inside a file lock.
+// Workers never take the action lock. Serialize the final publish with retiring a
+// generation, but release that lock before cancelling work or waiting for a file.
 internal val downloadActions = DownloadLocks()
 internal val downloadFiles = DownloadLocks()
+internal val downloadPublications = DownloadLocks()
 
 internal class DownloadLocks {
     private class Entry(val mutex: Mutex = Mutex(), var users: Int = 0)

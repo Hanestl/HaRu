@@ -129,25 +129,46 @@ internal suspend fun HaruApp.removeDownloads(rows: List<Download>, mode: DeleteM
         var deleted = 0
         for (row in rows) {
             if (mode == DeleteMode.INVALID && !row.complete) continue
-            downloadActions.withLock(row.id) {
-                if (mode != DeleteMode.INVALID) stop(row)
-                downloadFiles.withLock(row.id) locked@{
-                    val current = findDownload(row.id) ?: return@locked
-                    if (current.task != row.task) return@locked
-                    if (mode == DeleteMode.INVALID &&
-                        (current != row || !current.complete || fileStatus(current) != DownloadFileStatus.INVALID)) return@locked
-                    if (mode == DeleteMode.INVALID) matched++
-                    if (mode == DeleteMode.FILES && (row.complete || current.complete)) {
-                        if (!current.canDeleteFile(row) || !validFile(current)) return@locked
-                        if (!removeFile(current.path)) return@locked
+            try {
+                downloadActions.withLock(row.id) {
+                    // Retire the generation before cancelling work or touching storage. If either
+                    // fails (or the process dies), restore must not enqueue a task the user tried to remove.
+                    var token = row.task
+                    if (mode != DeleteMode.INVALID && row.active && row.task.startsWith(TASK_PREFIX)) {
+                        val retired = taskId()
+                        val changed = downloadPublications.withLock(row.id) {
+                            updateDownload(row, activeOnly = true) {
+                                put("task_id", retired); put("state", "paused"); putNull("error_message")
+                            }
+                        }
+                        if (changed) {
+                            token = retired
+                            stop(row)
+                        }
                     }
-                    if (!current.complete && current.task.startsWith(TASK_PREFIX) && current.path.isNotBlank() &&
-                        ownedPending(current.path.toUri(), current) && !removeFile(current.path)) return@locked
-                    if (deleteDownload(current)) {
-                        clearPartial(current)
-                        deleted++
+                    downloadFiles.withLock(row.id) locked@{
+                        val current = findDownload(row.id) ?: return@locked
+                        if (current.task != token || current.active && current.task.startsWith(TASK_PREFIX)) return@locked
+                        if (mode == DeleteMode.INVALID &&
+                            (current != row || !current.complete || fileStatus(current) != DownloadFileStatus.INVALID)) return@locked
+                        if (mode == DeleteMode.INVALID) matched++
+                        if (mode == DeleteMode.FILES && (row.complete || current.complete)) {
+                            if (!current.canDeleteFile(row) || !validFile(current)) return@locked
+                            if (!removeFile(current.path)) return@locked
+                        }
+                        if (!current.complete && current.task.startsWith(TASK_PREFIX) && current.path.isNotBlank() &&
+                            ownedPending(current.path.toUri(), current) && !removeFile(current.path)) return@locked
+                        if (deleteDownload(current)) {
+                            if (stageReceipt(current).isFile) cleanLegacyStage(current)
+                            clearPartial(current)
+                            deleted++
+                        }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("Downloads", "Removal failed: ${e.javaClass.simpleName}")
             }
         }
         DownloadDestinations.prune(this@removeDownloads)

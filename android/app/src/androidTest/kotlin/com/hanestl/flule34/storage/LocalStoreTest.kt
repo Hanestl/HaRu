@@ -474,6 +474,23 @@ class LocalStoreTest {
         assertEquals(1, store.importLibraries(store.exportLibraries()))
     }
 
+    @Test fun abbreviatedViewsSurviveSparseUpdatesPagingAndArchiveRoundTrip() = isolated { store ->
+        val id = store.createLibrary("View counts")
+        store.addToLibrary(id, video.copy(views = "1.2K"))
+        store.addToLibrary(id, other.copy(views = "2.5萬"))
+        store.addToLibrary(id, video)
+        store.addToLibrary(id, other.copy(views = "unknown"))
+        store.close()
+        val expected = listOf(other.copy(views = "25000"), video.copy(views = "1200"))
+        val filter = PlaylistFilter(order = PlaylistOrder.VIEWS)
+        assertEquals(expected, LocalVideoSource(store, id).page(filter, 2, 0))
+        assertEquals(1, store.importLibraries(store.exportLibraries()))
+        val copy = store.libraryIds(video).single { it != id }
+        assertEquals(expected, LocalVideoSource(store, copy).page(filter, 2, 0))
+        store.addToLibrary(copy, other.copy(views = "0"))
+        assertEquals("0", store.videos(copy).single { it.site == Site.HANIME }.views)
+    }
+
     @Test fun libraryRoundTripAndMalformedArchiveRollback() = isolated { store ->
         val id = store.createLibrary("  Test  ")
         store.addToLibrary(id, video)

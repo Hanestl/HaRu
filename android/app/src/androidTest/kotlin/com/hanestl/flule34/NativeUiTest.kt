@@ -2109,6 +2109,39 @@ class NativeUiTest {
         ui.runOnIdle { check(reads == listOf(1, 2, 3)) }
     }
 
+    @Test fun preloadedDirectoryShowsRetryAndKeepsHeadUntilComplete() {
+        val key = com.hanestl.flule34.account.ShelfKey(Site.HANIME, "partial-directory", Shelf.PLAYLISTS)
+        val cache = com.hanestl.flule34.account.libraryCache
+        fun row(id: String) = Page(items = listOf(CollectionItem(id, "Entry $id", "/lists/$id/")))
+        kotlinx.coroutines.runBlocking { cache.preload(key) { row("head") } }
+        var offline = true
+        try {
+            ui.setContent {
+                OfflineReviewTheme {
+                    AccountShelf(accountApi(Site.HANIME), Shelf.PLAYLISTS, {}, cacheKey = key) { _, page, _ ->
+                        if (offline) throw java.io.IOException("Offline")
+                        when (page) {
+                            1 -> row("first")
+                            2 -> row("second")
+                            else -> Page()
+                        }
+                    }
+                }
+            }
+            val retry = app.getString(R.string.account_retry)
+            awaitNode(hasText(retry))
+            ui.onNodeWithText("Entry head").assertIsDisplayed()
+            ui.runOnIdle { offline = false }
+            ui.onNodeWithText(retry).performClick()
+            awaitNode(hasText("Entry second"))
+            ui.onNodeWithText("Entry first").assertIsDisplayed()
+            ui.onNodeWithText("Entry head").assertDoesNotExist()
+            ui.onNodeWithText(retry).assertDoesNotExist()
+        } finally {
+            cache.invalidate(Site.HANIME, Shelf.PLAYLISTS)
+        }
+    }
+
     @Test fun hanimePlaylistDirectoryRetriesFromFirstPageWithoutShowingPartialRows() {
         val calls = mutableListOf<Int>()
         ui.setContent {

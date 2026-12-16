@@ -187,7 +187,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
 
     private suspend fun request(
         path: String, fields: Map<String, String>? = null, ajax: Boolean = false,
-        playlistToken: String? = null, deleteToken: String? = null, allowEnd: Boolean = false,
+        playlistToken: String? = null, deleteToken: String? = null, shelfPage: Int? = null,
         referrer: String = site.base + "/", photo: MultipartBody? = null,
         clearUserOnExpiry: Boolean = true, token: AccountSession.Token = capture(),
     ): String = withContext(Dispatchers.IO) {
@@ -230,7 +230,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
                     data = null
                 } else {
                     if (response.code == 401 || response.code == 419) expired()
-                    if (response.code == 404 && allowEnd) return@withContext ""
+                    if (shelfPage != null) return@withContext shelfBody(shelfPage, response.code, body)
                     if (!response.isSuccessful) rejected()
                     if (fields != null) {
                         val action = fields["action"]
@@ -334,25 +334,12 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
             val path = pagePath(site, uid, shelf, number, item, sort)
             val favorites = !hanime && shelf == Shelf.FAVORITES && item == null
             val revision = if (favorites) r34Favorites.session(uid) else null
-            val html = request(path, allowEnd = number > 1, token = token)
+            val html = request(path, shelfPage = number, token = token)
             checkSession(token)
-            val base = if (item == null && shelf == Shelf.FOLLOWING) site.base + path else site.base
-            val doc = Jsoup.parse(html, base)
-            when {
-                item == null && shelf == Shelf.PLAYLISTS -> Page(AccountParser.playlists(site, doc))
-                item == null && shelf == Shelf.FOLLOWING -> Page(AccountParser.subscriptions(site, doc))
-                else -> {
-                    val section = when {
-                        favorites -> doc.getElementById("list_videos_my_favourite_videos_items")
-                        !hanime && shelf == Shelf.HISTORY -> doc.getElementById("list_videos_my_watch_history_items")
-                        hanime && shelf == Shelf.UPDATES -> doc.selectFirst(".content-padding-new")
-                        else -> null
-                    }
-                    val videos = app.api.parseVideos(site, section?.outerHtml() ?: html, site.base + path)
-                    if (revision != null) r34Favorites.listed(uid, revision, videos)
-                    Page(videos = videos)
-                }
-            }.also { checkSession(token) }
+            val result = parseShelfPage(site, shelf, item, path, html)
+            checkSession(token)
+            if (revision != null) r34Favorites.listed(uid, revision, result.videos)
+            result
         }
 
     fun cachedButtons(video: Video, owner: String?): R34Buttons {

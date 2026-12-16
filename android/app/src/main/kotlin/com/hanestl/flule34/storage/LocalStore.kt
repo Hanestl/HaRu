@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.hanestl.flule34.account.PlaylistFilter
 import com.hanestl.flule34.account.PlaylistOrder
+import com.hanestl.flule34.account.viewCount
 import com.hanestl.flule34.*
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -289,7 +290,7 @@ class LocalStore internal constructor(context: Context, path: String) :
             if (video.publishedLabel.isNotBlank()) put("published_label", video.publishedLabel)
             video.rating?.let { put("rating", it) }
             video.ratingVotes?.let { put("rating_votes", it) }
-            video.views.replace(",", "").toLongOrNull()?.let { put("views", it) }
+            video.viewCount()?.let { put("views", it) }
         }
         // Update only supplied fields so sparse search results do not erase richer metadata.
         if (db.update("local_library_videos", fields, "library_id=? AND video_id=?",

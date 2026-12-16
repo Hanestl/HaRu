@@ -324,11 +324,14 @@ private fun matchRank(value: String, query: String): Int? {
     }
 }
 
-internal fun tagSuggestions(entries: Collection<Entry>, site: Site, lang: String, query: String): List<TagSuggestion> {
+internal fun tagSuggestions(
+    entries: Collection<Entry>, site: Site, lang: String, query: String, job: Job? = null,
+): List<TagSuggestion> {
     val q = alias(query)
     if (q.isEmpty()) return emptyList()
     val best = mutableMapOf<String, TagMatch>()
     for (entry in entries) {
+        job?.ensureActive()
         val term = entry.term
         if (term.kind != "tag" || term.site != site.id || term.target != lang) continue
         fun consider(value: String?, source: Int) {
@@ -343,6 +346,7 @@ internal fun tagSuggestions(entries: Collection<Entry>, site: Site, lang: String
         consider(entry.builtIn, 1)
         consider(entry.learned?.value, 2)
     }
+    job?.ensureActive()
     return best.values.sortedWith(tagOrder).take(8).map { it.tag }
 }
 
@@ -359,11 +363,14 @@ private val titleOrder = compareBy<TitleMatch>({ it.rank }, { it.source }, { it.
 private val aliasSpaces = Regex("\\s+")
 private fun alias(text: String) = text.trim().lowercase().replace(aliasSpaces, " ")
 
-internal fun titleSuggestions(entries: Collection<Entry>, site: Site, lang: String, query: String): List<TitleSuggestion> {
+internal fun titleSuggestions(
+    entries: Collection<Entry>, site: Site, lang: String, query: String, job: Job? = null,
+): List<TitleSuggestion> {
     val q = alias(query)
     if (q.isEmpty()) return emptyList()
     val best = mutableMapOf<String, TitleMatch>()
     for (entry in entries) {
+        job?.ensureActive()
         val term = entry.term
         if (term.kind != "title" || term.site != site.id || term.target != lang) continue
         val id = term.canonical
@@ -380,6 +387,7 @@ internal fun titleSuggestions(entries: Collection<Entry>, site: Site, lang: Stri
         consider(entry.user, 0)
         consider(entry.learned, 1)
     }
+    job?.ensureActive()
     return best.values.sortedWith(titleOrder).take(8).map { hit ->
         val url = when (site) {
             Site.HANIME -> watchUrl(site, hit.id)
@@ -391,20 +399,18 @@ internal fun titleSuggestions(entries: Collection<Entry>, site: Site, lang: Stri
     }
 }
 
-internal suspend fun matchingTitles(context: Context, query: String): List<Video> =
-    withContext(Dispatchers.Default) {
-        val service = Translations.get(context)
-        val lang = service.options.value.language(context.resources.configuration.locales[0].language)
-        val entries = service.catalog.snapshots.filterNotNull().first().rows.values
-        titleSuggestions(entries, Site.R34, lang, query).map { it.video }
+internal class LocalSearch(private val catalog: CatalogIndex, options: Options, locale: String) {
+    val language = options.language(locale)
+
+    suspend fun matchingTitles(query: String): List<Video> = withContext(Dispatchers.Default) {
+        val entries = catalog.snapshots.filterNotNull().first().rows.values
+        titleSuggestions(entries, Site.R34, language, query, coroutineContext.job).map { it.video }
     }
 
-internal suspend fun translationSuggestions(context: Context, site: Site, query: String): LocalSuggestions =
-    withContext(Dispatchers.Default) {
+    suspend fun suggestions(site: Site, query: String): LocalSuggestions = withContext(Dispatchers.Default) {
         if (query.isBlank()) return@withContext LocalSuggestions()
-        val service = Translations.get(context)
-        val lang = service.options.value.language(context.resources.configuration.locales[0].language)
-        val entries = service.catalog.snapshots.filterNotNull().first().rows.values
-        val tags = tagSuggestions(entries, site, lang, query)
-        LocalSuggestions(tags, titleSuggestions(entries, site, lang, query))
+        val entries = catalog.snapshots.filterNotNull().first().rows.values
+        val tags = tagSuggestions(entries, site, language, query, coroutineContext.job)
+        LocalSuggestions(tags, titleSuggestions(entries, site, language, query, coroutineContext.job))
     }
+}

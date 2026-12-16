@@ -47,7 +47,6 @@ import com.hanestl.flule34.network.FeedPage
 import com.hanestl.flule34.network.LoadIssue
 import androidx.compose.material.icons.outlined.Brush
 import com.hanestl.flule34.translate.TranslatedText
-import com.hanestl.flule34.translate.matchingTitles
 import kotlin.math.abs
 import kotlinx.coroutines.*
 
@@ -527,11 +526,12 @@ internal fun VideoTimeline(
     emptyMessage: Int = R.string.feed_empty,
     fetch: (suspend (Int) -> List<Video>)? = null,
 ) {
+    val localSearch = if (site == Site.R34 && listing.query.isNotBlank()) rememberLocalSearch(app) else null
     val fetchPage: suspend (Int) -> FeedPage = { page ->
         when {
             fetch != null -> FeedPage(fetch(page))
             listing.channel?.following == true -> FeedPage(followingVideos(app, site, page))
-            else -> listing.loadFeedResult(page, { matchingTitles(app, it) }, app.api::feedPage)
+            else -> listing.loadFeedResult(page, { localSearch?.matchingTitles(it).orEmpty() }, app.api::feedPage)
         }
     }
     val channel = listing.channel
@@ -553,7 +553,7 @@ internal fun VideoTimeline(
         }
     }
     val threshold = with(LocalDensity.current) { if (prefetch) 800.dp.roundToPx() else 1 }
-    LaunchedEffect(timeline.retry, pending, threshold) {
+    LaunchedEffect(timeline.retry, pending, threshold, localSearch?.language) {
         if (pending || timeline.failed != 0) return@LaunchedEffect
         if (timeline.refresh || timeline.next == 1) timeline.loadPage(1, fetchPage)
         else if ((timeline.pending || timeline.needsPrefetchFill) && timeline.more) timeline.loadPage(timeline.next, fetchPage)
