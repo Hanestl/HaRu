@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
+import com.hanestl.flule34.account.storedPublication
 import java.io.Reader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -67,6 +68,9 @@ private fun JSONObject.entry(): ContentValues {
         val number = get(field)
         require(number is Long || number is Int)
         fields.put(column, getLong(field))
+    }
+    fields.getAsString("published_label")?.let { label ->
+        fields.put("published_label", storedPublication(label, fields.getAsLong("added_at")))
     }
     return fields
 }

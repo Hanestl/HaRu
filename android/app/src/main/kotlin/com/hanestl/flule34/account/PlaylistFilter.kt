@@ -71,8 +71,7 @@ internal fun Video.viewCount(): Long? {
 
 private val relativeAge = Regex("""(\d+)\s*(second|minute|hour|day|week|month|year)s?\s+ago|(\d+)\s*(秒|分钟|分鐘|小时|小時|天|周|週|个月|個月|月|年)\s*前""")
 
-internal fun publishedAge(label: String, nowEpochSeconds: Long): Long? {
-    val value = label.trim().lowercase()
+private fun relativeSeconds(value: String): Long? {
     when (value) {
         "" -> return null
         "just now", "today", "今天" -> return 0L
@@ -92,6 +91,20 @@ internal fun publishedAge(label: String, nowEpochSeconds: Long): Long? {
         }
         return n * unit
     }
+    return null
+}
+
+// A relative label is an estimate at observation time. Never rebase it on import or re-sort.
+internal fun storedPublication(label: String, observedAt: Long?): String {
+    val age = relativeSeconds(label.trim().lowercase()) ?: return label
+    if (observedAt == null || observedAt !in 1L..253402300799L || age > observedAt) return ""
+    return java.time.Instant.ofEpochSecond(observedAt - age).toString()
+}
+
+internal fun publishedAge(label: String, nowEpochSeconds: Long): Long? {
+    val value = label.trim().lowercase()
+    if (value.isEmpty()) return null
+    relativeSeconds(value)?.let { return it }
     return try {
         val timestamp = value.uppercase().replace(' ', 'T')
         val epochSeconds = when {

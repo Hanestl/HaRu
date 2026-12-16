@@ -90,6 +90,27 @@ class LegacyPublicationTest {
         assertFalse(receipt.exists())
     }
 
+    @Test fun unavailableCacheDoesNotLoseOrReplaceCleanupReceipt() = sample { row, dir, cache ->
+        fun File.identity() = Os.lstat(absolutePath).let { "${it.st_dev}:${it.st_ino}" }
+        val key = UUID.randomUUID().toString()
+        val stage = File(cache, ".publish-$key").apply { check(mkdir()) }
+        val file = File(stage, row.name).apply { writeBytes(data.copyOf(32)) }
+        val receipt = app.stageReceipt(row)
+        val proof = "$key\n${row.name}\n${stage.identity()}\n${file.identity()}"
+        receipt.writeText(proof)
+        val unavailable = File(cache, "offline")
+        app.cleanLegacyStage(row, unavailable)
+        assertTrue(receipt.exists())
+        val source = app.partial(row)
+        assertTrue(runCatching {
+            app.publishLegacyFile(row, source, data.size.toLong(), DownloadMedia.MP4, dir, unavailable)
+        }.isFailure)
+        assertEquals(proof, receipt.readText())
+        app.cleanLegacyStage(row, cache)
+        assertFalse(file.exists())
+        assertFalse(receipt.exists())
+    }
+
     @Test fun obsoleteGenerationCannotPublishAfterRetirement() = sample { row, dir, cache ->
         val source = app.partial(row)
         val replacement = TASK_PREFIX + UUID.randomUUID()

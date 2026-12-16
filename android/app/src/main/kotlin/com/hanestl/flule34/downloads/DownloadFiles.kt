@@ -210,7 +210,9 @@ internal fun HaruApp.ownedPending(uri: Uri, row: Download): Boolean {
 }
 
 internal suspend fun HaruApp.recoverPublished(row: Download, tree: String? = downloadTree): Boolean {
-    if (row.active && row.task.startsWith(TASK_PREFIX) && stageReceipt(row).isFile) cleanLegacyStage(row)
+    if (row.active && row.task.startsWith(TASK_PREFIX) && !cleanLegacyStage(row)) {
+        throw IOException("Cannot verify prior staging file")
+    }
     if (!row.active || row.path.isBlank() || !row.task.startsWith(TASK_PREFIX) || row.total <= 0) return false
     val uri = location(row.path)
     if (uri.scheme == "content" && uri.authority != MediaStore.AUTHORITY) {

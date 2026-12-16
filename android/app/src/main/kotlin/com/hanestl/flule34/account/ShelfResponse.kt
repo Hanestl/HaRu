@@ -45,11 +45,9 @@ internal fun parseShelfPage(site: Site, shelf: Shelf, child: CollectionItem?, pa
     val directory = child == null && (shelf == Shelf.FOLLOWING || shelf == Shelf.PLAYLISTS)
     val selector = shelfSelector(site, shelf, child)
     val section = selector?.let { doc.selectFirst(it) }
-    // An async response may be just the cards. Never fall back to recommendations from a
-    // full favorites/history page, or to a different block in a fragment.
-    val scoped = site == Site.R34 && shelf in setOf(Shelf.FAVORITES, Shelf.HISTORY) ||
-        site == Site.HANIME && shelf == Shelf.UPDATES
-    if (section == null && scoped && ("mode=async" !in path || doc.head().childrenSize() != 0 ||
+    // Only async blocks can arrive as bare cards. A full page or a different block
+    // must never replace the requested shelf, even when it contains valid cards.
+    if (selector != null && section == null && ("mode=async" !in path || doc.head().childrenSize() != 0 ||
             doc.selectFirst("header, footer, nav, [id$=_items]") != null)) rejected()
     val root = section ?: doc
     val page = when {

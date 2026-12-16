@@ -172,7 +172,7 @@ internal suspend fun Listing.loadFeedResult(
         reverse.values.forEach { it.getOrThrow() }
     }
     // Reverse lookups only supplement page one; later pages always use the direct query.
-    return FeedPage(merged, direct.getOrNull()?.rawIds)
+    return FeedPage(merged, direct.getOrNull()?.rawIds, direct.exceptionOrNull() as? java.io.IOException)
 }
 
 // A seed is a placeholder for page one, never an additional page.

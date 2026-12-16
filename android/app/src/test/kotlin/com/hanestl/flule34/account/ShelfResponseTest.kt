@@ -39,6 +39,24 @@ class ShelfResponseTest {
         }
     }
 
+    @Test fun unrelatedBlocksCannotPopulateDirectoriesOrUpdates() {
+        val playlist = """<div class=item><a href="/playlists/42/name/">List</a></div>"""
+        val member = """<div class=item><a href="/members/42/">Member</a></div>"""
+        for ((shelf, fragment) in listOf(Shelf.UPDATES to card, Shelf.PLAYLISTS to playlist, Shelf.FOLLOWING to member)) {
+            fun parse(n: Int, html: String) = parseShelfPage(Site.R34, shelf, null,
+                pagePath(Site.R34, "", shelf, n, null, "latest"), html)
+            for (n in 1..2) {
+                assertThrows(AccountError::class.java) { parse(n, "<div id=other_items>$fragment</div>") }
+                assertThrows(AccountError::class.java) { parse(n, "<header>site</header>$fragment") }
+            }
+            assertFalse(parse(2, fragment).empty)
+            assertTrue(parse(2, "<div class=no-results></div>").empty)
+        }
+        assertThrows(AccountError::class.java) {
+            parseShelfPage(Site.HANIME, Shelf.FOLLOWING, null, "/subscriptions", "<div class=no-data></div>")
+        }
+    }
+
     @Test fun malformedRefreshKeepsVisibleRowsUntilExplicitEmptyArrives() = runTest {
         var html = "<div id=$favorites>$card</div>"
         val pages = ShelfPages { read(html) }

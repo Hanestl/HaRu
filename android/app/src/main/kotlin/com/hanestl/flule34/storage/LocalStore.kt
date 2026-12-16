@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.hanestl.flule34.account.PlaylistFilter
 import com.hanestl.flule34.account.PlaylistOrder
+import com.hanestl.flule34.account.storedPublication
 import com.hanestl.flule34.account.viewCount
 import com.hanestl.flule34.*
 import java.io.File
@@ -33,6 +34,9 @@ internal fun <T> SQLiteDatabase.rows(sql: String, vararg args: String, row: (Cur
     rawQuery(sql, args).use { cursor -> buildList { while (cursor.moveToNext()) add(row(cursor)) } }
 
 private fun Cursor.text(column: String) = getString(getColumnIndexOrThrow(column)).orEmpty()
+private fun Cursor.libraryPublication(anchor: String = "added_at") =
+    storedPublication(text("published_label"), getLong(getColumnIndexOrThrow(anchor)))
+
 private fun Cursor.video(library: Boolean): Video {
     val key = text("video_id")
     val site = if (key.startsWith("hanime1:")) Site.HANIME else Site.R34
@@ -43,7 +47,7 @@ private fun Cursor.video(library: Boolean): Video {
         preview = if (library) text("preview_url") else "",
         rating = if (library) text("rating").toIntOrNull() else null,
         ratingVotes = if (library) text("rating_votes").toIntOrNull() else null,
-        publishedLabel = if (library) text("published_label") else "")
+        publishedLabel = if (library) libraryPublication() else "")
 }
 
 class LocalStore internal constructor(context: Context, path: String) :
@@ -240,7 +244,7 @@ class LocalStore internal constructor(context: Context, path: String) :
             Video(site, key.removePrefix("hanime1:"), row.text("title"), "",
                 duration = row.text("duration_label"), views = row.text("views"),
                 rating = row.text("score").toIntOrNull(), ratingVotes = row.text("votes").toIntOrNull(),
-                publishedLabel = row.text("published_label"))
+                publishedLabel = row.libraryPublication("stamp"))
         }
     }
 
@@ -278,16 +282,21 @@ class LocalStore internal constructor(context: Context, path: String) :
     }
 
     private fun putLibraryVideo(db: SQLiteDatabase, libraryId: Long, video: Video) {
+        val now = nowSeconds()
+        // Preserve the original anchor before a sparse re-add advances added_at on a legacy row.
+        val publication = if (video.publishedLabel.isNotBlank()) storedPublication(video.publishedLabel, now)
+        else db.rows("SELECT published_label,added_at FROM local_library_videos WHERE library_id=? AND video_id=?",
+            libraryId.toString(), video.storageId) { it.libraryPublication() }.firstOrNull().orEmpty()
         val fields = ContentValues().apply {
             put("library_id", libraryId)
             put("video_id", video.storageId)
             put("title", video.title)
             put("slug", video.slug)
-            put("added_at", nowSeconds())
+            put("added_at", now)
             if (video.thumbnail.isNotBlank()) put("thumbnail_url", video.thumbnail)
             if (video.preview.isNotBlank()) put("preview_url", video.preview)
             if (video.duration.isNotBlank()) put("duration_label", video.duration)
-            if (video.publishedLabel.isNotBlank()) put("published_label", video.publishedLabel)
+            if (publication.isNotBlank()) put("published_label", publication)
             video.rating?.let { put("rating", it) }
             video.ratingVotes?.let { put("rating_votes", it) }
             video.viewCount()?.let { put("views", it) }

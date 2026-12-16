@@ -158,8 +158,8 @@ internal suspend fun HaruApp.removeDownloads(rows: List<Download>, mode: DeleteM
                         }
                         if (!current.complete && current.task.startsWith(TASK_PREFIX) && current.path.isNotBlank() &&
                             ownedPending(current.path.toUri(), current) && !removeFile(current.path)) return@locked
+                        if (!cleanLegacyStage(current)) return@locked
                         if (deleteDownload(current)) {
-                            if (stageReceipt(current).isFile) cleanLegacyStage(current)
                             clearPartial(current)
                             deleted++
                         }

@@ -474,6 +474,44 @@ class LocalStoreTest {
         assertEquals(1, store.importLibraries(store.exportLibraries()))
     }
 
+    @Test fun relativePublicationDatesKeepTheirOriginalAnchorAcrossUpdatesAndBackup() = isolated { store ->
+        val id = store.createLibrary("Publication dates")
+        store.withDb { db ->
+            db.execSQL("""INSERT INTO local_library_videos(library_id,video_id,title,slug,published_label,added_at)
+                VALUES (?,'42','Example','example','1 day ago',1600000000),
+                       (?,'43','Second','second','2 天前',1602592000),
+                       (?,'44','Middle','middle','2020-09-24',1602592000)""", arrayOf(id, id, id))
+        }
+        suspend fun verify(library: Long) {
+            val source = LocalVideoSource(store, library)
+            val newest = PlaylistFilter(order = PlaylistOrder.NEWEST)
+            assertEquals(listOf("43", "44", "42"), source.page(newest, 3, 0).map { it.id })
+            assertEquals(listOf("42", "44", "43"),
+                source.page(newest.copy(order = PlaylistOrder.OLDEST), 3, 0).map { it.id })
+        }
+        verify(id)
+        store.addToLibrary(id, video) // Sparse update changes added_at but has no new publication date.
+        verify(id)
+        assertEquals(1, store.importLibraries(store.exportLibraries()))
+        verify(store.libraryIds(video).single { it != id })
+    }
+
+    @Test fun missingObservationInOldArchivesDoesNotUseTheImportDate() = isolated { store ->
+        val json = """{"version":1,"libraries":[{"key":"old","name":"Old","videos":[
+            {"id":"42","slug":"example","title":"Example","publishedLabel":"yesterday"},
+            {"id":"43","slug":"other","title":"Other","publishedLabel":"2020-01-02"}]}]}"""
+        assertEquals(1, store.importLibraries(json))
+        val library = store.libraryIds(video).single()
+        val rows = store.videos(library).associateBy { it.id }
+        assertTrue(rows.getValue("42").publishedLabel.isBlank())
+        assertEquals("2020-01-02", rows.getValue("43").publishedLabel)
+        store.addToLibrary(library, video.copy(publishedLabel = "2 days ago"))
+        val saved = store.videos(library).single { it.id == "42" }.publishedLabel
+        assertTrue(saved.endsWith("Z"))
+        store.addToLibrary(library, video)
+        assertEquals(saved, store.videos(library).single { it.id == "42" }.publishedLabel)
+    }
+
     @Test fun abbreviatedViewsSurviveSparseUpdatesPagingAndArchiveRoundTrip() = isolated { store ->
         val id = store.createLibrary("View counts")
         store.addToLibrary(id, video.copy(views = "1.2K"))

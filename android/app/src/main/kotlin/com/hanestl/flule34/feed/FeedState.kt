@@ -96,6 +96,10 @@ internal class Timeline {
                     do {
                         val result = fetch(requested)
                         currentCoroutineContext().ensureActive()
+                        result.directFailure?.let { failure ->
+                            if (videos.isEmpty()) videos = result.videos
+                            throw failure // Do not advance the cursor or replace a prior successful range.
+                        }
                         acceptPage(requested, result)
                         if (requested == 1 && refresh && grid.canScrollBackward) grid.scrollToItem(0)
                         requested = next

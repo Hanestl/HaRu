@@ -49,7 +49,11 @@ private val rating = Regex("""(\d{1,3})\s*%""")
 private val votes = Regex("""\(([\d,.]+\s*[KMB]?)\)""", RegexOption.IGNORE_CASE)
 
 // Only locally filtered pages need a second set of identities for pagination.
-internal data class FeedPage(val videos: List<Video>, val rawIds: Set<String>? = null)
+internal data class FeedPage(
+    val videos: List<Video>, val rawIds: Set<String>? = null,
+    // Supplementary translated matches can render while the main page still needs a retry.
+    val directFailure: java.io.IOException? = null,
+)
 
 // Validate whole feeds only. Account fragments, details and recommendations can lack a list shell.
 private val emptyMessage = Regex(

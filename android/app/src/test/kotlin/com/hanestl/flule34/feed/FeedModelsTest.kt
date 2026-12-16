@@ -279,6 +279,34 @@ class FeedModelsTest {
         assertEquals(listOf(video), timeline.videos)
     }
 
+    @Test fun translatedFallbackNeverConsumesTheFailedDirectPage() = runTest {
+        for (refresh in listOf(false, true)) {
+            val timeline = Timeline()
+            val previous = video.copy(id = "previous")
+            if (refresh) timeline.acceptIdlePage(listOf(previous))
+            val direct = mutableListOf<Int>()
+            val fetch: suspend (Int) -> FeedPage = { page ->
+                search.loadFeedResult(page, { listOf(video) }) { _, text, n, _ ->
+                    if (text != search.query) FeedPage(emptyList()) else {
+                        direct.add(n)
+                        if (direct.size == 1) throw java.net.SocketTimeoutException()
+                        FeedPage(if (n == 1) listOf(video.copy(id = "first")) else emptyList())
+                    }
+                }
+            }
+            timeline.loadPage(1, fetch)
+            assertEquals(listOf(1), direct)
+            assertEquals(1, timeline.failed)
+            assertEquals(listOf(if (refresh) previous else video), timeline.videos)
+            timeline.request(false)
+            assertTrue(timeline.refresh)
+            timeline.loadPage(1, fetch)
+            assertEquals(listOf(1, 1, 2), direct)
+            assertEquals(listOf(video.id, "first"), timeline.videos.map { it.id })
+            assertEquals(0, timeline.failed)
+        }
+    }
+
     @Test fun reverseMatchesDoNotAdvanceOrExhaustTheDirectQuery() = runTest {
         val listing = search.copy(filters = Filters().set("minRating", "90"))
         val match = video.copy(rating = 95)

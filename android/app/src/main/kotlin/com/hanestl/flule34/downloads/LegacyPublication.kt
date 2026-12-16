@@ -13,7 +13,7 @@ import java.util.UUID
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
+
 import kotlinx.coroutines.withContext
 
 @Suppress("DEPRECATION")
@@ -30,28 +30,35 @@ internal fun HaruApp.stageReceipt(row: Download) = File(noBackupFilesDir, "${row
 
 // A previous process may have died while copying. Never sweep by name or trust an
 // external path alone. Require the private receipt, both identities and the source prefix.
-internal suspend fun HaruApp.cleanLegacyStage(row: Download, cache: File? = externalCacheDir) {
+internal suspend fun HaruApp.cleanLegacyStage(row: Download, cache: File? = externalCacheDir): Boolean {
     val receipt = stageReceipt(row)
-    if (cache == null || !receipt.isFile) return
+    if (!receipt.isFile) return true
+    if (cache == null || !cache.isDirectory) return false
     try {
         val lines = receipt.readLines()
-        if (lines.size != 4) return
+        if (lines.size != 4) return receipt.delete()
         val (key, name, parent, identity) = lines
-        if (UUID.fromString(key).toString() != key || name != File(name).name || name in setOf("", ".", "..")) return
+        if (runCatching { UUID.fromString(key).toString() }.getOrNull() != key ||
+            name != File(name).name || name in setOf("", ".", "..")) return receipt.delete()
         val stage = File(cache, ".publish-$key")
         val file = File(stage, name)
-        if (!stage.stillOwns(parent) || !file.stillOwns(identity)) return
+        // A different identity is final. A failed stat or read is not.
+        if (Os.lstat(stage.absolutePath).identity() != parent) return receipt.delete()
+        val stat = Os.lstat(file.absolutePath)
+        if (stat.identity() != identity) return receipt.delete()
         val source = partial(row)
-        val length = file.length()
-        if (!source.isFile || source.length() < length || !contentResolver.matchesSource(Uri.fromFile(file), source, length)) return
-        if (stage.stillOwns(parent) && file.stillOwns(identity) && file.delete()) stage.delete()
+        if (source.length() < stat.st_size ||
+            !contentResolver.matchesSource(Uri.fromFile(file), source, stat.st_size)) return receipt.delete()
+        if (!stage.stillOwns(parent) || !file.stillOwns(identity) || !file.delete()) return false
+        stage.delete() // Only succeeds if no other files remain.
+        return receipt.delete()
     } catch (e: kotlinx.coroutines.CancellationException) {
-        // Keep the receipt for the next attempt.
         throw e
+    } catch (e: android.system.ErrnoException) {
+        // Cache eviction is normal, but an inaccessible cache root must stay retryable.
+        return e.errno == OsConstants.ENOENT && cache.isDirectory && receipt.delete()
     } catch (_: Exception) {
-        // An unavailable volume or an incomplete receipt is not permission to remove anything.
-    } finally {
-        if (currentCoroutineContext().isActive) receipt.delete()
+        return false
     }
 }
 
@@ -63,7 +70,7 @@ internal suspend fun HaruApp.publishLegacyFile(
     directory: File = publicDownloads(), cache: File = externalCacheDir ?: throw IOException("Storage unavailable"),
     move: (File, File) -> Unit = { from, to -> Os.rename(from.absolutePath, to.absolutePath) },
 ) {
-    cleanLegacyStage(row, cache)
+    if (!cleanLegacyStage(row, cache)) throw IOException("Cannot verify prior staging file")
     if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) throw IOException("Cannot create directory")
     val key = UUID.randomUUID().toString()
     val stage = File(cache, ".publish-$key")
@@ -111,10 +118,10 @@ internal suspend fun HaruApp.publishLegacyFile(
             }
         }
     } finally {
-        receipt.delete()
-        // Never sweep old cache entries or delete any public file on an ambiguous failure.
-        if (!moved && stage.stillOwns(parent)) {
-            identity?.let { if (staged.stillOwns(it)) staged.delete() }
+        // If cleanup fails, leave the proof and private source together for recovery.
+        if (moved) receipt.delete()
+        else if (stage.stillOwns(parent)) {
+            identity?.let { if (staged.stillOwns(it) && staged.delete()) receipt.delete() }
             stage.delete()
         }
     }
