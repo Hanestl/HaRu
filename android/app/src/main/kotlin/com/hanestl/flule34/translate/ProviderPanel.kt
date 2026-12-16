@@ -32,7 +32,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hanestl.flule34.*
 import kotlinx.coroutines.*
-import java.util.UUID
 
 internal class ProviderViewport(val scroll: ScrollState) {
     var top = 0f
@@ -92,7 +91,7 @@ internal fun ProviderPanel(service: Translations, providers: List<Provider>, vie
     ProviderCards(providers, saving, viewport = viewport, missing = { it.protocol != Protocol.myMemory && !service.router.hasKey(it) },
         save = { update(it) }, edit = { editing = it; error = "" }, remove = { deleting = it },
         duplicate = { p ->
-            val clone = p.copy(id = UUID.randomUUID().toString(), name = "${p.name} (2)")
+            val clone = p.duplicate()
             update(providers.toMutableList().apply { add(indexOf(p) + 1, clone) }, clone, copy = p)
         }, test = { p ->
             if (!saving) {
@@ -275,7 +274,8 @@ private fun ProviderEditor(
     val sameScope = existing && p.scope == initial.scope && service.router.hasKey(p)
     val ready = !saving && !testing && runCatching { p.url() }.isSuccess &&
         (p.protocol == Protocol.myMemory || secret.isNotBlank() || sameScope)
-    val valid = ready && p.name.isNotBlank() && (!p.protocol.ai || p.model.isNotBlank())
+    val tooLong = p.name.length > MAX_PROVIDER_NAME && (!existing || p.name != initial.name)
+    val valid = ready && !tooLong && p.name.isNotBlank() && (!p.protocol.ai || p.model.isNotBlank())
     fun checkProvider(list: Boolean) {
         testing = true; failure = ""; response = ""
         scope.launch {
@@ -296,7 +296,8 @@ private fun ProviderEditor(
                     }
                 }
                 OutlinedTextField(draft.name, { draft = draft.copy(name = it) }, singleLine = true, enabled = !testing && !saving,
-                    label = { Text(stringResource(R.string.translate_name)) })
+                    isError = tooLong, label = { Text(stringResource(R.string.translate_name)) })
+                if (tooLong) OperationError(stringResource(R.string.translate_name_limit, MAX_PROVIDER_NAME))
                 if (p.protocol.ai) OutlinedTextField(draft.baseUrl, {
                     draft = draft.copy(baseUrl = it); models = emptyList(); secret = ""; response = ""
                 }, singleLine = true, enabled = !testing && !saving, label = { Text(stringResource(R.string.translate_endpoint)) })

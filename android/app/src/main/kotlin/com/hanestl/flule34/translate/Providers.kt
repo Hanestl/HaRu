@@ -49,6 +49,11 @@ internal data class Provider(
 ) {
     val scope get() = "$id|$protocol|${baseUrl.trimEnd('/')}"
     val profile get() = "translate.profile.$scope|$model"
+    fun duplicate(): Provider {
+        val suffix = " (2)"
+        val prefix = name.providerPrefix(MAX_PROVIDER_NAME - suffix.length)
+        return copy(id = UUID.randomUUID().toString(), name = prefix + suffix)
+    }
     fun json() = JSONObject().put("id", id).put("protocol", protocol.name).put("name", name)
         .put("baseUrl", baseUrl).put("model", model).put("email", email).put("enabled", enabled)
     fun url(models: Boolean = false): String {
@@ -107,10 +112,10 @@ internal fun cleanAnswer(raw: String, original: String): String {
     return value
 }
 
-internal class Providers(private val prefs: SharedPreferences) {
+internal class Providers(private val prefs: SharedPreferences, transport: OkHttpClient? = null) {
     // No site cookies, session headers or redirects on third-party translation requests.
     private val client by lazy {
-        OkHttpClient.Builder().followRedirects(false).connectTimeout(12, TimeUnit.SECONDS)
+        transport ?: OkHttpClient.Builder().followRedirects(false).connectTimeout(12, TimeUnit.SECONDS)
             .callTimeout(35, TimeUnit.SECONDS).build()
     }
     private val probes = ConcurrentHashMap<String, Mutex>()
@@ -134,8 +139,13 @@ internal class Providers(private val prefs: SharedPreferences) {
         return ProviderSecrets.open(p, requireNotNull(prefs.getString("translate.key.${p.id}", null)))
     }
     fun save(list: List<Provider>, edited: Provider?, input: String, copy: Provider?) {
+        val previous = load()
+        // Keep existing oversized names intact when toggling, reordering or editing other settings.
+        list.filter { it.name.length > MAX_PROVIDER_NAME }.forEach { p ->
+            require(previous.any { it.id == p.id && it.name == p.name })
+        }
         val saved = prefs.commitChanges { editor ->
-            load().filter { old -> list.none { it.scope == old.scope } }.forEach { editor.remove("translate.key.${it.id}").remove(it.profile) }
+            previous.filter { old -> list.none { it.scope == old.scope } }.forEach { editor.remove("translate.key.${it.id}").remove(it.profile) }
             if (edited != null && edited.protocol != Protocol.myMemory) {
                 val key = secret(copy ?: edited, input)
                 editor.putString("translate.key.${edited.id}", ProviderSecrets.seal(edited, key))
@@ -167,10 +177,22 @@ internal class Providers(private val prefs: SharedPreferences) {
         val key = secret(p, input)
         if (!p.protocol.ai) return@withContext call(p, key, text, term, "")
         require(p.model.isNotBlank())
-        prefs.getString(p.profile, null)?.let { return@withContext call(p, key, text, term, it) }
-        val lock = probes.getOrPut(p.profile) { Mutex() }
-        lock.withLock {
-            if (!prefs.contains(p.profile)) {
+        translateAi(p, key, text, term)
+    }
+    private suspend fun translateAi(p: Provider, key: String, text: String, term: Term): String {
+        val profile = p.profile
+        while (true) {
+            val cached = prefs.getString(profile, null)
+            if (cached != null) {
+                try {
+                    return call(p, key, text, term, cached)
+                } catch (_: UnsupportedOption) { /* Re-probe under the profile lock. */ }
+            }
+            probes.getOrPut(profile) { Mutex() }.withLock {
+                // Another request may have found a working strategy while we waited.
+                val current = prefs.getString(profile, null)
+                if (current != null && current != cached) return@withLock
+                if (current != null) prefs.edit { remove(profile) }
                 val strategies = when (p.protocol) {
                     Protocol.anthropicMessages -> listOf("disabled", "effort")
                     Protocol.openAiResponses -> listOf("none", "low")
@@ -178,16 +200,16 @@ internal class Providers(private val prefs: SharedPreferences) {
                         else listOf("none", "disabled", "low")
                 }
                 for (strategy in strategies + "") {
+                    if (strategy == cached) continue
                     currentCoroutineContext().ensureActive()
                     try {
                         val value = call(p, key, text, term, strategy)
-                        prefs.edit { putString(p.profile, strategy) }
-                        return@withContext value
+                        prefs.edit { putString(profile, strategy) }
+                        return value
                     } catch (_: UnsupportedOption) { /* Try the next reasoning option. */ }
                 }
             }
         }
-        call(p, key, text, term, requireNotNull(prefs.getString(p.profile, null)))
     }
     private class UnsupportedOption : Exception()
     private suspend fun call(p: Provider, key: String, text: String, term: Term, strategy: String): String {

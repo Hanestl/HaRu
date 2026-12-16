@@ -12,6 +12,12 @@ import java.util.TimeZone
 internal const val RULE = "rule34video"
 internal const val HANIME = "hanime1"
 internal const val ZH = "zh-Hans"
+internal const val MAX_PROVIDER_NAME = 500
+internal fun String.providerPrefix(limit: Int = MAX_PROVIDER_NAME): String {
+    if (length <= limit) return this
+    return take(if (this[limit - 1].isHighSurrogate()) limit - 1 else limit)
+}
+
 internal val languages = linkedMapOf(ZH to "简体中文", "en" to "English", "ja" to "日本語", "ko" to "한국어")
 internal val kinds = listOf("title", "category", "tag")
 private val spaces = Regex("\\s+")
@@ -124,8 +130,15 @@ internal object CatalogArchive {
                     val original = item.opt("sourceText") as? String ?: text
                     val language = item.opt("sourceLanguage") as? String ?: source
                     val layerSlug = if (item.has("videoSlug")) item.field("videoSlug", 2000) else slug
+                    val prefix = item.field("providerName", MAX_PROVIDER_NAME)
+                    val suffix = item.opt("providerNameSuffix") as? String
+                    val provider = if (suffix == null) prefix else {
+                        val raw = item.getString("providerName")
+                        require(raw.length in (MAX_PROVIDER_NAME - 1)..MAX_PROVIDER_NAME)
+                        raw + suffix
+                    }
                     return Layer(value, original, language, layerSlug, updated, seconds(item.field("createdAt", 100)) ?: updated,
-                        item.field("providerName", 500), item.field("providerId", 500), item.optBoolean("preferOverBuiltIn"))
+                        provider, item.field("providerId", 500), item.optBoolean("preferOverBuiltIn"))
                 }
                 add(Entry(Term(site, target, kind, canonical), layer("builtIn")?.value, layer("learned"), layer("userOverride")))
             }
@@ -154,7 +167,7 @@ internal object CatalogArchive {
             if (index > 0) writer.write(",")
             val term = item.term
             require((item.builtIn?.length ?: 0) <= 8000)
-            require((item.learned?.provider?.length ?: 0) <= 500 && (item.learned?.providerId?.length ?: 0) <= 500)
+            require((item.learned?.providerId?.length ?: 0) <= 500)
             val row = JSONObject().put("siteId", term.site).put("targetLanguage", term.target)
                 .put("kind", term.kind).put("canonicalName", term.canonical).put("sourceText", item.original.ifBlank { term.canonical })
                 .put("sourceLanguage", item.user?.language ?: item.learned?.language ?: "en")
@@ -164,7 +177,11 @@ internal object CatalogArchive {
                 .put("sourceText", original).put("sourceLanguage", language).put("videoSlug", slug ?: JSONObject.NULL)
             item.user?.let { row.put("userOverride", it.json()) }
             item.learned?.let {
-                row.put("learned", it.json().put("providerName", it.provider).put("providerId", it.providerId)
+                // Older readers accept only 500 UTF-16 units. Keep any legacy overflow losslessly.
+                val prefix = it.provider?.providerPrefix()
+                val suffix = it.provider?.takeIf { name -> name.length > MAX_PROVIDER_NAME }?.drop(prefix.orEmpty().length)
+                row.put("learned", it.json().put("providerName", prefix).put("providerNameSuffix", suffix)
+                    .put("providerId", it.providerId)
                     .put("createdAt", date.format(Date(it.created * 1000))).put("preferOverBuiltIn", it.protected))
             }
             writer.write(row.toString())

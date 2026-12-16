@@ -289,7 +289,7 @@ internal fun VideoActions(
     }
     when (panel) {
         CardPanel.LOGIN -> LoginDialog(video.site, close, close)
-        CardPanel.LIBRARY -> LibraryPicker(video, close)
+        CardPanel.LIBRARY -> LibraryPicker(video, onDismiss = close)
         CardPanel.PLAYLIST -> CollectionPicker(api, video, Shelf.PLAYLISTS, state ?: Actions(),
             { close(); onVideo(it) }, close = close)
         CardPanel.MENU -> ModalBottomSheet(onDismissRequest = close,

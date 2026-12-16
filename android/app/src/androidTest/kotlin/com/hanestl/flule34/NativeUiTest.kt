@@ -3313,6 +3313,31 @@ class NativeUiTest {
         ui.onNodeWithText(app.getString(R.string.diag_clear)).performScrollTo().assertIsDisplayed()
     }
 
+    @Test fun hiddenInstallReportsItsVersionEvenWhileCheckingAgain() {
+        val sample = Release("9.1.0", "offline", "offline", "a".repeat(64), 1, "Old notes")
+        val download = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val lookup = kotlinx.coroutines.CompletableDeferred<Release?>()
+        ui.setContent {
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            val flow = androidx.compose.runtime.remember { UpdateInstallFlow(scope, { true }) { download.await() } }
+            androidx.compose.runtime.LaunchedEffect(flow) {
+                flow.prompt = sample
+                flow.start(sample) { error("Unexpected permission request") }
+                flow.dismissPrompt()
+            }
+            OfflineReviewTheme {
+                UpdatePage(null, UpdateInstaller(flow) {}) { lookup.await() }
+            }
+        }
+        awaitNode(hasText(app.getString(R.string.haru_updating_version, sample.version)))
+        val message = app.getString(R.string.haru_install_failed_version, sample.version)
+        ui.runOnIdle { download.completeExceptionally(java.io.IOException()) }
+        awaitNode(hasText(message))
+        ui.runOnIdle { lookup.completeExceptionally(java.io.IOException()) }
+        awaitNode(hasText(app.getString(R.string.haru_check_failed)))
+        ui.onNodeWithText(message).assertIsDisplayed()
+    }
+
     @Test fun updatePageChecksOnceRetriesAndClearsOldRelease() {
         check(BuildConfig.DEBUG)
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()

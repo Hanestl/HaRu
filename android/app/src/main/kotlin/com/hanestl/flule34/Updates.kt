@@ -86,8 +86,9 @@ internal class UpdateInstallFlow(
     private val installRelease: suspend (Release) -> Unit,
 ) {
     var prompt by mutableStateOf<Release?>(null)
-    var busy by mutableStateOf(false)
+    var active by mutableStateOf<Release?>(null)
         private set
+    val busy get() = active != null
     var failed by mutableStateOf<Release?>(null)
         private set
     private var pendingPermission: Release? = null
@@ -99,7 +100,7 @@ internal class UpdateInstallFlow(
 
     fun start(item: Release, requestPermission: () -> Unit) {
         if (busy || !item.installable) return
-        busy = true
+        active = item
         failed = null
         try {
             if (canInstall()) submit(item) else {
@@ -109,7 +110,7 @@ internal class UpdateInstallFlow(
         } catch (_: RuntimeException) {
             pendingPermission = null
             failed = item
-            busy = false
+            active = null
         }
     }
 
@@ -128,7 +129,7 @@ internal class UpdateInstallFlow(
                 if (prompt == item) prompt = null
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { failed = item }
-            finally { busy = false }
+            finally { active = null }
         }
     }
 }
@@ -253,6 +254,18 @@ internal fun Updates(installer: UpdateInstaller) {
 }
 
 @Composable
+private fun InstallStatus(flow: UpdateInstallFlow) {
+    val active = flow.active
+    if (active != null) {
+        Text(stringResource(R.string.haru_updating_version, active.version))
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+    } else flow.failed?.let { failed ->
+        Text(stringResource(R.string.haru_install_failed_version, failed.version),
+            color = MaterialTheme.colorScheme.error)
+    }
+}
+
+@Composable
 internal fun UpdatePage(
     initial: Release?, installer: UpdateInstaller = rememberUpdateInstaller(),
     checkRelease: suspend () -> Release?,
@@ -272,7 +285,10 @@ internal fun UpdatePage(
             catch (_: Exception) { checkFailed = true }
             finally { checking = false }
         }
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            InstallStatus(installer.flow)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        }
         return
     }
     val item = release
@@ -288,6 +304,8 @@ internal fun UpdatePage(
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
+        // An install can outlive the prompt and a separate metadata request for another version.
+        InstallStatus(installer.flow)
         Icon(icon, null, Modifier.size(72.dp))
         Spacer(Modifier.height(16.dp))
         Text(message, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLarge)
@@ -340,8 +358,7 @@ internal fun UpdatePage(
                 Text(stringResource(R.string.haru_install))
             }
         }
-        if (installing) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (actionFailed || (item != null && installer.flow.failed == item)) {
+        if (actionFailed) {
             Text(stringResource(R.string.haru_failed), color = MaterialTheme.colorScheme.error)
         }
     }

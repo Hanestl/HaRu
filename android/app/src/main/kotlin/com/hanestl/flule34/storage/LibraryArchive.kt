@@ -116,7 +116,7 @@ internal suspend fun LocalStore.importLibraries(json: String, bundled: Boolean =
         require(version is Int && version > 0)
         val keys = mutableSetOf<String>()
         val libraries = root.getJSONArray("libraries").objects()
-        transaction { db ->
+        libraryTransaction<Int>(changed = { it > 0 }) { db ->
             val names by lazy { ImportNames(db, bundled) }
             var imported = 0
             for (library in libraries) {

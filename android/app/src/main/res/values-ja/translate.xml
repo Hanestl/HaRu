@@ -47,6 +47,7 @@
     <string name="translate_copy">複製</string>
     <string name="translate_delete">サービスを削除</string>
     <string name="translate_name">名前</string>
+    <string name="translate_name_limit">サービス名は %1$d 文字以内で入力してください。</string>
     <string name="translate_endpoint">ベース URL (HTTPS)</string>
     <string name="translate_keep_key">空欄の場合は保存済みのキーを使用します。</string>
     <string name="translate_email">メール（任意）</string>

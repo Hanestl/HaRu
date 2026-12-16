@@ -22,6 +22,9 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.compose.LocalActivity
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -41,6 +44,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 
 internal sealed interface QueueStep {
     data object End : QueueStep
@@ -77,7 +81,47 @@ internal class QueueDetails {
     }
 }
 
-private data class QueueRequest(val index: Int, val notifyEnd: Boolean = false)
+internal data class QueueRequest(val index: Int, val notifyEnd: Boolean = false, val targetId: String? = null)
+
+// The library destination owns one live queue. Only the shelf slot is saved in a Bundle;
+// the active detail (including signed streams), cursor and pending selection stay in memory.
+internal class QueueSession(start: Video) {
+    var current by mutableStateOf(start)
+    var detail by mutableStateOf<Detail?>(null)
+    var pending: QueueRequest? = null
+    var failure by mutableStateOf<QueueRequest?>(null)
+    val pause = PlaybackPauseHandle()
+}
+
+private class QueueStore : ViewModel() {
+    var active: PlaylistQueue? = null
+}
+
+internal class PlaylistQueue(val slot: String) {
+    var session by mutableStateOf<QueueSession?>(null)
+        private set
+
+    fun open(video: Video) { session = QueueSession(video) }
+    fun close() { session = null }
+}
+
+@Composable
+internal fun rememberPlaylistQueue(): PlaylistQueue {
+    val slot = rememberSaveable { java.util.UUID.randomUUID().toString() }
+    val store = viewModel { QueueStore() }
+    val queue = remember(store, slot) { store.active?.takeIf { it.slot == slot } ?: PlaylistQueue(slot) }
+    val activity = LocalActivity.current
+    DisposableEffect(queue, activity) {
+        store.active = queue
+        onDispose {
+            if (activity?.isChangingConfigurations != true && store.active === queue) {
+                store.active = null
+                queue.close()
+            }
+        }
+    }
+    return queue
+}
 
 @Composable
 internal fun PlaylistDialog(
@@ -85,15 +129,15 @@ internal fun PlaylistDialog(
     title: String,
     loadDetail: (suspend (Video) -> Detail)? = null,
     queuePages: ShelfPages? = null,
+    session: QueueSession = remember { QueueSession(start) },
     destinations: NavGraphBuilder.(NavHostController) -> Unit = { videoDestinations(it) },
 ) {
     val app = app()
-    var index by rememberSaveable { mutableIntStateOf(videos.indexOf(start).coerceAtLeast(0)) }
     var mode by rememberSaveable { mutableStateOf(QueueMode.ORDER) }
     val cache = remember { QueueDetails() }
-    var detail by remember { mutableStateOf<Detail?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var failedTarget by remember { mutableStateOf<QueueRequest?>(null) }
+    val detail = session.detail
+    var loading by remember(session) { mutableStateOf(session.pending != null || detail == null && session.failure == null) }
+    val failedTarget = session.failure
     val messages = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val lastMessage = stringResource(R.string.queue_last)
@@ -106,11 +150,22 @@ internal fun PlaylistDialog(
     fun entries() = queuePages?.content?.videos ?: latestVideos
     fun complete() = queuePages?.end ?: latestEnd
     fun repeatCurrent() = mode == QueueMode.ONE || (mode == QueueMode.ALL && complete() && entries().size == 1)
-    val video = entries().getOrNull(index) ?: return
-    val pause = remember { PlaybackPauseHandle() }
+    // Read the live cursor from callbacks too: there may be no frames between background advances.
+    fun currentIndex(): Int {
+        val current = session.current
+        return entries().indexOfFirst { it.site == current.site && it.id == current.id }
+    }
+    fun QueueRequest.resolve() = targetId?.let { id -> entries().indexOfFirst { it.id == id } } ?: index
+    val index = currentIndex()
+    val video = entries().getOrNull(index)
+    if (video == null) {
+        LaunchedEffect(session) { close() }
+        return
+    }
+    val pause = session.pause
 
     suspend fun switch(request: QueueRequest) {
-        val requested = request.index
+        val requested = request.resolve()
         var target = requested
         try {
             if (requested == entries().size && !complete()) {
@@ -120,7 +175,7 @@ internal fun PlaylistDialog(
             }
             val items = entries()
             if (requested >= items.size) {
-                when (val step = mode.next(index, items.size)) {
+                when (val step = mode.next(currentIndex(), items.size)) {
                     QueueStep.End -> {
                         if (request.notifyEnd) scope.launch { messages.showSnackbar(lastMessage) }
                         return
@@ -133,33 +188,43 @@ internal fun PlaylistDialog(
                 }
             }
             val item = items.getOrNull(target) ?: return
+            session.pending = request.copy(index = target, targetId = item.id)
             val loaded = cache.get(item) { loadDetail?.invoke(it) ?: app.api.detail(it) }
             currentCoroutineContext().ensureActive()
             // Commit only after a successful load. The active binding starts the next
             // item immediately; recomposition merely displays the new cursor.
             pause.queueDetail = loaded
             pause.selectQueueItem?.invoke(loaded, repeatCurrent())
-            detail = loaded
-            index = target
+            session.detail = loaded
+            session.current = item
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            failedTarget = request.copy(index = target)
+            session.failure = session.pending ?: request.copy(index = target)
             verify = e is VerificationRequired
         } finally {
+            if (currentCoroutineContext().isActive) session.pending = null
             loading = false
         }
     }
     fun select(target: Int, notifyEnd: Boolean = false) {
         if (loading) return
         messages.currentSnackbarData?.dismiss()
-        failedTarget = null
+        session.failure = null
         showList = false
-        if (target == index && detail != null) return
+        if (target == currentIndex() && session.detail != null) return
         // Claim synchronously, then leave the Media3 listener before replacing its source.
         loading = true
-        scope.launch(Dispatchers.Main) { switch(QueueRequest(target, notifyEnd)) }
+        val request = QueueRequest(target, notifyEnd, entries().getOrNull(target)?.id)
+        session.pending = request
+        scope.launch(Dispatchers.Main) { switch(request) }
     }
-    fun next(automatic: Boolean) = select(index + 1, notifyEnd = !automatic)
-    LaunchedEffect(Unit) { switch(QueueRequest(index)) }
+    fun retry(request: QueueRequest) {
+        val target = request.resolve()
+        if (target >= 0) select(target, request.notifyEnd) else close()
+    }
+    fun next(automatic: Boolean) = select(currentIndex() + 1, notifyEnd = !automatic)
+    LaunchedEffect(session) {
+        if (loading) switch(session.pending ?: QueueRequest(index, targetId = video.id))
+    }
     LaunchedEffect(detail, videos.size, loading) {
         if (loading || detail == null || !app.prefs.getBoolean("prefetch", true)) return@LaunchedEffect
         for (item in lookAhead(videos, index)) {
@@ -199,12 +264,13 @@ internal fun PlaylistDialog(
                         }
                         VideoPlayer(current, pauseHandle = pause, queueSwitching = loading,
                             queueRepeat = repeatCurrent(),
+                            retryQueue = failedTarget?.let { target -> { retry(target) } },
                             onEnded = { if (nav.currentBackStackEntry == page) next(automatic = true) })
                         failedTarget?.let { target ->
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(stringResource(R.string.queue_load_failed), Modifier.weight(1f),
                                     color = MaterialTheme.colorScheme.error)
-                                TextButton({ select(target.index, target.notifyEnd) }) { Text(stringResource(R.string.haru_retry)) }
+                                TextButton({ retry(target) }) { Text(stringResource(R.string.haru_retry)) }
                             }
                         }
                         if (showList) {
@@ -258,7 +324,7 @@ internal fun PlaylistDialog(
     }
     if (verify) VerificationDialog(video.site, { verify = false }, {
         verify = false
-        failedTarget?.let { select(it.index, it.notifyEnd) }
+        failedTarget?.let { retry(it) }
     })
 }
 

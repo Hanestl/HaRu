@@ -48,6 +48,7 @@
     <string name="translate_copy">Duplicate</string>
     <string name="translate_delete">Delete provider</string>
     <string name="translate_name">Name</string>
+    <string name="translate_name_limit">Provider name exceeds the character limit (%1$d).</string>
     <string name="translate_endpoint">Base URL (HTTPS)</string>
     <string name="translate_keep_key">Leave blank to keep the saved key.</string>
     <string name="translate_email">Email (optional)</string>

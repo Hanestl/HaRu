@@ -12,6 +12,9 @@ import com.hanestl.flule34.account.viewCount
 import com.hanestl.flule34.*
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
 data class LocalLibrary(val id: Long, val name: String, val count: Int)
@@ -71,9 +74,23 @@ class LocalStore internal constructor(context: Context, path: String) :
         block(writableDatabase)
     }
 
-    suspend fun <T> transaction(block: (SQLiteDatabase) -> T): T = withDb { db ->
+    private val revision = MutableStateFlow(0L)
+    internal val libraryRevision = revision.asStateFlow()
+
+    internal suspend fun <T> libraryTransaction(
+        changed: (T) -> Boolean = { true }, block: (SQLiteDatabase) -> T,
+    ): T = withDb { db ->
+        // Publish after commit, before returning to a possibly cancelled picker coroutine.
+        runTransaction(db, block).also { result ->
+            if (changed(result)) revision.update { it + 1 }
+        }
+    }
+
+    suspend fun <T> transaction(block: (SQLiteDatabase) -> T): T = withDb { runTransaction(it, block) }
+
+    private fun <T> runTransaction(db: SQLiteDatabase, block: (SQLiteDatabase) -> T): T {
         db.beginTransactionNonExclusive()
-        try {
+        return try {
             val result = block(db)
             db.setTransactionSuccessful()
             result
@@ -257,15 +274,15 @@ class LocalStore internal constructor(context: Context, path: String) :
         ids.mapNotNull { byId[it] }
     }
 
-    suspend fun createLibrary(name: String): Long = withDb { it.newLibrary(name) }
+    suspend fun createLibrary(name: String): Long = libraryTransaction { it.newLibrary(name) }
 
-    suspend fun renameLibrary(id: Long, name: String) = withDb { db ->
+    suspend fun renameLibrary(id: Long, name: String) = libraryTransaction { db ->
         require(name.isNotBlank())
         db.execSQL("UPDATE local_libraries SET name=?,normalized_name=?,updated_at=? WHERE id=?",
             arrayOf<Any>(name.trim(), name.trim().lowercase(), nowSeconds(), id))
     }
 
-    suspend fun deleteLibrary(id: Long) = transaction { db ->
+    suspend fun deleteLibrary(id: Long) = libraryTransaction { db ->
         db.execSQL("""
             UPDATE curated_library_seeds SET dismissed=1 WHERE seed_key IN
             (SELECT seed_key FROM local_libraries WHERE id=?)
@@ -273,11 +290,11 @@ class LocalStore internal constructor(context: Context, path: String) :
         db.execSQL("DELETE FROM local_libraries WHERE id=?", arrayOf(id))
     }
 
-    suspend fun createLibraryWithVideo(name: String, video: Video) = transaction { db ->
+    suspend fun createLibraryWithVideo(name: String, video: Video) = libraryTransaction { db ->
         putLibraryVideo(db, db.newLibrary(name), video)
     }
 
-    suspend fun addToLibrary(libraryId: Long, video: Video) = transaction { db ->
+    suspend fun addToLibrary(libraryId: Long, video: Video) = libraryTransaction { db ->
         putLibraryVideo(db, libraryId, video)
     }
 
@@ -313,10 +330,13 @@ class LocalStore internal constructor(context: Context, path: String) :
         db.execSQL("UPDATE local_libraries SET updated_at=? WHERE id=?", arrayOf<Any>(nowSeconds(), libraryId))
     }
 
-    suspend fun removeFromLibrary(libraryId: Long, video: Video) = transaction { db ->
-        val count = db.delete("local_library_videos", "library_id=? AND video_id=?",
-            arrayOf(libraryId.toString(), video.storageId))
-        if (count > 0) touchLibrary(db, libraryId)
+    suspend fun removeFromLibrary(libraryId: Long, video: Video) {
+        libraryTransaction<Boolean>(changed = { it }) { db ->
+            val count = db.delete("local_library_videos", "library_id=? AND video_id=?",
+                arrayOf(libraryId.toString(), video.storageId))
+            if (count > 0) touchLibrary(db, libraryId)
+            count > 0
+        }
     }
 }
 

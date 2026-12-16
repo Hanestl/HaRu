@@ -49,6 +49,10 @@ internal class PlaybackPauseHandle {
     internal var selectQueueItem: ((Detail, Boolean) -> Unit)? = null
     // A selection can finish before the initial service connection or its next UI frame.
     internal var queueDetail: Detail? = null
+        set(value) {
+            if (field?.video?.id != value?.video?.id) returning = null
+            field = value
+        }
     private var returning: QueueReturn? = null
     fun pause() { current?.pause() }
 
@@ -60,8 +64,12 @@ internal class PlaybackPauseHandle {
 
     fun leaveQueueForCollection() {
         val player = current ?: return
-        returning = QueueReturn(player.currentPosition, player.playWhenReady && player.playbackState != Player.STATE_ENDED)
+        saveQueuePosition(player)
         player.pause()
+    }
+
+    fun saveQueuePosition(player: Player) {
+        returning = QueueReturn(player.currentPosition, player.playWhenReady && player.playbackState != Player.STATE_ENDED)
     }
 
     fun takeQueueReturn(): QueueReturn? = returning.also { returning = null }
@@ -72,10 +80,12 @@ internal fun VideoPlayer(
     detail: Detail, modifier: Modifier = Modifier, collapse: PlayerCollapseState? = null,
     queueRepeat: Boolean? = null, onBack: (() -> Unit)? = null, pauseHandle: PlaybackPauseHandle? = null,
     queueSwitching: Boolean = false,
+    retryQueue: (() -> Unit)? = null,
     onEnded: () -> Unit = {},
 ) {
     val currentRepeat by androidx.compose.runtime.rememberUpdatedState(queueRepeat)
     val currentEnded by androidx.compose.runtime.rememberUpdatedState(onEnded)
+    val canAdvance by rememberUpdatedState(!queueSwitching && retryQueue == null)
     val app = LocalContext.current.applicationContext as HaruApp
     val activity = LocalActivity.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -114,6 +124,10 @@ internal fun VideoPlayer(
                     if (currentRepeat != null) {
                         service.player.addListener(observer)
                         pauseHandle?.selectQueueItem = { item, repeat -> service.selectQueueItem(token, item, repeat) }
+                        // An episode may have ended between the two Activity bindings.
+                        if (canAdvance && service.player.playbackState == Player.STATE_ENDED) {
+                            observer.onPlaybackStateChanged(Player.STATE_ENDED)
+                        }
                     }
                     disconnected = false
                 }
@@ -142,7 +156,10 @@ internal fun VideoPlayer(
                 disposed = true
                 lifecycle.removeObserver(lifecycleObserver)
                 releaseQueue()
-                bound?.detach(token, activity?.isChangingConfigurations == true)
+                val changing = activity?.isChangingConfigurations == true
+                // The separate current-player effect may already have been disposed.
+                if (changing && queueRepeat != null) bound?.let { pauseHandle?.saveQueuePosition(it.player) }
+                bound?.detach(token, changing)
                 if (connected) app.unbindService(connection)
             }
         }
@@ -163,6 +180,17 @@ internal fun VideoPlayer(
             else -> {
                 VideoSurface(service)
                 PlayerControls(service, fullscreen, video.title, onBack) { fullscreen = !fullscreen }
+            }
+        }
+        if (fullscreen && retryQueue != null && !queueSwitching) {
+            Surface(shape = MaterialTheme.shapes.medium) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.queue_load_failed), Modifier.weight(1f, fill = false))
+                    TextButton(retryQueue, Modifier.testTag("queue-fullscreen-retry")) {
+                        Text(stringResource(R.string.haru_retry))
+                    }
+                }
             }
         }
         if (!available || disconnected || service == null) {

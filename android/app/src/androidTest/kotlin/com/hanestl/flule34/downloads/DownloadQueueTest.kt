@@ -2,6 +2,7 @@ package com.hanestl.flule34.downloads
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.hanestl.flule34.HaruApp
 import com.hanestl.flule34.Site
@@ -81,6 +82,44 @@ class DownloadQueueTest {
                     release.complete(Unit)
                     withContext(NonCancellable) {
                         caller.cancelAndJoin()
+                        app.findDownload(id)?.let { app.removeDownloads(listOf(it), DeleteMode.RECORDS) }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun pauseSurvivesRestoreWhileTransferStillHoldsFileLock() = runBlocking(Dispatchers.IO) {
+        check(app.packageName.endsWith(".nativedebug"))
+        app.ready.first { it }
+        val video = Video(Site.R34, UUID.randomUUID().toString(), "Pause", "https://example.invalid/")
+        val id = video.recordId("720p")
+        suspend fun current() = checkNotNull(app.findDownload(id))
+        withTimeout(30_000) {
+            occupySlots(app.parallelism) {
+                try {
+                    assertTrue(app.enqueue(video, "720p"))
+                    val initial = current()
+                    val work = unfinished(initial).single()
+                    assertTrue(app.updateProgress(initial, 2, 9))
+                    val pausing = downloadFiles.withLock(id) {
+                        val action = launch { app.pause(initial) }
+                        manager.getWorkInfoByIdFlow(work.id).first { it?.state == WorkInfo.State.CANCELLED }
+                        // At this boundary a crash loses all remaining pause work, including the byte recount.
+                        val paused = current()
+                        assertEquals("paused", paused.state)
+                        assertNotEquals(initial.task, paused.task)
+                        assertFalse(app.updateProgress(initial, 4, 9))
+                        restoreDownloads(app)
+                        assertTrue(unfinished(initial).isEmpty())
+                        assertTrue(unfinished(paused).isEmpty())
+                        app.partial(initial).writeBytes(byteArrayOf(1, 2, 3))
+                        action
+                    }
+                    pausing.join()
+                    assertEquals(3L, current().bytes)
+                } finally {
+                    withContext(NonCancellable) {
                         app.findDownload(id)?.let { app.removeDownloads(listOf(it), DeleteMode.RECORDS) }
                     }
                 }

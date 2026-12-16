@@ -249,10 +249,11 @@ private fun ShelfResults(
     var editor by remember { mutableStateOf<Pair<CollectionItem?, PlaylistForm>?>(null) }
     var deletion by remember { mutableStateOf<CollectionItem?>(null) }
     var removal by remember { mutableStateOf<Video?>(null) }
-    var startAt by remember { mutableStateOf<Video?>(null) }
     val playlists = shelf == Shelf.PLAYLISTS
     val insidePlaylist = playlists && child != null
     val queuePlayback = insidePlaylist && api.site == Site.R34
+    val queue = if (queuePlayback) rememberPlaylistQueue() else null
+    val session = queue?.session
     val searchHint = when {
         queuePlayback -> R.string.libscope_rule_playlist_search
         insidePlaylist -> R.string.playlist_search
@@ -290,10 +291,10 @@ private fun ShelfResults(
             if (pages.needsSubscriptionRefill) pages.refillSubscriptions() else pages.refillVideos()
         }
     }
-    LaunchedEffect(active, queuePlayback, localFilter.active, number, tasks.busy, tasks.error, startAt, refill) {
+    LaunchedEffect(active, queuePlayback, localFilter.active, number, tasks.busy, tasks.error, session, refill) {
         if (!active || !queuePlayback || refill) return@LaunchedEffect
         if (!localFilter.active) extraPages = 0
-        if (number > 0 && !tasks.busy && tasks.error == 0 && startAt == null && localFilter.shouldLoadMore(extraPages, end)) {
+        if (number > 0 && !tasks.busy && tasks.error == 0 && session == null && localFilter.shouldLoadMore(extraPages, end)) {
             tasks.launchRead {
                 pages.load(number + 1)
                 extraPages++
@@ -310,11 +311,12 @@ private fun ShelfResults(
                 pendingApply = if (queuePlayback || reload || tasks.busy || pages.needsRefill) null
                     else if (history) selected.historyLocalFilter() else selected
             },
-            play = if (queuePlayback) ({ startAt = videos?.firstOrNull() }) else null)
+            play = if (queue != null) ({ videos?.firstOrNull()?.let(queue::open) }) else null)
     }
-    if (videos != null) startAt?.let { start ->
-        PlaylistDialog(videos, start, filter.queueComplete(end), { pages.load(pages.number + 1) },
-            { startAt = null }, title = child?.name.orEmpty(), queuePages = pages.takeUnless { filter.active })
+    if (queue != null && session != null && videos != null && (number > 0 || tasks.error != 0)) {
+        PlaylistDialog(videos, session.current, filter.queueComplete(end), { pages.load(pages.number + 1) },
+            queue::close, title = child?.name.orEmpty(), queuePages = pages.takeUnless { filter.active },
+            session = session)
     }
     val hanimeDirectory = playlists && child == null && api.site == Site.HANIME
     val ruleDirectory = playlists && child == null && api.site == Site.R34
@@ -441,14 +443,14 @@ private fun ShelfResults(
                 val preview = prefs.getBoolean("preview", true)
                 var target by remember { mutableStateOf<Video?>(null) }
                 val openVideo: (Video) -> Unit = { video ->
-                    if (!queuePlayback) onVideo(video) else if (!tasks.busy && !pages.needsRefill) startAt = video
+                    if (queue == null) onVideo(video) else if (!tasks.busy && !pages.needsRefill) queue.open(video)
                 }
                 gridState.SaveableStateProvider("videos") {
                     ShelfVideoGrid(videos, LayoutColumns.VIDEO.read(prefs), hidden, preview, shelf,
                         openVideo, onVideo, { target = it }, queuePlayback = queuePlayback,
                         remove = if (canRemove && !tasks.busy && !pages.needsRefill) ({ removal = it }) else null,
                         onNearEnd = {
-                            if (startAt == null && target == null && removal == null) loadMore()
+                            if (session == null && target == null && removal == null) loadMore()
                         }, footer = footer)
                 }
                 target?.let { video ->

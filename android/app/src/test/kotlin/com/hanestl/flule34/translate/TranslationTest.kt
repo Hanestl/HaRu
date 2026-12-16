@@ -1,15 +1,21 @@
 package com.hanestl.flule34.translate
 
+import android.content.SharedPreferences
 import com.hanestl.flule34.Site
 import com.hanestl.flule34.feed.resolveLocalTag
 import com.hanestl.flule34.network.DiscoveryItem
 import com.hanestl.flule34.network.detailUrl
 import kotlinx.coroutines.*
+import okhttp3.OkHttpClient
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.lang.reflect.Proxy
 
 class TranslationTest {
     private val key = Term(RULE, ZH, "tag", "test tag")
@@ -217,6 +223,78 @@ class TranslationTest {
         assertThrows(IllegalArgumentException::class.java) { CatalogArchive.parse(ByteArray(10 * 1024 * 1024 + 1).inputStream()) }
     }
 
+    private fun preferences(values: MutableMap<String, String>): SharedPreferences {
+        val types = arrayOf(SharedPreferences::class.java, SharedPreferences.Editor::class.java)
+        return Proxy.newProxyInstance(javaClass.classLoader, types) { proxy, method, args ->
+            when (method.name) {
+                "getString" -> values[args[0] as String] ?: args[1]
+                "contains" -> values.containsKey(args[0] as String)
+                "edit" -> proxy
+                "putString" -> proxy.also { values[args[0] as String] = args[1] as String }
+                "remove" -> proxy.also { values.remove(args[0] as String) }
+                "apply" -> null
+                "commit" -> true
+                else -> error(method.name)
+            }
+        } as SharedPreferences
+    }
+
+    @Test fun rejectedCachedOptionFallsBackOnceAndRemembersPlainRequest() = runBlocking {
+        val values = mutableMapOf<String, String>()
+        val p = Provider(protocol = Protocol.openAiResponses, model = "sample")
+        val attempts = mutableListOf<String>()
+        var outage = false
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val buffer = Buffer()
+            checkNotNull(chain.request().body).writeTo(buffer)
+            val effort = JSONObject(buffer.readUtf8()).optJSONObject("reasoning")?.getString("effort").orEmpty()
+            attempts.add(effort)
+            val code = when {
+                outage -> 503
+                attempts.size == 1 || effort.isEmpty() -> 200
+                effort == "none" -> 400
+                else -> 422
+            }
+            val body = if (code == 200) """{"output_text":"译文"}""" else "unsupported reasoning option"
+            Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(code).message("test").body(body.toResponseBody()).build()
+        }.build()
+        val router = Providers(preferences(values), client)
+        suspend fun translate() = router.translate(p, "test", key, "test")
+        assertEquals("译文", translate())
+        assertEquals("none", values[p.profile])
+        outage = true
+        assertTrue(runCatching { translate() }.exceptionOrNull() is IllegalStateException)
+        assertEquals("none", values[p.profile])
+        outage = false
+        assertEquals("译文", translate())
+        assertEquals("", values[p.profile])
+        assertEquals("译文", translate())
+        assertEquals(listOf("none", "none", "none", "low", "", ""), attempts)
+    }
+
+    @Test fun newNamesAreBoundedAndLegacyNamesSurviveLearningAndArchiveRoundTrip() {
+        val valid = Provider(protocol = Protocol.myMemory, name = "名".repeat(500))
+        val values = mutableMapOf<String, String>()
+        val router = Providers(preferences(values))
+        router.save(listOf(valid), valid, "", null)
+        val legacy = valid.copy(name = "名".repeat(499) + "🌐")
+        assertThrows(IllegalArgumentException::class.java) { router.save(listOf(legacy), legacy, "", null) }
+        assertEquals(valid, router.load().single())
+        values["flule34.translation.providers.v1"] = JSONArray().put(legacy.json()).toString()
+        val original = router.load().single()
+        val duplicate = original.duplicate()
+        assertTrue(duplicate.name.length <= 500 && duplicate.name.endsWith(" (2)"))
+        router.save(listOf(original, duplicate), duplicate, "", original)
+        assertEquals(legacy, router.load().first())
+        val rows = listOf(Entry(key, learned = api.copy(provider = original.name), user = user),
+            Entry(key.copy(canonical = "other"), learned = api.copy(provider = valid.name)))
+        val bytes = CatalogArchive.prepare(rows, "1.0").toByteArray()
+        val learned = JSONObject(bytes.decodeToString()).getJSONArray("entries").getJSONObject(0).getJSONObject("learned")
+        assertEquals("名".repeat(499), learned.getString("providerName"))
+        assertEquals(rows, CatalogArchive.parse(bytes.inputStream()))
+    }
+
     @Test fun archiveChecksEncodedBytesAndRowsBeforeWritingAnything() {
         val output = ByteArrayOutputStream()
         val entry = Entry(key, learned = api.copy(value = "字".repeat(8000)))
@@ -228,7 +306,7 @@ class TranslationTest {
             CatalogArchive.write(List(100_001) { entry }, output, "1.0")
         }
         assertThrows(IllegalArgumentException::class.java) {
-            CatalogArchive.write(listOf(Entry(key, learned = api.copy(provider = "x".repeat(501)))), output, "1.0")
+            CatalogArchive.write(listOf(Entry(key, learned = api.copy(providerId = "x".repeat(501)))), output, "1.0")
         }
         assertEquals(0, output.size())
         CatalogArchive.write(listOf(entry), output, "1.0")

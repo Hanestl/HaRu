@@ -102,20 +102,32 @@ internal suspend fun HaruApp.restart(
     }
 }
 
-private suspend fun HaruApp.stop(row: Download) {
-    if (row.active && row.task.startsWith(TASK_PREFIX)) {
+// Retire under the publication lock before cancelling work or waiting for a transfer.
+// A restart at either boundary must see a paused record and reject the old worker.
+private suspend fun HaruApp.retireAndStop(
+    row: Download, onChanged: (String) -> Unit = downloadChanges::changed,
+): String? {
+    val retired = taskId()
+    val changed = downloadPublications.withLock(row.id) {
+        updateDownload(row, activeOnly = true, onChanged = onChanged) {
+            put("task_id", retired); put("state", "paused"); putNull("error_message")
+        }
+    }
+    if (!changed) return null
+    if (row.task.startsWith(TASK_PREFIX)) {
         WorkManager.getInstance(this).cancelUniqueWork(row.task).await()
     }
+    return retired
 }
 
 internal suspend fun HaruApp.pause(row: Download) = withContext(Dispatchers.IO + NonCancellable) {
     downloadActions.withLock(row.id) {
-        stop(row)
+        val retired = retireAndStop(row) ?: return@withLock
         downloadFiles.withLock(row.id) locked@{
             val current = findDownload(row.id) ?: return@locked
-            if (current.task == row.task && current.active) updateDownload(current) {
-                put("task_id", taskId()); put("state", "paused"); put("bytes_downloaded", partial(current).length())
-            }
+            if (current.task != retired || current.state != "paused") return@locked
+            val bytes = partial(current).length()
+            if (bytes != current.bytes) updateDownload(current) { put("bytes_downloaded", bytes) }
         }
     }
     DownloadDestinations.prune(this@pause)
@@ -138,21 +150,9 @@ private suspend fun HaruApp.removeRows(rows: List<Download>, mode: DeleteMode): 
             if (mode == DeleteMode.INVALID && !row.complete) continue
             try {
                 downloadActions.withLock(row.id) {
-                    // Retire the generation before cancelling work or touching storage. If either
-                    // fails (or the process dies), restore must not enqueue a task the user tried to remove.
-                    var token = row.task
-                    if (mode != DeleteMode.INVALID && row.active && row.task.startsWith(TASK_PREFIX)) {
-                        val retired = taskId()
-                        val changed = downloadPublications.withLock(row.id) {
-                            updateDownload(row, activeOnly = true, onChanged = onChanged) {
-                                put("task_id", retired); put("state", "paused"); putNull("error_message")
-                            }
-                        }
-                        if (changed) {
-                            token = retired
-                            stop(row)
-                        }
-                    }
+                    val token = if (mode != DeleteMode.INVALID && row.active && row.task.startsWith(TASK_PREFIX)) {
+                        retireAndStop(row, onChanged) ?: row.task
+                    } else row.task
                     downloadFiles.withLock(row.id) locked@{
                         val current = findDownload(row.id) ?: return@locked
                         if (current.task != token || current.active && current.task.startsWith(TASK_PREFIX)) return@locked

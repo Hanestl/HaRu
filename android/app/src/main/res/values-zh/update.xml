@@ -1,3 +1,5 @@
 <resources>
     <string name="haru_hide_update">收起</string>
+    <string name="haru_updating_version">正在更新至 HaRu %1$s…</string>
+    <string name="haru_install_failed_version">更新至 HaRu %1$s 失败</string>
 </resources>

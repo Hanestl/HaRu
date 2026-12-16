@@ -530,6 +530,7 @@ class LocalStoreTest {
     }
 
     @Test fun removingVideoTouchesOnlyChangedLibraryAndRollsBackIfTouchFails() = isolated { store ->
+        store.seedIfNeeded()
         val older = store.createLibrary("Older")
         val newer = store.createLibrary("Newer")
         store.addToLibrary(older, video)
@@ -538,7 +539,9 @@ class LocalStoreTest {
             db.execSQL("UPDATE local_libraries SET updated_at=2 WHERE id=?", arrayOf(newer))
         }
         suspend fun order() = store.libraries().map { it.id }.filter { it == older || it == newer }
+        val revision = store.libraryRevision.value
         store.removeFromLibrary(older, other)
+        assertEquals(revision, store.libraryRevision.value)
         assertEquals(listOf(newer, older), order())
         store.withDb { db ->
             db.execSQL("CREATE TRIGGER reject_touch BEFORE UPDATE OF updated_at ON local_libraries " +
@@ -546,8 +549,10 @@ class LocalStoreTest {
         }
         assertTrue(runCatching { store.removeFromLibrary(older, video) }.isFailure)
         assertTrue(older in store.libraryIds(video))
+        assertEquals(revision, store.libraryRevision.value)
         store.withDb { it.execSQL("DROP TRIGGER reject_touch") }
         store.removeFromLibrary(older, video)
+        assertEquals(revision + 1, store.libraryRevision.value)
         assertFalse(older in store.libraryIds(video))
         assertEquals(listOf(older, newer), order())
     }

@@ -378,7 +378,7 @@ internal fun DeleteDialog(request: DownloadRemoval, close: () -> Unit, confirm: 
     if (!request.bulk) {
         val row = request.rows.single()
         val invalid = row.complete && (row.path.isBlank() || request.file == DownloadFileStatus.INVALID)
-        val allowFile = row.complete && row.path.isNotBlank() && request.file == DownloadFileStatus.VALID
+        val allowFile = request.file == DownloadFileStatus.VALID && row.canDeleteFile(row)
         val message = when {
             invalid -> R.string.downloads_invalid_hint
             row.complete && !allowFile -> R.string.downloads_unverified_hint

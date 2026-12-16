@@ -1,3 +1,5 @@
 <resources>
     <string name="haru_hide_update">閉じる</string>
+    <string name="haru_updating_version">HaRu %1$s に更新中…</string>
+    <string name="haru_install_failed_version">HaRu %1$s への更新に失敗しました</string>
 </resources>

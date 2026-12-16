@@ -47,6 +47,7 @@
     <string name="translate_copy">복제</string>
     <string name="translate_delete">서비스 삭제</string>
     <string name="translate_name">이름</string>
+    <string name="translate_name_limit">서비스 이름은 %1$d자 이내로 입력하세요.</string>
     <string name="translate_endpoint">기본 URL (HTTPS)</string>
     <string name="translate_keep_key">비워 두면 저장된 키를 유지합니다.</string>
     <string name="translate_email">이메일(선택)</string>

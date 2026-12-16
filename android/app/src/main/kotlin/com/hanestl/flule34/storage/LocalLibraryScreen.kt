@@ -59,6 +59,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun LocalLibraryScreen(
     onVideo: (Video) -> Unit, opened: Long?, selectLibrary: (Long?) -> Unit,
+    store: LocalStore = app().store,
     loadLibraries: suspend LocalStore.() -> List<LocalLibrary> = { libraries() },
     loadVideos: (suspend LocalStore.(Long) -> List<Video>)? = null,
 ) {
@@ -66,13 +67,13 @@ internal fun LocalLibraryScreen(
     val resourcesForImport = androidx.compose.ui.platform.LocalResources.current
     val context = LocalContext.current
     val app = context.applicationContext as HaruApp
-    val store = app.store
+    val libraryRevision by store.libraryRevision.collectAsState()
     val scope = rememberCoroutineScope()
     var historyTab by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var order by rememberSaveable { mutableStateOf(LibraryOrder.MODIFIED) }
     var libraries by remember { mutableStateOf(emptyList<LocalLibrary>()) }
-    var loading by remember { mutableStateOf(true) }
+    var loading by remember(libraryRevision) { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(false) }
@@ -87,7 +88,7 @@ internal fun LocalLibraryScreen(
         scope.launch {
             try {
                 block()
-                refresh++
+                if (historyTab) refresh++
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -112,7 +113,7 @@ internal fun LocalLibraryScreen(
         }
     }
     BackHandler(opened != null || historyTab) { selectLibrary(null); historyTab = false }
-    LaunchedEffect(opened, historyTab, refresh) {
+    LaunchedEffect(opened, historyTab, refresh, libraryRevision) {
         loading = true
         failed = false
         try {
@@ -230,7 +231,9 @@ internal fun LocalLibraryScreen(
                         if (loading) CircularProgressIndicator() else Retry { refresh++ }
                     }
                 } else if (selected != null) {
-                    val source = remember(selected.id, refresh, filter.active) { LocalVideoSource(store, selected.id, loadVideos) }
+                    val source = remember(selected.id, refresh, libraryRevision, filter.active) {
+                        LocalVideoSource(store, selected.id, loadVideos)
+                    }
                     val pages = remember(source, filter) { LocalPages<Video>() }
                     val empty = if (selected.count == 0) R.string.storage_library_empty else R.string.storage_library_no_match
                     pages.Content({ gridState.firstVisibleItemIndex }, empty, { it.storageId },
@@ -250,7 +253,6 @@ internal fun LocalLibraryScreen(
     edit?.let { library ->
         NameDialog(library.name, { edit = null }) { name ->
             if (library.id == 0L) store.createLibrary(name) else store.renameLibrary(library.id, name)
-            refresh++
         }
     }
     if (clearing || deleting != null) {
@@ -532,8 +534,7 @@ internal fun NameDialog(original: String, dismiss: () -> Unit, hint: Int? = null
 }
 
 @Composable
-fun LibraryPicker(video: Video, onDismiss: () -> Unit) {
-    val store = app().store
+fun LibraryPicker(video: Video, store: LocalStore = app().store, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val resources = androidx.compose.ui.platform.LocalResources.current
     fun notify(name: String, removed: Boolean) {

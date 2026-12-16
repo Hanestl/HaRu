@@ -1,3 +1,5 @@
 <resources>
     <string name="haru_hide_update">Hide</string>
+    <string name="haru_updating_version">Updating HaRu %1$s…</string>
+    <string name="haru_install_failed_version">HaRu %1$s update failed</string>
 </resources>

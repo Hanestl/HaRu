@@ -142,13 +142,13 @@ internal suspend fun Listing.loadFeedResult(
         Result.success(fetch(site, text, 1, params))
     } catch (e: java.io.IOException) {
         currentCoroutineContext().ensureActive()
-        if (e is VerificationRequired || e is HttpFailure || e is javax.net.ssl.SSLException) throw e
+        if (e is VerificationRequired || e is javax.net.ssl.SSLException) throw e
         Result.failure(e)
     }
 
     val direct = search(query)
-    // Optional title matches must not turn an unrecognized main page into a successful refresh.
-    (direct.exceptionOrNull() as? UnrecognizedFeed)?.let { throw it }
+    // A failed original title is optional, but never mask an invalid main response.
+    direct.exceptionOrNull()?.let { if (it is HttpFailure || it is UnrecognizedFeed) throw it }
     val byId = direct.getOrNull()?.videos.orEmpty().associateByTo(linkedMapOf()) { it.identity() }
     // Several translated records can have the same original title. Query each title once.
     val originals = matches.map { it.title }.distinct().filter { it.isNotBlank() && it != query }
@@ -171,8 +171,9 @@ internal suspend fun Listing.loadFeedResult(
         direct.getOrThrow()
         reverse.values.forEach { it.getOrThrow() }
     }
-    // Reverse lookups only supplement page one; later pages always use the direct query.
-    return FeedPage(merged, direct.getOrNull()?.rawIds, direct.exceptionOrNull() as? java.io.IOException)
+    // An empty direct page ends pagination even if reverse lookups supplied visible rows.
+    val rawIds = direct.getOrNull()?.let { if (it.videos.isEmpty()) it.rawIds.orEmpty() else it.rawIds }
+    return FeedPage(merged, rawIds, direct.exceptionOrNull() as? java.io.IOException)
 }
 
 // A seed is a placeholder for page one, never an additional page.

@@ -47,6 +47,7 @@
     <string name="translate_copy">复制</string>
     <string name="translate_delete">删除服务</string>
     <string name="translate_name">名称</string>
+    <string name="translate_name_limit">服务名称不能超过 %1$d 个字符。</string>
     <string name="translate_endpoint">服务地址 (HTTPS)</string>
     <string name="translate_keep_key">留空保留已保存的密钥。</string>
     <string name="translate_email">邮箱（可选）</string>

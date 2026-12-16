@@ -103,6 +103,17 @@ internal class ReplyThreads {
         collapsed.remove(id)
     }
 
+    fun refreshExpanded(rows: List<Comment>, scope: CoroutineScope, fetch: suspend (String?) -> List<Comment>) {
+        retain(rows)
+        // Drop folded reads too: a late result must not repopulate an invalidated cache.
+        for (id in collapsed.keys) {
+            cached.remove(id)
+            reads.remove(id)
+        }
+        collapsed.clear()
+        for (id in cached.keys + reads.keys) reload(id, scope, fetch)
+    }
+
     fun retain(rows: List<Comment>) {
         val ids = rows.mapTo(mutableSetOf()) { it.id }
         cached.keys.retainAll(ids)
@@ -141,12 +152,12 @@ internal fun Comments(api: AccountApi, video: Video, initialRows: List<Comment>?
         input.requestFocus()
         keyboard?.show()
     }
-    suspend fun load() {
+    suspend fun load(refreshReplies: Boolean = false) {
         rows = fetch(null)
         loaded = true
-        replies.retain(rows)
+        if (refreshReplies) replies.refreshExpanded(rows, replyScope, fetch) else replies.retain(rows)
     }
-    val refresh = { tasks.launchRead { load() } }
+    val refresh = { tasks.launchRead { load(refreshReplies = true) } }
     // A cached empty discussion is a hit too. Keep the manual refresh and write queue free.
     val background = rememberTasks()
     LaunchedEffect(initialRows, pendingActions) {

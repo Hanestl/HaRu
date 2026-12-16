@@ -87,6 +87,8 @@ class PlaybackService : MediaSessionService() {
     private var detail: Detail? = null
     private var queueItem = false
     private var load: Job? = null
+    private var awaitingPosition = false
+    private var orphanCleanup: Job? = null
     private val failed = mutableSetOf<String>()
     private var retries = 0
     private var startingPosition = 0L
@@ -173,6 +175,8 @@ class PlaybackService : MediaSessionService() {
 
     internal fun attach(token: Any, item: Detail, isVisible: Boolean, queueRepeat: Boolean? = null,
                         returning: QueueReturn? = null) {
+        orphanCleanup?.cancel()
+        orphanCleanup = null
         owner = token
         visible = isVisible
         if (selected != null && updateDetail(token, item)) {
@@ -192,7 +196,8 @@ class PlaybackService : MediaSessionService() {
         error = streams.isEmpty()
         recovering = false
         selected = chooseStream(streams, quality())
-        val source = selected ?: return
+        awaitingPosition = selected != null
+        if (!awaitingPosition) return
         player.repeatMode = if (queueRepeat ?: prefs.getBoolean("loop", true)) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         player.setPlaybackSpeed(prefs.getFloat("speed", 1f).coerceIn(0.25f, 3f))
         load = scope.launch {
@@ -202,7 +207,9 @@ class PlaybackService : MediaSessionService() {
                 } catch (e: CancellationException) { throw e } catch (_: Exception) { 0L }
             }
             val play = if (queueRepeat != null) returning?.playWhenReady ?: true else prefs.getBoolean("autoplay", false)
-            start(source, position, play)
+            ensureActive()
+            awaitingPosition = false
+            selected?.let { start(it, position, play) }
         }
     }
 
@@ -247,6 +254,11 @@ class PlaybackService : MediaSessionService() {
 
     internal fun switchTo(stream: Stream) {
         if (!error && (stream == selected || stream == selectedQuality)) return
+        // Main serializes quality choices with completion of the initial history read.
+        if (awaitingPosition) {
+            selected = stream
+            return
+        }
         load?.cancel()
         recovering = false
         failed.clear()
@@ -326,9 +338,23 @@ class PlaybackService : MediaSessionService() {
         if (owner !== token) return
         owner = null
         persist()
-        if (changingConfiguration) return
+        if (changingConfiguration) {
+            // A queue can disappear with its account or navigation destination. Do not
+            // leave a foreground session playing indefinitely without a queue listener.
+            if (queueItem) orphanCleanup = scope.launch {
+                delay(10_000)
+                if (owner == null) stopPlayback()
+            }
+            return
+        }
+        stopPlayback()
+    }
+
+    private fun stopPlayback() {
+        awaitingPosition = false
         load?.cancel()
         detail = null
+        selected = null
         player.pause()
         player.stop()
         player.clearMediaItems()

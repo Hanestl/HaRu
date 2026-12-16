@@ -3,6 +3,7 @@ package com.hanestl.flule34.feed
 import com.hanestl.flule34.Site
 import com.hanestl.flule34.Video
 import com.hanestl.flule34.network.FeedPage
+import com.hanestl.flule34.network.HttpFailure
 import com.hanestl.flule34.network.UnrecognizedFeed
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -307,6 +308,43 @@ class FeedModelsTest {
         }
     }
 
+    @Test fun failedOriginalDoesNotDiscardDirectOrOtherTranslatedResults() = runTest {
+        val listing = search.copy(filters = Filters().set("duration_from", "60"))
+        val missing = video.copy(id = "2", title = "Missing")
+        val direct = video.copy(id = "3", title = "Direct")
+        val timeline = Timeline()
+        timeline.loadPage(1) { page ->
+            listing.loadFeedResult(page, { listOf(missing, video) }) { _, text, number, _ ->
+                when (text) {
+                    listing.query -> FeedPage(if (number == 1) listOf(direct) else emptyList())
+                    missing.title -> throw HttpFailure(404)
+                    else -> FeedPage(listOf(video))
+                }
+            }
+        }
+        assertEquals(listOf(video, direct), timeline.videos)
+        assertEquals(0, timeline.failed)
+        assertEquals(3, timeline.next)
+    }
+
+    @Test fun translatedHitAloneDoesNotStartPageTwoWithoutRatingFilters() = runTest {
+        val timeline = Timeline()
+        val pages = mutableListOf<Int>()
+        val fresh = video.copy(views = "42")
+        timeline.loadPage(1) { page ->
+            search.loadFeedResult(page, { listOf(video) }) { _, text, number, _ ->
+                if (text == search.query) {
+                    pages.add(number)
+                    FeedPage(emptyList())
+                } else FeedPage(listOf(fresh))
+            }
+        }
+        assertEquals(listOf(1), pages)
+        assertEquals(listOf(fresh), timeline.videos)
+        assertFalse(timeline.more)
+        assertEquals(0, timeline.failed)
+    }
+
     @Test fun reverseMatchesDoNotAdvanceOrExhaustTheDirectQuery() = runTest {
         val listing = search.copy(filters = Filters().set("minRating", "90"))
         val match = video.copy(rating = 95)
@@ -403,11 +441,20 @@ class FeedModelsTest {
     @Test fun translatedSearchPreservesCancellationVerificationAndUnmatchedErrors() {
         for (failure in listOf(kotlinx.coroutines.CancellationException(),
             com.hanestl.flule34.network.VerificationRequired("https://example.org/"),
-            com.hanestl.flule34.network.HttpFailure(429), javax.net.ssl.SSLException("offline"))) {
+            HttpFailure(429), javax.net.ssl.SSLException("offline"))) {
             val thrown = assertThrows(failure.javaClass) {
                 runBlocking { search.loadFeedPage(1, { listOf(video) }) { _, _, _, _ -> throw failure } }
             }
             assertEquals(failure.message, thrown.message)
+            if (failure !is HttpFailure) {
+                assertThrows(failure.javaClass) {
+                    runBlocking {
+                        search.loadFeedPage(1, { listOf(video) }) { _, text, _, _ ->
+                            if (text == search.query) listOf(video) else throw failure
+                        }
+                    }
+                }
+            }
         }
         assertThrows(java.io.IOException::class.java) {
             runBlocking { search.loadFeedPage(1, { emptyList() }) { _, _, _, _ -> throw java.io.IOException() } }
