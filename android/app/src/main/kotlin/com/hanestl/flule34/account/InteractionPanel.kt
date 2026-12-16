@@ -401,20 +401,45 @@ internal fun FollowPicker(
 // Only confirmed writes count. The initial selection may be incomplete, and the user
 // can undo a removal before closing the picker.
 internal class PlaylistMembershipEdits(initial: Set<String>) {
-    var selected by mutableStateOf<Set<String>?>(initial)
-    private val removed = mutableSetOf<String>()
+    private val confirmed = mutableStateMapOf<String, Boolean>()
+    private var refreshed by mutableStateOf<Set<String>?>(initial)
+    private var created = false
+
+    val selected: Set<String>? get() = refreshed?.let { base ->
+        if (confirmed.isEmpty()) base else base.toMutableSet().apply {
+            for ((id, include) in confirmed) if (include) add(id) else remove(id)
+        }
+    }
+
+    fun detailUpdated(playlists: Set<String>) {
+        // After creation only the dedicated post-create read knows about the new list.
+        if (!created) refreshed = playlists
+    }
+
+    fun playlistCreated(hanime: Boolean) {
+        created = true
+        if (hanime) refreshed = null
+    }
+
+    fun reloadAfterCreation(playlists: Set<String>) { refreshed = playlists }
 
     suspend fun change(id: String, include: Boolean, write: suspend () -> Unit) {
-        val current = selected ?: rejected()
+        if (refreshed == null) rejected()
         write()
-        if (include) removed.remove(id) else removed.add(id)
-        selected = if (include) current + id else current - id
+        confirmed[id] = include
     }
 
     fun finish(onRemoved: (String) -> Unit) {
-        removed.forEach(onRemoved)
-        removed.clear()
+        confirmed.filterValues { !it }.keys.forEach(onRemoved)
+        confirmed.clear()
     }
+}
+
+@Composable
+internal fun rememberPlaylistEdits(video: Video, initial: Set<String>): PlaylistMembershipEdits {
+    val edits = remember(video.site, video.id) { PlaylistMembershipEdits(initial) }
+    SideEffect { edits.detailUpdated(initial) }
+    return edits
 }
 
 @Composable
@@ -430,7 +455,7 @@ internal fun CollectionPicker(api: AccountApi, video: Video, shelf: Shelf, state
     }
     val tasks = rememberTasks()
     val pages = rememberShelfPages(tasks) { api.page(shelf, it) }
-    val edits = remember(video.site, video.id) { PlaylistMembershipEdits(state.playlists) }
+    val edits = rememberPlaylistEdits(video, state.playlists)
     fun finish() {
         edits.finish(onPlaylistRemoved)
         close()
@@ -442,10 +467,10 @@ internal fun CollectionPicker(api: AccountApi, video: Video, shelf: Shelf, state
     }, browse = { browse = it }, create = { create = true }, close = ::finish)
     if (create) PlaylistEditor(api, null, PlaylistForm(), video, { create = false }) {
         create = false
-        if (api.site == Site.HANIME) edits.selected = null
+        edits.playlistCreated(api.site == Site.HANIME)
         tasks.launchRead {
             pages.load(1)
-            edits.selected = api.actions(video).playlists
+            edits.reloadAfterCreation(api.actions(video).playlists)
         }
     }
     browse?.let { list -> key(list.id) {

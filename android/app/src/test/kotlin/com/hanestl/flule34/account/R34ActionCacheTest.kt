@@ -64,6 +64,41 @@ class R34ActionCacheTest {
         assertEquals(false, buttons().favorite)
     }
 
+    @Test fun shelfHitAfterGraceRestoresFavoriteWithoutControlButDelayedPageCannot() = runTest {
+        cache.change(owner, id, false, null) {}
+        time = 29_999L
+        val lagging = cache.session(owner)
+        time = 31_000L
+        cache.listed(owner, lagging, listOf(video))
+        assertFalse(read { Actions() }.favorite)
+        cache.listed(owner, cache.session(owner), listOf(video))
+        assertTrue(read { Actions() }.favorite)
+    }
+
+    @Test fun playlistGraceIsPerListAndUsesRequestStart() = runTest {
+        cache.change(owner, id, false, "7") {}
+        time = 29_999L
+        cache.change(owner, id, true, "8") {}
+        val remote = Actions(playlists = setOf("7"))
+        assertEquals(setOf("8"), read { time = 31_000L; remote }.playlists)
+        assertEquals(setOf("7", "8"), read { remote }.playlists)
+        time = 60_000L
+        assertEquals(remote, read { remote })
+    }
+
+    @Test fun delayedReadsCannotOverrideOrConfirmANewerWriteEvenAfterGrace() = runTest {
+        val oldShelf = cache.session(owner)
+        val result = read {
+            cache.change(owner, id, false, null) {}
+            cache.change(owner, id, false, "7") {}
+            time = 31_000L
+            Actions(favorite = true, hasFavoriteControl = true, playlists = setOf("7"))
+        }
+        assertFalse(result.favorite)
+        assertTrue(result.playlists.isEmpty())
+        assertTrue(runCatching { cache.listed(owner, oldShelf, listOf(video)) }.isFailure)
+    }
+
     @Test fun partialHintDoesNotInventPlaylistStateAndRefreshNeverCachesComments() = runTest {
         cache.listed(owner, cache.session(owner), listOf(video))
         assertEquals(R34Buttons(favorite = true), buttons())

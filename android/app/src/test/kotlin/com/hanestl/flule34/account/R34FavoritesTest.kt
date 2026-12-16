@@ -46,7 +46,7 @@ class R34FavoritesTest {
             assertEquals("", fields["album_id"])
         }
         assertTrue(favorites.resolve(user, video.id, Actions()).favorite)
-        assertEquals(before, favorites.session(user))
+        assertEquals(before.stamp, favorites.session(user).stamp)
     }
 
     @Test fun logoutAndAccountChangesDiscardShelfHintsAndLateWrites() = runTest {

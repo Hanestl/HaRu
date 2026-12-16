@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hanestl.flule34.R
 import com.hanestl.flule34.Site
+import com.hanestl.flule34.Video
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Rule
 import org.junit.Test
@@ -20,6 +21,38 @@ class PlaylistMembershipDialogTest {
 
     @Test fun hanimeWaitsForWriteBeforeAllowingDoneOrPreview() = delayedWrite(Site.HANIME, fail = false)
     @Test fun ruleUnlocksAfterFailedRemovalWithoutChangingSelection() = delayedWrite(Site.R34, fail = true)
+
+    @Test fun rulePickerTracksWarmRefresh() = warmRefresh(Site.R34)
+    @Test fun hanimePickerTracksWarmRefresh() = warmRefresh(Site.HANIME)
+
+    private fun warmRefresh(site: Site) {
+        val video = Video(site, "42", "Fixture", "/video/42/")
+        var remote by mutableStateOf(emptySet<String>())
+        val gate = CompletableDeferred<Unit>()
+        val removed = mutableListOf<String>()
+        ui.setContent {
+            MaterialTheme {
+                val tasks = rememberTasks()
+                val pages = rememberShelfPages(tasks) { Page(items = listOf(item)) }
+                val edits = rememberPlaylistEdits(video, remote)
+                PlaylistMembershipDialog(site, tasks, pages, edits.selected, write = { id, include ->
+                    edits.change(id, include) { gate.await() }
+                }, browse = {}, create = {}, close = { edits.finish { removed += it } })
+            }
+        }
+        val checkbox = ui.onNode(isToggleable())
+        checkbox.assertIsOff()
+        ui.runOnIdle { remote = setOf(item.id) }
+        checkbox.assertIsOn().performClick()
+        ui.runOnIdle { remote = setOf(item.id, "8") }
+        checkbox.assertIsNotEnabled()
+        ui.runOnIdle { gate.complete(Unit) }
+        checkbox.assertIsEnabled().assertIsOff()
+        ui.runOnIdle { remote = setOf(item.id, "9") }
+        checkbox.assertIsOff()
+        done.performClick()
+        ui.runOnIdle { check(removed == listOf(item.id)) }
+    }
 
     private fun delayedWrite(site: Site, fail: Boolean) {
         val gate = CompletableDeferred<Unit>()
