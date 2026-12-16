@@ -4095,6 +4095,13 @@ class NativeUiTest {
         }
         fun control(id: Int) = ui.onNodeWithContentDescription(app.getString(id))
         fun label(id: Int) = ui.onNodeWithText(app.getString(id))
+        fun choose(id: Int, value: String) {
+            control(id).performScrollTo().assertIsDisplayed().performClick()
+            val option = hasText(value) and hasAnyAncestor(isPopup())
+            awaitNode(option)
+            ui.onNode(option).performScrollTo().assertIsDisplayed().performClick()
+            ui.waitUntil(5000) { ui.onAllNodes(isPopup()).fetchSemanticsNodes().isEmpty() }
+        }
         val title = app.getString(R.string.feed_han_filter)
         awaitNode(hasText(title))
         label(R.string.feed_clear_all).performClick()
@@ -4104,17 +4111,13 @@ class NativeUiTest {
         ui.runOnIdle { check(applied == null); visible.value = true }
         awaitNode(hasText(title))
         ui.onNodeWithText(app.getString(R.string.feed_month_format, 4)).assertExists()
-        control(R.string.feed_date).performScrollTo().performClick()
-        ui.onNodeWithText("过去1周").performClick()
-        control(R.string.feed_date).performClick()
-        ui.onNodeWithText(app.getString(R.string.feed_month) + "…").performScrollTo().performClick()
+        choose(R.string.feed_date, "过去1周")
+        control(R.string.feed_month_label).assertDoesNotExist()
+        choose(R.string.feed_date, app.getString(R.string.feed_month) + "…")
         ui.onNodeWithText(app.getString(R.string.feed_year_format, 2021)).assertExists()
-        control(R.string.feed_month_label).performScrollTo().performClick()
-        ui.onNodeWithText(app.getString(R.string.feed_month_format, 6)).performScrollTo().performClick()
-        control(R.string.feed_sort).performScrollTo().performClick()
-        ui.onNodeWithText("最新上传").performClick()
-        control(R.string.feed_category).performScrollTo().performClick()
-        ui.onNodeWithText("2D动画").performScrollTo().performClick()
+        choose(R.string.feed_month_label, app.getString(R.string.feed_month_format, 6))
+        choose(R.string.feed_sort, "最新上传")
+        choose(R.string.feed_category, "2D动画")
         label(R.string.feed_category).performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("5分钟以上").assertIsSelected()
         val apply = ui.onNodeWithText(app.getString(R.string.feed_apply_count, 4))

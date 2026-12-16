@@ -204,37 +204,39 @@ class QueuePlaybackTest {
         ui.runOnIdle { assertEquals(listOf(videos[0], videos[1], videos[1]), loads) }
     }
 
+    // A fast database read can finish before the coroutine actually suspends.
+    // Hold the history lock without writing until the commands have been issued.
+    private fun <T> duringHistoryRead(app: HaruApp, video: Video, block: () -> T): T = runBlocking {
+        val locked = CompletableDeferred<Unit>()
+        val release = java.util.concurrent.CountDownLatch(1)
+        launch(Dispatchers.IO) {
+            app.store.record(video, 0, 60_000) {
+                locked.complete(Unit)
+                check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                false
+            }
+        }
+        try {
+            withTimeout(10_000) { locked.await() }
+            ui.runOnUiThread { block() }
+        } finally {
+            release.countDown()
+        }
+    }
+
     @Test fun qualityDuringInitialReadKeepsResumeAndAutoplay() = withQueue(history = true) { service, videos, _ ->
         val app = ui.activity.application as HaruApp
         val video = videos.last()
         runBlocking { app.store.record(video, 23_000, 60_000) }
         val owner = Any()
         try {
-            val chosen = runBlocking {
-                // A fast database read can finish before the coroutine actually suspends.
-                // Hold the history lock without writing until the quality choice is made.
-                val locked = CompletableDeferred<Unit>()
-                val release = java.util.concurrent.CountDownLatch(1)
-                launch(Dispatchers.IO) {
-                    app.store.record(video, 0, 60_000) {
-                        locked.complete(Unit)
-                        check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
-                        false
-                    }
-                }
-                try {
-                    withTimeout(10_000) { locked.await() }
-                    ui.runOnUiThread {
-                        service.player.pause()
-                        app.prefs.edit().putBoolean("autoplay", true).apply()
-                        val options = item(video).streams + Stream(video.url, "360p")
-                        service.attach(owner, Detail(video, options), true)
-                        check(service.player.mediaItemCount == 0)
-                        options.first { it != service.selected }.also(service::switchTo)
-                    }
-                } finally {
-                    release.countDown()
-                }
+            val chosen = duringHistoryRead(app, video) {
+                service.player.pause()
+                app.prefs.edit().putBoolean("autoplay", true).apply()
+                val options = item(video).streams + Stream(video.url, "360p")
+                service.attach(owner, Detail(video, options), true)
+                check(service.player.mediaItemCount == 0)
+                options.first { it != service.selected }.also(service::switchTo)
             }
             runBlocking {
                 withContext(Dispatchers.Main) {
@@ -396,10 +398,9 @@ class QueuePlaybackTest {
             for (autoplay in listOf(false, true)) {
                 val video = if (autoplay) videos.last() else videos.first()
                 runBlocking { app.store.record(video, 23_000, 60_000) }
-                ui.runOnUiThread {
+                duringHistoryRead(app, video) {
                     app.prefs.edit().putBoolean("autoplay", autoplay).apply()
                     service.attach(owner, item(video), true)
-                    // Main cannot complete the IO read until both commands have been issued.
                     check(service.player.mediaItemCount == 0)
                     service.player.play()
                     if (autoplay) service.player.pause()
