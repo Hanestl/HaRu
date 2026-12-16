@@ -41,7 +41,8 @@ jobs:
         run: pwsh -NoProfile -File tool/test_upgrade_policy.ps1
 
       - name: 安装 Android SDK
-        run: sdkmanager "platforms;android-37.1"
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1"
 
       - name: 验证原生工程
         working-directory: android
