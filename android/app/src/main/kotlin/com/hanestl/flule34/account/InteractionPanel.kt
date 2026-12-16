@@ -133,6 +133,8 @@ internal fun CollectionFollowRow(
 internal fun DetailInteractions(
     detail: Detail, onVideo: (Video) -> Unit,
     localActions: @Composable () -> Unit = {},
+    cached: AccountApi.(Video, String?) -> R34Buttons = AccountApi::cachedButtons,
+    fetch: suspend AccountApi.(Video) -> Actions = AccountApi::actions,
     content: @Composable (actions: @Composable () -> Unit, comments: @Composable (LazyListState) -> Unit,
                           subscription: ArtistSubscription?, marks: CollectionMarks,
                           collectionAction: @Composable (DiscoveryItem, () -> Unit) -> Unit) -> Unit,
@@ -157,7 +159,7 @@ internal fun DetailInteractions(
     val tasks = key(owner) { rememberTasks() }
     // A warm read must not disable buttons or interfere with a pending write.
     val reads = key(owner) { rememberTasks() }
-    var buttons by remember(owner) { mutableStateOf(api.cachedButtons(video, owner)) }
+    var buttons by remember(owner) { mutableStateOf(api.cached(video, owner)) }
     val actions = buttons.actions
     var initialRows by remember(owner) { mutableStateOf<List<Comment>?>(null) }
     var picker by remember(owner) { mutableStateOf<Shelf?>(null) }
@@ -183,7 +185,7 @@ internal fun DetailInteractions(
     fun authenticated() = owner != null && current()
     suspend fun loadActions() {
         if (!current()) return
-        val loaded = api.actions(video)
+        val loaded = api.fetch(video)
         if (!current()) return
         buttons = R34Buttons(loaded)
         // Only seed the discussion once. A later button read must not roll back a manual refresh.
@@ -246,7 +248,8 @@ internal fun DetailInteractions(
             }
         }
         if (pending == null) tasks.Status(video.site, refresh)
-        if (buttons.favorite == null) reads.Status(video.site, refresh)
+        // A shelf hit supplies the favorite button alone, not the playlist or follow actions.
+        if (actions == null) reads.Status(video.site, refresh)
     }, { list ->
         // A malformed embedded discussion still leaves the buttons usable. Fetch it independently on visit.
         Comments(api, video, initialRows, list, pendingActions = reads.takeIf {

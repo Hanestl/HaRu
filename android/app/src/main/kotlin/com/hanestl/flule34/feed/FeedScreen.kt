@@ -338,6 +338,7 @@ internal fun SearchHeader(
     state: FeedState, site: Site, filters: Filters, back: () -> Unit, openFilters: () -> Unit,
     submit: (String) -> Unit, autocomplete: @Composable (String) -> Unit,
 ) {
+    LaunchedEffect(state) { state.restoreSearchOnEntry() }
     val item = state.collection
     val searching = state.search && item == null
     val discovering = state.discovery && item == null

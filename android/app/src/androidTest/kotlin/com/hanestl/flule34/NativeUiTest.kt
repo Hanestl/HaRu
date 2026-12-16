@@ -4190,15 +4190,18 @@ class NativeUiTest {
 
     @Test fun localTitleOpensDetailWithoutSubmittingOrLosingSearchDraft() {
         val state = FeedState().apply { search = true; commitSearch("Previous") }
+        val timeline = state.searchTimeline.apply { next = 4 }
+        val detail = androidx.compose.runtime.mutableStateOf(false)
         val sample = Video(Site.R34, "42", "Original", "${Site.R34.base}/video/42/sample/")
         var opened: Video? = null
         var requests = 0
         ui.setContent {
             OfflineReviewTheme {
+                if (detail.value) return@OfflineReviewTheme
                 Column(Modifier.fillMaxSize()) {
                     com.hanestl.flule34.feed.SearchHeader(state, Site.R34, state.searchFilters, state::back, {}, {}) { draft ->
                         com.hanestl.flule34.feed.SearchAutocomplete(app, state, Site.R34, draft,
-                            { error("Unexpected search") }, {}, { opened = it }, {},
+                            { error("Unexpected search") }, {}, { opened = it; detail.value = true }, {},
                             local = { LocalSuggestions(titles = listOf(TitleSuggestion(sample, "Northern sky"))) },
                             fetch = { requests++; emptyList() })
                     }
@@ -4211,11 +4214,16 @@ class NativeUiTest {
         ui.onNodeWithText(app.getString(R.string.feed_learned_title, sample.title)).assertIsDisplayed()
         captureOfflineReview("learned-title")
         ui.onNodeWithText("Northern sky").performClick()
-        field.assertIsNotFocused()
+        field.assertDoesNotExist()
         ui.onNodeWithText("Northern sky").assertDoesNotExist()
         ui.runOnIdle {
             check(opened == sample && requests == 0 && !state.typing)
             check(state.input == "N" && state.query == "Previous")
+            detail.value = false
+        }
+        field.assertIsNotFocused().assertTextContains("Previous")
+        ui.runOnIdle {
+            check(state.searchTimeline === timeline && timeline.next == 4 && requests == 0)
         }
     }
 

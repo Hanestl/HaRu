@@ -297,6 +297,11 @@ internal class FeedState(private val home: HomeChannels = HomeChannels()) : View
         input = query
     }
 
+    // A title suggestion opens a separate destination without submitting the draft.
+    fun restoreSearchOnEntry() {
+        if (search && collection == null && !typing && hasResults) dismissSearchDraft()
+    }
+
     fun openLocalTag(item: DiscoveryItem) {
         // Local lookup already stopped typing before resolving the tag.
         if (hasResults) dismissSearchDraft()

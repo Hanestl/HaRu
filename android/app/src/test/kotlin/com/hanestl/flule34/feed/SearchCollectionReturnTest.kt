@@ -7,6 +7,34 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SearchCollectionReturnTest {
+    @Test fun returningFromLocalTitlePreservesCommittedResultsAndDoesNotSubmitDraft() {
+        val state = FeedState().apply { search = true; commitSearch("Alpha"); scope = "video" }
+        val timeline = state.searchTimeline.apply { next = 4 }
+        state.input = "Beta"
+        state.restoreSearchOnEntry()
+        assertEquals("Alpha", state.input)
+        assertEquals("video", state.scope)
+        assertSame(timeline, state.searchTimeline)
+        assertEquals(4, timeline.next)
+        assertNull(state.confirmSearchFilters(Filters().set("duration_to", "60")))
+        assertEquals("Alpha", state.query)
+    }
+
+    @Test fun searchEntryKeepsFirstAndActiveDraftsButRestoresFilterOnlyResults() {
+        val state = FeedState().apply { search = true; input = "First" }
+        state.restoreSearchOnEntry()
+        assertEquals("First", state.input)
+        val filters = Filters().set("duration_to", "60")
+        state.applySearchFilters(filters)
+        state.typing = true
+        state.restoreSearchOnEntry()
+        assertEquals("First", state.input)
+        state.typing = false
+        state.restoreSearchOnEntry()
+        assertEquals("", state.input)
+        assertSame(filters, state.searchFilters)
+    }
+
     @Test fun firstBackFromRemoteSuggestionRestoresCommittedSearchAndItsGrid() {
         val state = FeedState().apply {
             search = true

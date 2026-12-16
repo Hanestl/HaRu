@@ -14,6 +14,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.hanestl.flule34.account.Actions
+import com.hanestl.flule34.account.AccountApi
 import com.hanestl.flule34.account.CollectionPicker
 import com.hanestl.flule34.account.LoginDialog
 import com.hanestl.flule34.account.Shelf
@@ -261,6 +262,8 @@ internal fun VideoActions(
     video: Video, onVideo: (Video) -> Unit,
     loadDetail: suspend (HaruApp, Video) -> Detail = { app, item -> app.api.detail(item) },
     signedIn: Boolean = !app().prefs.getString("account_${video.site.name}_id", null).isNullOrBlank(),
+    fetch: suspend AccountApi.(Video) -> Actions = AccountApi::actions,
+    favorite: suspend AccountApi.(Video, Boolean) -> Unit = { item, enabled -> membership(item, enabled) },
     removeFromLibrary: (() -> Unit)? = null,
     removeLabel: Int = R.string.storage_remove_from,
     onPlaylistRemoved: (String) -> Unit = {},
@@ -273,7 +276,7 @@ internal fun VideoActions(
     var panel by remember { mutableStateOf(CardPanel.MENU) }
     var state by remember { mutableStateOf<Actions?>(null) }
     val tasks = rememberTasks()
-    val refresh = { tasks.launchRead { state = api.actions(video) } }
+    val refresh = { tasks.launchRead { state = api.fetch(video) } }
     LaunchedEffect(signedIn) { if (signedIn) refresh() else state = null }
     fun accountAction(change: suspend (Actions) -> Unit) {
         val current = state
@@ -295,8 +298,10 @@ internal fun VideoActions(
         CardPanel.LIBRARY -> LibraryPicker(video, onDismiss = close)
         CardPanel.PLAYLIST -> CollectionPicker(api, video, Shelf.PLAYLISTS, state ?: Actions(),
             onVideo, onPlaylistRemoved = onPlaylistRemoved, close = close)
-        CardPanel.MENU -> ModalBottomSheet(onDismissRequest = close,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        CardPanel.MENU -> ModalBottomSheet(onDismissRequest = { if (!tasks.writing) close() },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = {
+                it != SheetValue.Hidden || !tasks.writing
+            })) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
                 val needsState = signedIn && state == null
                 val retryRead = needsState && tasks.error == R.string.account_failure
@@ -304,7 +309,7 @@ internal fun VideoActions(
                 CardAccountRows(video.site, state, removeLabel, tasks.busy,
                     loading = needsState && tasks.error == 0, retryRead = retryRead, retry = refresh,
                     like = { accountAction { api.rate(video, true, !it.liked) } },
-                    favorite = { accountAction { api.membership(video, !it.favorite) } })
+                    favorite = { accountAction { api.favorite(video, !it.favorite) } })
                 if (!showInline || !needsState || (!retryRead && tasks.error != 0)) tasks.Status(video.site, refresh)
                 val loaded = detail
                 if (loaded != null) {
@@ -315,7 +320,9 @@ internal fun VideoActions(
                     MenuAction(if (failed) R.string.downloads_retry else R.string.downloads_add,
                         if (failed) Icons.Default.Refresh else Icons.Outlined.Download, failed) { attempt++ }
                 }
-                MenuAction(R.string.vdetail_local, Icons.Outlined.LibraryAdd) { panel = CardPanel.LIBRARY }
+                MenuAction(R.string.vdetail_local, Icons.Outlined.LibraryAdd, !tasks.writing) {
+                    if (!tasks.writing) panel = CardPanel.LIBRARY
+                }
                 if (!hanime) MenuAction(R.string.account_lists, Icons.AutoMirrored.Filled.PlaylistAdd, !tasks.busy) {
                     when {
                         !signedIn -> panel = CardPanel.LOGIN
@@ -323,7 +330,8 @@ internal fun VideoActions(
                         else -> panel = CardPanel.PLAYLIST
                     }
                 }
-                MenuAction(R.string.haru_share, Icons.Outlined.Share) {
+                MenuAction(R.string.haru_share, Icons.Outlined.Share, !tasks.writing) {
+                    if (tasks.writing) return@MenuAction
                     close()
                     context.shareVideo(video)
                 }
