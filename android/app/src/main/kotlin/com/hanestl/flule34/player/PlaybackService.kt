@@ -8,7 +8,6 @@ import com.hanestl.flule34.storage.RESUME_MIN_MS
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
-import androidx.core.content.edit
 import androidx.core.net.toUri
 import android.os.Binder
 import android.os.IBinder
@@ -34,33 +33,17 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.hanestl.flule34.Detail
 import com.hanestl.flule34.HaruApp
-import com.hanestl.flule34.commitChanges
 import com.hanestl.flule34.localizedContext
 import com.hanestl.flule34.R
 import com.hanestl.flule34.Stream
 import java.io.File
 import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
-// Serialize final writes across service recreation, including the next resume read.
+// Final writes survive service recreation. LocalStore serializes them with history reads and edits.
 private val historyScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-private val historyLock = Mutex()
 
 internal suspend fun disablePlaybackHistory(prefs: SharedPreferences, store: LocalStore) =
-    withContext(NonCancellable + Dispatchers.IO) {
-        historyLock.withLock {
-            val key = "rememberPlaybackProgress"
-            val enabled = prefs.getBoolean(key, true)
-            try {
-                check(prefs.commitChanges { it.putBoolean(key, false) })
-                store.clearHistory()
-            } catch (e: Exception) {
-                prefs.edit(commit = true) { putBoolean(key, enabled) }
-                throw e
-            }
-        }
-    }
+    withContext(NonCancellable) { store.disableHistory(prefs) }
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -107,6 +90,7 @@ class PlaybackService : MediaSessionService() {
 
     private val listener = object : Player.Listener {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            queueHandle?.onPlayWhenReadyChanged(playWhenReady)
             if (!playWhenReady) persist()
             else if (!canPlay) player.pause()
         }
@@ -171,7 +155,10 @@ class PlaybackService : MediaSessionService() {
 
     // The queue retains one binding across episodes, even while its window is stopped.
     internal fun selectQueueItem(token: Any, item: Detail, repeat: Boolean) {
-        if (owner === token) attach(token, item, visible, repeat, queueHandle = queueHandle)
+        if (owner !== token) return
+        val paused = queueHandle?.pausedDuringSwitch == true
+        attach(token, item, visible, repeat, returning = if (paused) QueueReturn(0L, false) else null,
+            queueHandle = queueHandle)
     }
 
     internal fun attach(token: Any, item: Detail, isVisible: Boolean, queueRepeat: Boolean? = null,
@@ -210,7 +197,7 @@ class PlaybackService : MediaSessionService() {
         load = scope.launch {
             val position = initialPlaybackPosition(queueRepeat, rememberProgress, returning) {
                 try {
-                    historyLock.withLock { if (rememberProgress) app.store.position(item.video) else 0L }
+                    app.store.position(item.video)
                 } catch (e: CancellationException) { throw e } catch (_: Exception) { 0L }
             }
             ensureActive()
@@ -269,6 +256,8 @@ class PlaybackService : MediaSessionService() {
         recovering = false
         failed.clear()
         retries = 0
+        // Once the new source starts preparing, detach cannot read a reliable duration.
+        persist()
         start(stream, position(), player.playWhenReady)
     }
 
@@ -327,10 +316,8 @@ class PlaybackService : MediaSessionService() {
         val store = app.store
         historyScope.launch {
             try {
-                historyLock.withLock {
-                    // The user may have disabled and cleared history while this save was queued.
-                    if (rememberProgress) store.record(video, at, duration)
-                }
+                // Check again under the store lock: history may have been disabled while queued.
+                store.record(video, at, duration) { rememberProgress }
             } catch (e: CancellationException) { throw e } catch (_: Exception) {
                 // A failed history write must not interrupt playback.
             }

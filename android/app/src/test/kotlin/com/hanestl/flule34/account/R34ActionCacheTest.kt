@@ -60,6 +60,31 @@ class R34ActionCacheTest {
         assertEquals(Actions(), read { Actions() })
     }
 
+    @Test fun deletingAPlaylistRetiresItsPendingMembershipAndOlderReads() = runTest {
+        val other = Actions(playlists = setOf("8"))
+        read { other }
+        cache.change(owner, id, true, "7") {}
+        val stale = read {
+            cache.deletePlaylist(owner, "7") {}
+            assertEquals(other, buttons().actions)
+            other.copy(playlists = setOf("7", "8"))
+        }
+        assertEquals(other, stale)
+        repeat(2) { assertEquals(other, read { other }) }
+        cache.change(owner, id, true, "9") {}
+        assertTrue(runCatching { cache.deletePlaylist(owner, "9") { rejected() } }.isFailure)
+        assertEquals(setOf("8", "9"), read { other }.playlists)
+    }
+
+    @Test fun deletingWhileFirstReadLoadsKeepsUnrelatedMemberships() = runTest {
+        val result = read {
+            cache.deletePlaylist(owner, "7") {}
+            Actions(playlists = setOf("7", "8"), favorite = true)
+        }
+        assertEquals(Actions(playlists = setOf("8"), favorite = true), result)
+        assertEquals(result, buttons().actions)
+    }
+
     @Test fun completedNewerReadWinsAndEvictionRejectsOldRead() = runTest {
         val newer = Actions(favorite = true, playlists = setOf("8"))
         assertEquals(newer, read { read { newer }; Actions() })

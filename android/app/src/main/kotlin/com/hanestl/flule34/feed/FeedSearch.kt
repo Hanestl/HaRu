@@ -346,7 +346,10 @@ internal fun SearchAutocomplete(
                         onVideo(video)
                     })
             }
-            SuggestionRows(suggestions, 6, state::open)
+            SuggestionRows(suggestions, 6) { item ->
+                focus.clearFocus()
+                state.open(item)
+            }
             han.forEach { option ->
                 AssistChip(onClick = {
                     if (option.value !in state.searchFilters.values("tags[]")) {

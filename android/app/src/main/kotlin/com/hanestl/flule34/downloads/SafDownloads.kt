@@ -62,15 +62,30 @@ internal suspend fun ContentResolver.matchesSource(uri: Uri, source: File, size:
     }
 }
 
+// Only for a fresh ID verified by newDocument. A provider may choose a different display name.
+private suspend fun HaruApp.removeFreshEmptyDocument(
+    target: Uri, source: File, type: String, expectedName: String? = null,
+): Boolean = runCatching {
+    val (name, size) = metadata(target) ?: return@runCatching false
+    name.isNotBlank() && (expectedName == null || name == expectedName) && size == 0L &&
+        contentResolver.getType(target) == type && contentResolver.matchesSource(target, source, 0) &&
+        metadata(target) == (name to 0L) && DocumentsContract.deleteDocument(contentResolver, target)
+}.getOrDefault(false)
+
 internal suspend fun HaruApp.publishDocument(row: Download, tree: Uri, source: File, size: Long, media: DownloadMedia) {
     val requested = row.video.filename(row.quality, media)
     val target = contentResolver.newDocument(tree, requested, media)
     // Pin the new URI before the first provider read. An unavailable or non-empty ID must
     // stay associated with its row, even if the provider fails before opening the output.
     withContext(NonCancellable) {
-        check(updateDownload(row) {
+        val pinned = updateDownload(row) {
             put("file_path", target.toString()); put("file_name", requested); put("total_bytes", size)
-        })
+        }
+        if (!pinned) {
+            // A pause can retire this task while createDocument is still in the provider.
+            removeFreshEmptyDocument(target, source, media.mime)
+            error("Obsolete task")
+        }
     }
     val (name, initial) = metadata(target) ?: throw IOException("Cannot verify destination")
     val type = contentResolver.getType(target) ?: throw IOException("Unknown document type")
@@ -84,12 +99,9 @@ internal suspend fun HaruApp.publishDocument(row: Download, tree: Uri, source: F
         currentCoroutineContext().ensureActive()
         // Never delete a partial, a renamed item or an ambiguous target after interruption.
         withContext(NonCancellable) {
-            val removed = runCatching {
-                contentResolver.getType(target) == type && metadata(target) == (name to 0L) &&
-                    contentResolver.matchesSource(target, source, 0) &&
-                    DocumentsContract.deleteDocument(contentResolver, target)
-            }.getOrDefault(false)
-            if (removed) updateDownload(row) { putNull("file_path") }
+            if (removeFreshEmptyDocument(target, source, type, name)) {
+                updateDownload(row) { putNull("file_path") }
+            }
         }
         throw error
     }

@@ -87,6 +87,7 @@ internal enum class LoadIssue(val messageId: Int) {
 
 internal fun Exception.loadIssue(): LoadIssue = when (this) {
     is VerificationRequired -> LoadIssue.VERIFY
+    is com.hanestl.flule34.account.AccountError -> if (label == R.string.account_verify) LoadIssue.VERIFY else LoadIssue.GENERIC
     is javax.net.ssl.SSLException -> LoadIssue.SECURE
     is java.net.SocketTimeoutException -> LoadIssue.TIMEOUT
     is java.net.UnknownHostException, is java.net.ConnectException -> LoadIssue.UNREACHABLE

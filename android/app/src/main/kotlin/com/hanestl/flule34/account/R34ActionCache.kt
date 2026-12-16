@@ -91,6 +91,22 @@ internal class R34Favorites(private val capacity: Int = 128) {
         }
     }
 
+    suspend fun deletePlaylist(user: String, playlist: String, write: suspend () -> Unit) {
+        val before = session(user)
+        write()
+        synchronized(this) {
+            if (user != owner || before < sessionStart) requireLogin()
+            // A deleted list can no longer confirm an earlier add. Retire that override
+            // and prevent an in-flight detail response from adding the list back.
+            val deletedAt = ++sequence
+            for (slot in details.values) {
+                slot.playlistWrites[playlist] = false
+                slot.lastWrite = deletedAt
+                slot.actions = slot.actions?.let { it.copy(playlists = it.playlists - playlist) }
+            }
+        }
+    }
+
     suspend fun change(user: String, id: String, add: Boolean, playlist: String?,
                        write: suspend (Map<String, String>) -> Unit) {
         val fields = mutableMapOf("action" to if (add) "add_to_favourites" else "delete_from_favourites",

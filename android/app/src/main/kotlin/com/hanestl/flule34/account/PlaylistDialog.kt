@@ -36,7 +36,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.hanestl.flule34.*
 import com.hanestl.flule34.R
-import com.hanestl.flule34.network.VerificationRequired
+import com.hanestl.flule34.network.LoadIssue
+import com.hanestl.flule34.network.loadIssue
 import com.hanestl.flule34.player.VideoPlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -199,7 +200,7 @@ internal fun PlaylistDialog(
             session.current = item
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             session.failure = session.pending ?: request.copy(index = target)
-            verify = e is VerificationRequired
+            verify = e.loadIssue() == LoadIssue.VERIFY
         } finally {
             if (currentCoroutineContext().isActive) {
                 session.pending = null

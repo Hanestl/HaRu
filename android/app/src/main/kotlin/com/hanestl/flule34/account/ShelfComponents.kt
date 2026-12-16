@@ -162,6 +162,7 @@ internal fun ShelfVideoGrid(
     videos: List<Video>, columns: Int, hidden: Boolean, preview: Boolean, shelf: Shelf,
     open: (Video) -> Unit, onVideo: (Video) -> Unit, showPreview: (Video) -> Unit,
     remove: ((Video) -> Unit)?, queuePlayback: Boolean = false,
+    onPlaylistRemoved: (Video, String) -> Unit = { _, _ -> },
     onNearEnd: () -> Unit = {}, footer: @Composable () -> Unit,
 ) {
     val count = columns.coerceIn(1, 2)
@@ -193,6 +194,7 @@ internal fun ShelfVideoGrid(
             Box(Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
                 FeedTile(video, hidden, preview, open = { open(video) }, showPreview = { showPreview(video) },
                     compact = count == 2, onVideo = onVideo, removeLabel = removeLabel,
+                    onPlaylistRemoved = { id -> onPlaylistRemoved(video, id) },
                     removeFromLibrary = remove?.let { action -> { action(video) } })
             }
         }

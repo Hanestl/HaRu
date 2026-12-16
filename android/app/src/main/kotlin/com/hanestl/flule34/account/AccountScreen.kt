@@ -239,6 +239,12 @@ private fun rememberShelfVideos(source: List<Video>, filter: PlaylistFilter): Li
     return result.value
 }
 
+// Loading a form must not consume a failed directory read: cancelling it does not refresh.
+internal fun Tasks.loadPlaylistForm(isolated: Tasks, load: suspend () -> Unit) {
+    if (busy || isolated.busy) return
+    if (canRetryRead) isolated.launchTask(load) else launchTask(load)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ShelfResults(
@@ -317,8 +323,19 @@ private fun ShelfResults(
     }
     val hanimeDirectory = playlists && child == null && api.site == Site.HANIME
     val ruleDirectory = playlists && child == null && api.site == Site.R34
+    val editTasks = if (hanimeDirectory || ruleDirectory) rememberTasks() else tasks
+    val directoryEnabled = !tasks.busy && !editTasks.busy
+    fun editPlaylist(item: CollectionItem) {
+        tasks.loadPlaylistForm(editTasks) { editor = item to api.editData(item) }
+    }
+    if (editTasks !== tasks && editTasks.error != 0) {
+        LaunchedEffect(editTasks.error) {
+            notify(editTasks.error)
+            editTasks.error = 0
+        }
+    }
     if (ruleDirectory) {
-        FilledTonalButton(onClick = { editor = null to PlaylistForm() }, enabled = !tasks.busy,
+        FilledTonalButton(onClick = { editor = null to PlaylistForm() }, enabled = directoryEnabled,
             modifier = Modifier.fillMaxWidth().padding(12.dp, 10.dp, 12.dp, 2.dp)) {
             Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null)
             Spacer(Modifier.width(8.dp))
@@ -370,7 +387,9 @@ private fun ShelfResults(
     // Keep the artist grid in place during a refresh, including a failed read.
     val keepArtists = hanimeArtists && page.items.isNotEmpty() &&
         (tasks.refreshing || (tasks.error == R.string.account_failure && tasks.canRetryRead))
-    if (!keepArtists && !(tasks.busy && number > 0)) {
+    if (editTasks !== tasks && editTasks.busy) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+    } else if (!keepArtists && !(tasks.busy && number > 0)) {
         tasks.Status(api.site) { tasks.launchRead(pages.pageRead(1, feedFilter)) }
     }
     val footer: @Composable () -> Unit = {
@@ -382,6 +401,7 @@ private fun ShelfResults(
         }
     }
     PullToRefreshBox(isRefreshing = tasks.refreshing, onRefresh = {
+        if (editTasks !== tasks && editTasks.busy) return@PullToRefreshBox
         val refresh = pages.pageRead(1, feedFilter)
         tasks.launchRefresh {
             refresh()
@@ -410,16 +430,16 @@ private fun ShelfResults(
                 TopLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
                     itemsIndexed(page.items, key = { _, item -> item.id }) { index, item ->
                         if (index > 0) Spacer(Modifier.height(8.dp))
-                        DirectoryPlaylistCard(item, !tasks.busy, { open(item) },
-                            { tasks.launchTask { editor = item to api.editData(item) } }, { deletion = item })
+                        DirectoryPlaylistCard(item, directoryEnabled, { open(item) },
+                            { editPlaylist(item) }, { deletion = item })
                     }
                 }
             } else if (ruleDirectory) {
                 if (page.empty && tasks.error == 0) {
                     ShelfMessage(R.string.rule_directory_empty, showIcon = false)
                 } else if (!page.empty) {
-                    RulePlaylistDirectory(page.items, !tasks.busy, open,
-                        edit = { item -> tasks.launchTask { editor = item to api.editData(item) } },
+                    RulePlaylistDirectory(page.items, directoryEnabled, open,
+                        edit = ::editPlaylist,
                         delete = { deletion = it })
                 }
             } else if (page.empty && end && number > 0 && tasks.error == 0) {
@@ -446,6 +466,9 @@ private fun ShelfResults(
                     ShelfVideoGrid(videos, LayoutColumns.VIDEO.read(prefs), hidden, preview, shelf,
                         openVideo, onVideo, { target = it }, queuePlayback = queuePlayback,
                         remove = if (canRemove && !tasks.busy && !pages.needsRefill) ({ removal = it }) else null,
+                        onPlaylistRemoved = { video, id ->
+                            if (queuePlayback && child?.id == id) pages.videoRemoved(video)
+                        },
                         onNearEnd = {
                             if (session == null && target == null && removal == null) loadMore()
                         }, footer = footer)

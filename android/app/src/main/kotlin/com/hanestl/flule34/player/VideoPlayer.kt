@@ -51,14 +51,27 @@ internal class PlaybackPauseHandle {
     internal var quickSkipPending = false
         private set
 
+    // A manual Next starts a new play request even when the outgoing item is paused.
+    // Only a subsequent change of intent during the pending request can override it.
+    private var switchPlayWhenReady: Boolean? = null
+    internal val pausedDuringSwitch get() = switchPlayWhenReady == false
+
+    internal fun onPlayWhenReadyChanged(playWhenReady: Boolean) {
+        if (switchPlayWhenReady != null) switchPlayWhenReady = playWhenReady
+    }
+
     fun beginQueueSwitch() {
+        switchPlayWhenReady = true
         // The old source can keep playing during pagination and detail loading.
         quickSkipPending = current?.let {
             it.playbackState != Player.STATE_ENDED && it.currentPosition < RESUME_MIN_MS
         } == true
     }
 
-    fun endQueueSwitch() { quickSkipPending = false }
+    fun endQueueSwitch() {
+        quickSkipPending = false
+        switchPlayWhenReady = null
+    }
 
     // A selection can finish before the initial service connection or its next UI frame.
     internal var queueDetail: Detail? = null
@@ -71,8 +84,9 @@ internal class PlaybackPauseHandle {
 
     fun replayQueueItem() {
         val player = current ?: return
+        val play = !pausedDuringSwitch
         player.seekTo(0L)
-        player.play()
+        if (play) player.play()
     }
 
     fun leaveQueueForCollection() {

@@ -128,6 +128,7 @@ internal fun FeedTile(
     compact: Boolean = false, onVideo: (Video) -> Unit = { open() },
     removeFromLibrary: (() -> Unit)? = null,
     removeLabel: Int = R.string.storage_remove_from,
+    onPlaylistRemoved: (String) -> Unit = {},
 ) {
     var actions by remember(video) { mutableStateOf(false) }
     val canPreview = preview && !hidden
@@ -188,7 +189,8 @@ internal fun FeedTile(
             }
         }
     }
-    if (actions) VideoActions(video, onVideo, removeFromLibrary = removeFromLibrary, removeLabel = removeLabel) { actions = false }
+    if (actions) VideoActions(video, onVideo, removeFromLibrary = removeFromLibrary, removeLabel = removeLabel,
+        onPlaylistRemoved = onPlaylistRemoved) { actions = false }
 }
 
 internal fun compactCount(raw: String): String {
@@ -261,6 +263,7 @@ internal fun VideoActions(
     signedIn: Boolean = !app().prefs.getString("account_${video.site.name}_id", null).isNullOrBlank(),
     removeFromLibrary: (() -> Unit)? = null,
     removeLabel: Int = R.string.storage_remove_from,
+    onPlaylistRemoved: (String) -> Unit = {},
     close: () -> Unit,
 ) = key(video.site, video.id) {
     val context = LocalContext.current
@@ -291,7 +294,7 @@ internal fun VideoActions(
         CardPanel.LOGIN -> LoginDialog(video.site, close, close)
         CardPanel.LIBRARY -> LibraryPicker(video, onDismiss = close)
         CardPanel.PLAYLIST -> CollectionPicker(api, video, Shelf.PLAYLISTS, state ?: Actions(),
-            { close(); onVideo(it) }, close = close)
+            onVideo, onPlaylistRemoved = onPlaylistRemoved, close = close)
         CardPanel.MENU -> ModalBottomSheet(onDismissRequest = close,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {

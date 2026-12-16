@@ -63,6 +63,31 @@ internal val discussionDraftSaver = androidx.compose.runtime.saveable.listSaver<
     },
 )
 
+// The POST is final even if reloading its counts and flags fails. A read started
+// before the last vote cannot unlock the old row. Tasks serializes user writes.
+internal class TopLevelVotes {
+    private val pending = mutableStateMapOf<String, Unit>()
+    private var revision = 0L
+
+    fun canVote(id: String) = id !in pending
+
+    suspend fun submit(id: String, write: suspend () -> Unit): Boolean {
+        if (!canVote(id)) return false
+        write()
+        revision++
+        pending[id] = Unit
+        return true
+    }
+
+    suspend fun read(fetch: suspend () -> List<Comment>): List<Comment>? {
+        val started = revision
+        val rows = fetch()
+        if (started != revision) return null
+        pending.clear()
+        return rows
+    }
+}
+
 internal class ReplyThreads {
     private val cached = mutableStateMapOf<String, List<Comment>>()
     private val collapsed = mutableStateMapOf<String, Boolean>()
@@ -160,6 +185,7 @@ private fun OwnerComments(api: AccountApi, video: Video, initialRows: List<Comme
     var loaded by remember(initialRows) { mutableStateOf(restored != null) }
     val replyScope = rememberCoroutineScope()
     val replies = remember { ReplyThreads() }
+    val votes = remember { TopLevelVotes() }
     var draft by draftState
     var report by remember { mutableStateOf<Comment?>(null) }
     var login by remember { mutableStateOf(false) }
@@ -176,7 +202,7 @@ private fun OwnerComments(api: AccountApi, video: Video, initialRows: List<Comme
         keyboard?.show()
     }
     suspend fun load(refreshReplies: Boolean = false) {
-        rows = fetch(null)
+        rows = votes.read { fetch(null) } ?: return
         loaded = true
         if (refreshReplies) replies.refreshExpanded(rows, replyScope, fetch) else replies.retain(rows)
     }
@@ -191,8 +217,12 @@ private fun OwnerComments(api: AccountApi, video: Video, initialRows: List<Comme
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) focus.clearFocus() }
     fun vote(comment: Comment, root: Comment?, positive: Boolean) = requireAccount {
         tasks.launchTask {
-            api.vote(video, comment, positive)
-            if (root == null) load() else replies.reload(root.id, replyScope, fetch)
+            if (root == null) {
+                if (votes.submit(comment.id) { api.vote(video, comment, positive) }) load()
+            } else {
+                api.vote(video, comment, positive)
+                replies.reload(root.id, replyScope, fetch)
+            }
         }
     }
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -232,6 +262,7 @@ private fun OwnerComments(api: AccountApi, video: Video, initialRows: List<Comme
                             val expanded = children != null || read != null
                             CommentBody(row, api.site, !tasks.busy, { startReply(CommentReply(row)) },
                                 { requireAccount { report = row } }, { vote(row, null, it) },
+                                canVote = votes.canVote(row.id),
                                 expanded = expanded, toggle = { replies.toggle(row.id, replyScope, fetch) })
                             if (read != null) Column(Modifier.padding(start = 42.dp)) {
                                 read.Status(api.site) { read.retryOr(refresh) }
@@ -336,7 +367,8 @@ internal fun CommentDraftField(draft: String, update: (String) -> Unit, replying
 
 @Composable
 private fun CommentBody(comment: Comment, site: Site, enabled: Boolean, reply: () -> Unit,
-                        report: () -> Unit, vote: (Boolean) -> Unit, expanded: Boolean = false, toggle: (() -> Unit)? = null) {
+                        report: () -> Unit, vote: (Boolean) -> Unit, canVote: Boolean = true,
+                        expanded: Boolean = false, toggle: (() -> Unit)? = null) {
     val actions = site == Site.HANIME && comment.id.isNotBlank()
     Row(Modifier.fillMaxWidth().padding(bottom = if (toggle == null) 8.dp else 0.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -354,11 +386,11 @@ private fun CommentBody(comment: Comment, site: Site, enabled: Boolean, reply: (
             Text(comment.text, style = MaterialTheme.typography.bodyMedium)
             if (actions) Spacer(Modifier.height(2.dp))
             if (actions) Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                IconToggleButton(comment.liked, { vote(true) }, enabled = enabled) {
+                IconToggleButton(comment.liked, { vote(true) }, enabled = enabled && canVote) {
                     Icon(if (comment.liked) Icons.Default.ThumbUp else Icons.Outlined.ThumbUp, stringResource(R.string.account_like), Modifier.size(18.dp))
                 }
                 if (comment.likes > 0) Text(comment.likes.toString())
-                IconToggleButton(comment.disliked, { vote(false) }, enabled = enabled) {
+                IconToggleButton(comment.disliked, { vote(false) }, enabled = enabled && canVote) {
                     Icon(if (comment.disliked) Icons.Default.ThumbDown else Icons.Outlined.ThumbDown, stringResource(R.string.account_dislike), Modifier.size(18.dp))
                 }
                 TextButton(onClick = reply, enabled = enabled) { Text(stringResource(R.string.account_reply)) }

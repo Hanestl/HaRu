@@ -39,13 +39,16 @@ import com.hanestl.flule34.downloads.deleteDownload
 import com.hanestl.flule34.downloads.findDownload
 import com.hanestl.flule34.downloads.insertDownload
 import com.hanestl.flule34.downloads.updateDownload
+import com.hanestl.flule34.storage.LocalStore
 import java.io.File
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -160,6 +163,98 @@ class QueuePlaybackTest {
             }
         } finally {
             ui.runOnUiThread { service.detach(owner, false) }
+        }
+    }
+
+    @Test fun pauseDuringPendingQueueSwitchWinsOverAutoplay() {
+        val release = CompletableDeferred<Unit>()
+        withQueue(nextDetail = release) { service, videos, loads ->
+            ui.onNodeWithContentDescription(ui.activity.getString(R.string.queue_next)).performScrollTo().performClick()
+            ui.waitUntil(10_000) { ui.runOnUiThread { videos[1] in loads } }
+            ui.runOnUiThread {
+                check(service.player.playWhenReady)
+                service.player.pause()
+                release.complete(Unit)
+            }
+            runBlocking {
+                withContext(Dispatchers.Main) {
+                    val path = File(java.net.URI(videos[1].url)).path
+                    withTimeout(10_000) {
+                        while (service.selected?.url != path || service.player.playbackState != Player.STATE_READY) delay(40)
+                    }
+                    check(!service.player.playWhenReady)
+                }
+            }
+        }
+    }
+
+    @Test fun pausedSeekSurvivesExitDuringQualityPreparation() = withPlayback(history = true) { service, videos, _ ->
+        val owner = Any()
+        val video = videos.first()
+        try {
+            ui.runOnUiThread { service.attach(owner, item(video), true) }
+            runBlocking {
+                withContext(Dispatchers.Main) {
+                    withTimeout(10_000) { while (service.player.playbackState != Player.STATE_READY) delay(40) }
+                    check(!service.player.playWhenReady)
+                    service.player.seekTo(17_500)
+                    service.switchTo(Stream(video.url, "360p"))
+                    check(service.player.playbackState != Player.STATE_READY)
+                    // Exit in the same Main callback, before the replacement source can become ready.
+                    service.detach(owner, false)
+                    service.attach(owner, item(video), true)
+                    withTimeout(10_000) { while (service.player.playbackState != Player.STATE_READY) delay(40) }
+                    assertEquals(17_500.0, service.player.currentPosition.toDouble(), 500.0)
+                }
+            }
+        } finally {
+            ui.runOnUiThread { service.detach(owner, false) }
+        }
+    }
+
+    @Test fun historyReadWaitsForFinalSeekBehindPauseSave() = withPlayback(history = true) { service, videos, _ ->
+        val app = ui.activity.application as HaruApp
+        val video = videos.first()
+        val owner = Any()
+        try {
+            ui.runOnUiThread { service.attach(owner, item(video), true, queueRepeat = false) }
+            service.awaitPlaying(video)
+            runBlocking {
+                withContext(Dispatchers.Main) {
+                    // The pause save cannot return to Main until this callback suspends.
+                    service.player.seekTo(9_000)
+                    service.player.pause()
+                    service.player.seekTo(17_500)
+                    service.detach(owner, false)
+                    val row = app.store.history().single { it.video.id == video.id }
+                    assertEquals(17_500L, row.positionMs)
+                }
+            }
+        } finally {
+            ui.runOnUiThread { service.detach(owner, false) }
+        }
+    }
+
+    @Test fun historyRemovalAndClearWaitForQueuedSaves() {
+        val app = ui.activity.application
+        val file = File.createTempFile("queue-history-", ".sqlite", app.cacheDir)
+        val video = Video(Site.R34, "17", "Item", "https://example.org/video/17/item/")
+        try {
+            LocalStore(app, file.absolutePath).use { store ->
+                runBlocking {
+                    for (clear in listOf(false, true)) {
+                        // Neither save can return to this dispatcher until we suspend.
+                        val first = launch(start = CoroutineStart.UNDISPATCHED) { store.record(video, 9_000, 60_000) }
+                        val last = launch(start = CoroutineStart.UNDISPATCHED) { store.record(video, 17_500, 60_000) }
+                        if (clear) store.clearHistory() else store.removeHistory(video)
+                        first.join()
+                        last.join()
+                        assertEquals(0L, store.position(video))
+                    }
+                }
+            }
+        } finally {
+            android.database.sqlite.SQLiteDatabase.deleteDatabase(file)
         }
     }
 

@@ -398,10 +398,29 @@ internal fun FollowPicker(
         })
 }
 
+// Only confirmed writes count. The initial selection may be incomplete, and the user
+// can undo a removal before closing the picker.
+internal class PlaylistMembershipEdits(initial: Set<String>) {
+    var selected by mutableStateOf<Set<String>?>(initial)
+    private val removed = mutableSetOf<String>()
+
+    suspend fun change(id: String, include: Boolean, write: suspend () -> Unit) {
+        val current = selected ?: rejected()
+        write()
+        if (include) removed.remove(id) else removed.add(id)
+        selected = if (include) current + id else current - id
+    }
+
+    fun finish(onRemoved: (String) -> Unit) {
+        removed.forEach(onRemoved)
+        removed.clear()
+    }
+}
+
 @Composable
 internal fun CollectionPicker(api: AccountApi, video: Video, shelf: Shelf, state: Actions,
                              onVideo: (Video) -> Unit, onFollowChanged: (String, Boolean) -> Unit = { _, _ -> },
-                             close: () -> Unit) {
+                             onPlaylistRemoved: (String) -> Unit = {}, close: () -> Unit) {
     if (shelf == Shelf.FOLLOWING) {
         FollowPicker(state.targets, load = { api.page(shelf, it).items }, write = { target, enable ->
             api.follow(video, target, enable)
@@ -411,20 +430,22 @@ internal fun CollectionPicker(api: AccountApi, video: Video, shelf: Shelf, state
     }
     val tasks = rememberTasks()
     val pages = rememberShelfPages(tasks) { api.page(shelf, it) }
-    var selected by remember { mutableStateOf<Set<String>?>(state.playlists) }
+    val edits = remember(video.site, video.id) { PlaylistMembershipEdits(state.playlists) }
+    fun finish() {
+        edits.finish(onPlaylistRemoved)
+        close()
+    }
     var create by remember { mutableStateOf(false) }
     var browse by remember { mutableStateOf<CollectionItem?>(null) }
-    PlaylistMembershipDialog(api.site, tasks, pages, selected, write = { id, include ->
-        val current = selected ?: rejected()
-        api.membership(video, include, id)
-        selected = if (include) current + id else current - id
-    }, browse = { browse = it }, create = { create = true }, close = close)
+    PlaylistMembershipDialog(api.site, tasks, pages, edits.selected, write = { id, include ->
+        edits.change(id, include) { api.membership(video, include, id) }
+    }, browse = { browse = it }, create = { create = true }, close = ::finish)
     if (create) PlaylistEditor(api, null, PlaylistForm(), video, { create = false }) {
         create = false
-        if (api.site == Site.HANIME) selected = null
+        if (api.site == Site.HANIME) edits.selected = null
         tasks.launchRead {
             pages.load(1)
-            selected = api.actions(video).playlists
+            edits.selected = api.actions(video).playlists
         }
     }
     browse?.let { list -> key(list.id) {
@@ -437,7 +458,7 @@ internal fun CollectionPicker(api: AccountApi, video: Video, shelf: Shelf, state
                 if (previewPages.end && videos.isEmpty()) Text(stringResource(R.string.account_empty))
                 LazyColumn(Modifier.heightIn(max = 400.dp)) {
                     items(videos, key = { it.id }) { entry ->
-                        VideoRow(entry, { if (!tasks.writing) { close(); onVideo(it) } })
+                        VideoRow(entry, { if (!tasks.writing) { finish(); onVideo(it) } })
                     }
                     if (!previewPages.end && previewPages.number > 0 && preview.error == 0) item {
                         TextButton({ preview.launchRead { previewPages.load(previewPages.number + 1) } }, enabled = !preview.busy) {

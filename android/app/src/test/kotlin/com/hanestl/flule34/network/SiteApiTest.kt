@@ -26,6 +26,10 @@ class SiteApiTest {
         assertEquals(LoadIssue.UNREACHABLE, java.net.ConnectException().loadIssue())
         assertEquals(LoadIssue.VERIFY, VerificationRequired("https://example.invalid").loadIssue())
         assertEquals(LoadIssue.GENERIC, HttpFailure(503).loadIssue())
+        assertEquals(LoadIssue.VERIFY, com.hanestl.flule34.account.AccountError(
+            com.hanestl.flule34.R.string.account_verify).loadIssue())
+        assertEquals(LoadIssue.GENERIC, com.hanestl.flule34.account.AccountError(
+            com.hanestl.flule34.R.string.account_failure).loadIssue())
     }
 
     @Test fun rulePagePathsAndAsyncSearch() {

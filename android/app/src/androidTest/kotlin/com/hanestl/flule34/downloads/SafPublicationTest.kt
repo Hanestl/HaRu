@@ -104,6 +104,37 @@ class SafPublicationTest {
         assertFalse(app.validator(row).exists())
     }
 
+    private suspend fun pauseDuringCreate(row: Download, onCreated: (File) -> Unit = {}) {
+        // Retire the generation after the provider creates the file but before it returns the ID.
+        provider.beforeCreateReturns = { file ->
+            onCreated(file)
+            runBlocking {
+                check(app.updateDownload(row, activeOnly = true) {
+                    put("task_id", "native:retired"); put("state", "paused")
+                })
+            }
+        }
+        val failure = runCatching { app.publish(row, tree.toString()) }.exceptionOrNull()
+        assertEquals(row.copy(task = "native:retired", state = "paused"), current())
+        assertEquals(0, provider.writes)
+        assertArrayEquals(content, app.partial(row).readBytes())
+        assertEquals("etag", app.validator(row).readText())
+        assertTrue("Unexpected result: $failure", failure is IllegalStateException)
+    }
+
+    @Test fun pauseBeforeCreateReturnsRemovesFreshEmptyDocument() = sample { row ->
+        pauseDuringCreate(row)
+        assertEquals(1, provider.deletes)
+        assertFalse(provider.file("1").exists())
+    }
+
+    @Test fun pauseBeforeCreateReturnsPreservesNonEmptyDocument() = sample { row ->
+        val other = byteArrayOf(42)
+        pauseDuringCreate(row) { it.writeBytes(other) }
+        assertEquals(0, provider.deletes)
+        assertArrayEquals(other, provider.file("1").readBytes())
+    }
+
     @Test fun oldEmptyIdIsNeitherWrittenNorDeleted() = sample { row ->
         provider.createDocument("root", "video/mp4", row.name)
         provider.reuse = true
@@ -237,6 +268,7 @@ private class TestDocuments(private val dir: File) : DocumentsProvider() {
     var requested = ""
     var denied = false
     var reuse = false
+    var beforeCreateReturns: ((File) -> Unit)? = null
     var full = false
     var pipe = false
     var unknown = false
@@ -276,6 +308,7 @@ private class TestDocuments(private val dir: File) : DocumentsProvider() {
         requested = displayName
         val id = (++last).toString()
         check(file(id).createNewFile())
+        beforeCreateReturns?.invoke(file(id))
         return id
     }
 

@@ -280,6 +280,7 @@ internal class FeedState(private val home: HomeChannels = HomeChannels()) : View
     }
 
     fun open(item: DiscoveryItem, initialFilters: Filters = Filters()) {
+        if (search && typing && hasResults) dismissSearchDraft()
         collection = item
         collectionDefaultSort = initialFilters.fields["sort_by"]?.takeIf { it in channelSortOptions } ?: "post_date"
         collectionFilters = when {
@@ -291,9 +292,14 @@ internal class FeedState(private val home: HomeChannels = HomeChannels()) : View
     }
     val hasResults get() = query.isNotBlank() || searchFilters.count > 0
 
+    private fun dismissSearchDraft() {
+        typing = false
+        input = query
+    }
+
     fun openLocalTag(item: DiscoveryItem) {
-        // Returning from the tag restores the previous results, not the autocomplete draft.
-        if (hasResults) input = query
+        // Local lookup already stopped typing before resolving the tag.
+        if (hasResults) dismissSearchDraft()
         open(item)
     }
 
@@ -362,7 +368,7 @@ internal class FeedState(private val home: HomeChannels = HomeChannels()) : View
                 directoryText = ""
                 discovery = false
             }
-            typing && hasResults -> { typing = false; input = query }
+            typing && hasResults -> dismissSearchDraft()
             else -> {
                 discovery = returnToDirectory
                 returnToDirectory = false

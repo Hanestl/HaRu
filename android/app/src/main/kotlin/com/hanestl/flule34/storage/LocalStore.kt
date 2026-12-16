@@ -2,9 +2,11 @@ package com.hanestl.flule34.storage
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.SharedPreferences
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import androidx.core.content.edit
 import com.hanestl.flule34.account.PlaylistFilter
 import com.hanestl.flule34.account.PlaylistOrder
 import com.hanestl.flule34.account.storedPublication
@@ -15,6 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class LocalLibrary(val id: Long, val name: String, val count: Int)
@@ -99,9 +103,20 @@ class LocalStore internal constructor(context: Context, path: String) :
         }
     }
 
-    suspend fun record(video: Video, positionMs: Long, durationMs: Long) {
+    // Enqueue before dispatching to IO, so a later read or deletion cannot pass a final save.
+    private val historyLock = Mutex()
+    private suspend fun <T> withHistoryDb(block: (SQLiteDatabase) -> T): T =
+        historyLock.withLock { withDb(block) }
+
+    suspend fun record(video: Video, positionMs: Long, durationMs: Long, enabled: () -> Boolean = { true }) {
         if (durationMs <= 0) return
         val position = if (durationMs - positionMs <= END_MARGIN_MS) 0L else positionMs.coerceAtLeast(0L)
+        historyLock.withLock {
+            if (enabled()) recordPosition(video, position, durationMs)
+        }
+    }
+
+    private suspend fun recordPosition(video: Video, position: Long, durationMs: Long) {
         transaction { db ->
             // The download queue reconstructs R34 links as /video/<id>/video/. Keep the
             // last known metadata when a local copy or a restored route is less complete.
@@ -128,7 +143,7 @@ class LocalStore internal constructor(context: Context, path: String) :
         }
     }
 
-    suspend fun position(video: Video): Long = withDb { db ->
+    suspend fun position(video: Video): Long = withHistoryDb { db ->
         db.rows("""
             SELECT position_ms FROM playback_positions WHERE video_id=? AND $RESUMABLE
         """, video.storageId) { it.getLong(0) }.firstOrNull() ?: 0L
@@ -136,7 +151,7 @@ class LocalStore internal constructor(context: Context, path: String) :
 
     suspend fun history(
         limit: Int = Int.MAX_VALUE, offset: Int = 0, after: HistoryEntry? = null,
-    ): List<HistoryEntry> = withDb { db ->
+    ): List<HistoryEntry> = withHistoryDb { db ->
         require(limit > 0 && offset >= 0 && (after == null || offset == 0))
         // Seek from the displayed row, even if it was since removed or played again.
         val args = mutableListOf<String>()
@@ -160,11 +175,25 @@ class LocalStore internal constructor(context: Context, path: String) :
         }
     }
 
-    suspend fun removeHistory(video: Video) = withDb { db ->
+    suspend fun removeHistory(video: Video) = withHistoryDb { db ->
         db.execSQL("DELETE FROM playback_positions WHERE video_id=?", arrayOf(video.storageId))
     }
 
-    suspend fun clearHistory() = withDb { it.execSQL("DELETE FROM playback_positions") }
+    private fun SQLiteDatabase.clearPlaybackPositions() = execSQL("DELETE FROM playback_positions")
+
+    suspend fun clearHistory() = withHistoryDb { it.clearPlaybackPositions() }
+
+    internal suspend fun disableHistory(prefs: SharedPreferences) = withHistoryDb { db ->
+        val key = "rememberPlaybackProgress"
+        val enabled = prefs.getBoolean(key, true)
+        try {
+            check(prefs.commitChanges { it.putBoolean(key, false) })
+            db.clearPlaybackPositions()
+        } catch (e: Exception) {
+            prefs.edit(commit = true) { putBoolean(key, enabled) }
+            throw e
+        }
+    }
 
     suspend fun searchHistory(userId: String = "local"): List<String> = withDb { db ->
         db.rows("SELECT display_query FROM search_histories WHERE user_id=? ORDER BY last_searched_at DESC LIMIT 20",

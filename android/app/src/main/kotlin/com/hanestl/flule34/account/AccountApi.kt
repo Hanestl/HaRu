@@ -501,19 +501,19 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         val session = hanimeSession()
         val doc = document(video.url, token)
         hanimeInteractions.checkSession(session)
+        val state = AccountParser.actions(site, doc)
         if (!doc.needsHanimeRatingChange(positive, enable)) {
-            hanimeInteractions.update(session, video.id) { it.withRating(positive, enable) }
+            hanimeInteractions.ratingChanged(session, video.id, state, positive, enable)
             invalidateShelfCache(site, Shelf.LIKES)
             return
         }
-        val state = AccountParser.actions(site, doc)
         val fields = mutableMapOf("like-foreign-id" to video.id, "like-user-id" to user,
             "like-is-positive" to if (positive) "1" else "0", "_token" to csrf(doc),
             "like-status" to if (state.liked) "1" else "")
         if (!positive) fields += mapOf("unlike-status" to if (state.disliked) "1" else "",
             "likes-count" to state.likes.toString(), "unlikes-count" to state.dislikes.toString())
         post("/like", fields, source = video.url, videoInteraction = true, session = token)
-        hanimeInteractions.update(session, video.id) { it.withRating(positive, enable) }
+        hanimeInteractions.ratingChanged(session, video.id, state, positive, enable)
         invalidateShelfCache(site, Shelf.LIKES)
     }
 
@@ -581,7 +581,12 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
             hanimePost(item.path, "/playlist/${item.id}", mapOf("_method" to "PUT", "playlist-delete" to "on")) { session ->
                 hanimeInteractions.deletePlaylist(session, item.id)
             }
-        } else rPlaylist("/my/playlists/", mapOf("action" to "delete_playlists", "delete[]" to item.id))
+        } else {
+            val uid = user
+            r34Favorites.deletePlaylist(uid, item.id) {
+                rPlaylist("/my/playlists/", mapOf("action" to "delete_playlists", "delete[]" to item.id), uid)
+            }
+        }
         invalidateShelfCache(site, Shelf.PLAYLISTS)
     }
 
@@ -635,6 +640,6 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
             "comment-likes-count" to comment.count.toString(), "comment-likes-sum" to comment.sum.toString(),
             "like-comment-status" to if (comment.liked) "1" else "0",
             "unlike-comment-status" to if (comment.disliked) "1" else "0"), videoInteraction = true) { session ->
-            hanimeInteractions.discussionChanged(session, video.id)
+            hanimeInteractions.voted(session, video.id, comment)
         }
 }

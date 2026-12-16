@@ -79,6 +79,14 @@ internal class HanimeInteractionCache(private val capacity: Int = 48) {
         entries[id]?.buttons?.change(change)
     }
 
+    fun ratingChanged(expected: Session, id: String, preflight: Actions, positive: Boolean, enable: Boolean) {
+        val rating = preflight.withRating(positive, enable)
+        // Membership and subscription writes may have completed during the preflight.
+        update(expected, id) {
+            it.copy(liked = rating.liked, disliked = rating.disliked, likes = rating.likes, dislikes = rating.dislikes)
+        }
+    }
+
     @Synchronized fun follow(expected: Session, artist: String, enable: Boolean) {
         checkSession(expected)
         for (entry in entries.values) {
@@ -98,6 +106,12 @@ internal class HanimeInteractionCache(private val capacity: Int = 48) {
     @Synchronized fun deletePlaylist(expected: Session, playlist: String) {
         checkSession(expected)
         for (entry in entries.values) entry.buttons.change { it.copy(playlists = it.playlists - playlist) }
+    }
+
+    @Synchronized fun voted(expected: Session, id: String, comment: Comment) {
+        checkSession(expected)
+        // Retire stale form fields, including in-flight reads, before the UI reloads.
+        if (comment.type == "comment") entries[id]?.comments?.change { null }
     }
 
     @Synchronized fun discussionChanged(expected: Session, id: String, replyTo: String? = null) {
