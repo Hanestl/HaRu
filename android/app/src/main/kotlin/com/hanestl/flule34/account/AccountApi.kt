@@ -73,6 +73,7 @@ internal fun pagePath(site: Site, user: String, shelf: Shelf, page: Int, item: C
         if (page == 1) return path
         return when {
             path.startsWith("/channels/") -> "$path$page/"
+            path.startsWith("/my/playlists/") -> "$path?from_my_fav_videos=$page"
             path.startsWith("/my/") -> block(path, "list_videos_my_favourite_videos", "sort_by=added2fav_date&from=")
             path.startsWith("/playlists/") -> block(path, "playlist_view_playlist_view", "sort_by=added2fav_date&from=")
             else -> block(path, "custom_list_videos_common_videos", "sort_by=post_date&from=")
@@ -199,6 +200,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         playlistToken: String? = null, deleteToken: String? = null, shelfPage: Int? = null,
         referrer: String = site.base + "/", photo: MultipartBody? = null,
         clearUserOnExpiry: Boolean = true, token: AccountSession.Token = capture(),
+        verifyCreation: (suspend () -> Boolean)? = null,
     ): String = withContext(Dispatchers.IO) {
         fun expired(): Nothing {
             // A stale background read must not sign out a newer session.
@@ -255,7 +257,8 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
                         val result = if (data == null && response.code == 204) WriteResult.UNKNOWN
                             else writeResult(kind, response.code, body)
                         confirmWrite(result) {
-                            kind == WriteKind.STANDARD && verifyWrite(token, path, fields, referrer)
+                            kind == WriteKind.STANDARD && (verifyCreation?.invoke()
+                                ?: verifyWrite(token, path, fields, referrer))
                         }
                         checkSession(token)
                     }
@@ -556,6 +559,23 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         return PlaylistEditParser.parse(site, item.id, doc) ?: rejected()
     }
 
+    private suspend fun createR34Playlist(data: Map<String, String>) {
+        val token = capture()
+        val owner = token.owner ?: requireLogin()
+        withContext(Dispatchers.IO) {
+            suspend fun directory() = r34PlaylistIds(request("/my/playlists/", token = token), owner)
+            val before = directory()
+            val path = "/create-playlist/"
+            request(path, data, referrer = site.base + path, token = token, verifyCreation = {
+                matchesR34Creation(before, directory(), data) { id ->
+                    PlaylistEditParser.parse(site, id, document("/edit-playlist/$id/", token))
+                }
+            })
+            checkSession(token)
+            app.api.clearCache(site)
+        }
+    }
+
     suspend fun savePlaylist(item: CollectionItem?, form: PlaylistForm, video: Video? = null) {
         val data = PlaylistEditParser.fields(site, form, creating = item == null)
         if (hanime) {
@@ -565,8 +585,10 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
                     hanimeInteractions.playlistCreated(session, first.id)
                 }
             } else hanimePost(item.path, "/playlist/${item.id}", data + ("_method" to "PUT"))
+        } else if (item == null) {
+            createR34Playlist(data)
         } else {
-            val path = if (item == null) "/create-playlist/" else "/edit-playlist/${item.id}/"
+            val path = "/edit-playlist/${item.id}/"
             post(path, data, source = path)
         }
         invalidateShelfCache(site, Shelf.PLAYLISTS)

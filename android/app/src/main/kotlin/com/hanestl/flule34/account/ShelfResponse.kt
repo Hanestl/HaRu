@@ -21,6 +21,8 @@ private fun shelfSelector(site: Site, shelf: Shelf, child: CollectionItem?): Str
         shelf == Shelf.UPDATES -> ".content-padding-new"
         else -> null
     }
+    shelf == Shelf.PLAYLISTS && child?.path?.startsWith("/my/playlists/") == true ->
+        "#list_videos_my_favourite_videos_items"
     child != null -> null
     else -> when (shelf) {
         Shelf.FAVORITES -> "#list_videos_my_favourite_videos_items"
@@ -85,6 +87,14 @@ internal fun parseShelfPage(site: Site, shelf: Shelf, child: CollectionItem?, pa
     val directory = child == null && (shelf == Shelf.FOLLOWING || shelf == Shelf.PLAYLISTS)
     val selector = shelfSelector(site, shelf, child)
     val section = selector?.let { doc.selectFirst(it) }
+    // An empty owned playlist omits its items container entirely. Only trust the
+    // explicit empty panel inside the playlist, never unrelated page content.
+    if (site == Site.R34 && shelf == Shelf.PLAYLISTS && child?.path?.startsWith("/my/playlists/") == true && section == null) {
+        val panel = doc.select("[id=list_videos_my_favourite_videos]").singleOrNull() ?: rejected()
+        if (panel.selectFirst(".fs-empty.ma-empty") != null &&
+            panel.selectFirst(".item, .fs-pager, [rel=next], a[href*=/video/]") == null) return Page()
+        rejected()
+    }
     // Only async blocks can arrive as bare cards. A full page or a different block
     // must never replace the requested shelf, even when it contains valid cards.
     if (selector != null && section == null && ("mode=async" !in path || doc.head().childrenSize() != 0 ||

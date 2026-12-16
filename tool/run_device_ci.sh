@@ -2,7 +2,7 @@
 # Run only on the disposable Linux CI runner. Never select a developer's attached phone.
 set -euo pipefail
 : "${ANDROID_HOME:?Android SDK required}"
-export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 api=${HARU_DEVICE_API:-29}
 case "$api" in 24|25|29|33|35|37) ;; *) echo "Unsupported API: $api" >&2; exit 2 ;; esac
 image="system-images;android-${api};google_apis;x86_64"

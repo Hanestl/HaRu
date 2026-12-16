@@ -13,6 +13,26 @@ class ShelfResponseTest {
     private fun read(html: String, page: Int = 1, code: Int = 200) =
         parseShelfPage(Site.R34, Shelf.FAVORITES, null, path, shelfBody(page, code, html))
 
+    @Test fun ownedPlaylistFollowsTheMemberPagerAndIgnoresUnrelatedCards() {
+        val list = CollectionItem("77", "Demo", "/my/playlists/77/", videoCount = 16)
+        fun page(n: Int, html: String): Page {
+            val url = pagePath(Site.R34, "1", Shelf.PLAYLISTS, n, list, "latest")
+            assertEquals(list.path + if (n == 1) "" else "?from_my_fav_videos=$n", url)
+            return parseShelfPage(Site.R34, Shelf.PLAYLISTS, list, url, html)
+        }
+        fun rows(ids: IntRange) = "<div id=$favorites>" + ids.joinToString("") {
+            "<div class='item ma-prow'><a href='/video/$it/sample/'>Sample</a></div>"
+        } + "</div>" + card
+        val first = page(1, rows(1..12))
+        val all = first.append(page(2, rows(13..16)))
+        assertEquals((1..16).map { it.toString() }, all.videos.map { it.id })
+        assertEquals(all, all.append(page(3, rows(13..16))))
+        val empty = "<div class='fs-empty ma-empty'>This playlist is empty</div>"
+        assertTrue(page(1, "<div id=list_videos_my_favourite_videos>$empty</div>$card").empty)
+        assertThrows(AccountError::class.java) { page(1, empty + card) }
+        assertThrows(AccountError::class.java) { page(2, "<div id=list_videos_my_favourite_videos>$card</div>") }
+    }
+
     @Test fun onlyPagination404IsAnImplicitEnd() {
         assertTrue(read("not found", 2, 404).empty)
         assertThrows(AccountError::class.java) { read("", 1, 404) }
