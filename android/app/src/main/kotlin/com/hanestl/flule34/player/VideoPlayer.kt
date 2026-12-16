@@ -49,6 +49,12 @@ internal class PlaybackPauseHandle {
     private var returning: QueueReturn? = null
     fun pause() { current?.pause() }
 
+    fun replayQueueItem() {
+        val player = current ?: return
+        player.seekTo(0L)
+        player.play()
+    }
+
     fun leaveQueueForCollection() {
         val player = current ?: return
         returning = QueueReturn(player.currentPosition, player.playWhenReady && player.playbackState != Player.STATE_ENDED)

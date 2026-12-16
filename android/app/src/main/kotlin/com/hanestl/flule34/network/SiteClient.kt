@@ -76,6 +76,7 @@ fun createClient(context: Context): OkHttpClient = OkHttpClient.Builder()
         }
     }.build()
 
+internal class UnrecognizedFeed(site: Site) : IOException("Unrecognized ${site.name} listing")
 class VerificationRequired(val url: String) : IOException("Verification required")
 class HttpFailure(val status: Int, val retryAfterMs: Long? = null) : IOException("HTTP $status")
 
@@ -112,35 +113,56 @@ internal fun retryAfterMs(header: String?, now: Long = System.currentTimeMillis(
     catch (_: java.text.ParseException) { null }
 }
 
-internal class PageResponse(response: Response) {
+private const val PAGE_LIMIT_BYTES = 8L * 1024 * 1024
+
+internal class PageResponse(response: Response, maxBytes: Long) {
+    constructor(response: Response) : this(response, PAGE_LIMIT_BYTES)
+
     val code = response.code
     val headers: Headers = response.headers
     val isRedirect = response.isRedirect
     val isSuccessful = response.isSuccessful
-    val body = response.body.string()
+    val body: String
+
+    init {
+        require(maxBytes in 0L until Long.MAX_VALUE)
+        // Bound the decoded stream too: gzip and chunked responses often have no Content-Length.
+        // request() stops at the limit or EOF, leaving accepted bytes buffered for BOM-aware string().
+        val payload = response.body
+        if (payload.contentLength() > maxBytes || payload.source().request(maxBytes + 1)) {
+            throw IOException("Response exceeds byte limit")
+        }
+        body = payload.string()
+    }
 }
 
 // One exchange only. Keep cancellation wired to the call through the entire body read.
-internal suspend fun Call.readPage(): PageResponse = suspendCancellableCoroutine { pending ->
+internal suspend fun Call.readPage(maxBytes: Long = PAGE_LIMIT_BYTES): PageResponse = suspendCancellableCoroutine { pending ->
     pending.invokeOnCancellation { cancel() }
     enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) { pending.resumeWithException(e) }
         override fun onResponse(call: Call, response: Response) {
-            try {
-                val result = response.use(::PageResponse)
-                pending.resume(result)
-            } catch (e: IOException) { pending.resumeWithException(e) }
+            val result = try {
+                response.use { PageResponse(it, maxBytes) }
+            } catch (e: Exception) {
+                pending.resumeWithException(e)
+                return
+            }
+            pending.resume(result)
         }
     })
 }
 
-internal suspend fun OkHttpClient.getPage(url: HttpUrl, page: Int = 1): String {
+internal suspend fun OkHttpClient.getPage(url: HttpUrl, page: Int = 1): String = getPageOrEnd(url, page).orEmpty()
+
+// null means an explicit pagination 404. A blank 200 is still subject to page validation.
+internal suspend fun OkHttpClient.getPageOrEnd(url: HttpUrl, page: Int): String? {
     val request = Request.Builder().url(url)
         .header("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8").build()
     var attempt = 0
     while (true) {
         val response = newCall(request).readPage()
-        if (response.code == 404 && page > 1) return ""
+        if (response.code == 404 && page > 1) return null
         if (isChallenge(response.body)) throw VerificationRequired(url.toString())
         if (response.code in 200..299) return response.body
         val retry = retryAfterMs(response.headers["Retry-After"])

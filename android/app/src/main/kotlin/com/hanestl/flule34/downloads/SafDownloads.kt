@@ -9,11 +9,13 @@ import com.hanestl.flule34.HaruApp
 import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 // An existing tree grant is not ownership of any of its children. Only open a fresh ID for writing.
-private fun ContentResolver.newDocument(tree: Uri, name: String): Uri {
+private suspend fun ContentResolver.newDocument(tree: Uri, name: String, media: DownloadMedia): Uri {
     require(tree.scheme == "content" && !tree.authority.isNullOrBlank() && tree.authority != MediaStore.AUTHORITY)
     require(DocumentsContract.isTreeUri(tree) && tree.pathSegments.size == 2)
     val root = DocumentsContract.getTreeDocumentId(tree)
@@ -27,7 +29,8 @@ private fun ContentResolver.newDocument(tree: Uri, name: String): Uri {
         existing
     } ?: throw IOException("Directory unavailable")
     val folder = DocumentsContract.buildDocumentUriUsingTree(tree, root)
-    val target = DocumentsContract.createDocument(this, folder, "video/mp4", name)
+    currentCoroutineContext().ensureActive()
+    val target = DocumentsContract.createDocument(this, folder, media.mime, name)
         ?: throw IOException("Cannot create document")
     val id = DocumentsContract.getDocumentId(target)
     if (id.isBlank() || id in ids || target != DocumentsContract.buildDocumentUriUsingTree(tree, id)) {
@@ -59,33 +62,42 @@ private suspend fun ContentResolver.matchesSource(uri: Uri, source: File, size: 
     }
 }
 
-internal suspend fun HaruApp.publishDocument(row: Download, tree: Uri, source: File, size: Long) {
-    val target = contentResolver.newDocument(tree, row.video.filename(row.quality))
+internal suspend fun HaruApp.publishDocument(row: Download, tree: Uri, source: File, size: Long, media: DownloadMedia) {
+    val requested = row.video.filename(row.quality, media)
+    val target = contentResolver.newDocument(tree, requested, media)
+    // Pin the new URI before the first provider read. An unavailable or non-empty ID must
+    // stay associated with its row, even if the provider fails before opening the output.
+    withContext(NonCancellable) {
+        check(updateDownload(row) {
+            put("file_path", target.toString()); put("file_name", requested); put("total_bytes", size)
+        })
+    }
     val (name, initial) = metadata(target) ?: throw IOException("Cannot verify destination")
     val type = contentResolver.getType(target) ?: throw IOException("Unknown document type")
     if (name.isBlank() || initial > 0 || type == Document.MIME_TYPE_DIR ||
         !contentResolver.matchesSource(target, source, 0)) throw IOException("Not an empty file")
-
     try {
-        check(updateDownload(row) {
-            put("file_path", target.toString()); put("file_name", name); put("total_bytes", size)
-        })
-        val output = contentResolver.openOutputStream(target, "w") ?: throw IOException("Not writable")
-        output.use { sink -> source.inputStream().use { it.copyTo(sink, 128 * 1024) } }
+        if (name != requested) check(updateDownload(row) { put("file_name", name) })
+        copyInto(source, target)
     } catch (error: Exception) {
-        // Only roll back an unchanged, still empty creation. Never delete an ambiguous partial copy.
-        val removed = runCatching {
-            contentResolver.getType(target) == type && metadata(target) == (name to 0L) &&
-                contentResolver.matchesSource(target, source, 0) &&
-                DocumentsContract.deleteDocument(contentResolver, target)
-        }.getOrDefault(false)
-        if (removed) updateDownload(row) { putNull("file_path") }
+        // On cancellation leave the URI pinned for verification, without another blocking provider read.
+        currentCoroutineContext().ensureActive()
+        // Never delete a partial, a renamed item or an ambiguous target after interruption.
+        withContext(NonCancellable) {
+            val removed = runCatching {
+                contentResolver.getType(target) == type && metadata(target) == (name to 0L) &&
+                    contentResolver.matchesSource(target, source, 0) &&
+                    DocumentsContract.deleteDocument(contentResolver, target)
+            }.getOrDefault(false)
+            if (removed) updateDownload(row) { putNull("file_path") }
+        }
         throw error
     }
     if (!contentResolver.matchesSource(target, source, size) || metadata(target) != (name to size)) {
         throw IOException("Cannot verify document copy")
     }
-    commitDownload(row, target, name, size)
+    currentCoroutineContext().ensureActive()
+    withContext(NonCancellable) { commitDownload(row, target, name, size) }
 }
 
 internal suspend fun HaruApp.recoverDocument(row: Download, uri: Uri, tree: Uri?): Boolean {
@@ -100,6 +112,7 @@ internal suspend fun HaruApp.recoverDocument(row: Download, uri: Uri, tree: Uri?
     if (size < 0) throw IOException("Document size unknown")
     if (name != row.name || !contentResolver.matchesSource(uri, source, row.total)) return false
     if (metadata(uri) != (name to row.total)) throw IOException("Document metadata changed")
-    commitDownload(row, uri, name, row.total)
+    currentCoroutineContext().ensureActive()
+    withContext(NonCancellable) { commitDownload(row, uri, name, row.total) }
     return true
 }

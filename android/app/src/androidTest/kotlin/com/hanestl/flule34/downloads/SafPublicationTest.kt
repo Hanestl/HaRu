@@ -28,7 +28,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 29)
 class SafPublicationTest {
-    private val content = byteArrayOf(1, 2, 3, 4)
+    private val content = byteArrayOf(0, 0, 0, 16) + "ftypisom0000".toByteArray()
     private val tree = DocumentsContract.buildTreeDocumentUri("test.haru.documents", "root")
     private lateinit var provider: TestDocuments
     private lateinit var app: HaruApp
@@ -63,7 +63,7 @@ class SafPublicationTest {
                     db.execSQL("""
                         INSERT INTO download_records (id, user_id, video_id, title, quality, state, task_id,
                             file_name, bytes_downloaded, total_bytes)
-                        VALUES ('record', ?, '42', 'Test', '720p', 'running', 'native:task', 'test.mp4', 4, 4)
+                        VALUES ('record', ?, '42', 'Test', '720p', 'running', 'native:task', 'test.mp4', ${content.size}, ${content.size})
                     """, arrayOf(OWNER))
                 }
                 val row = current()
@@ -115,22 +115,60 @@ class SafPublicationTest {
 
     @Test fun completedCopyRecoversWithoutOpeningForWrite() = sample { row ->
         val saved = interrupted(row, content)
-        assertTrue(app.recoverPublished(saved, tree.toString()))
+        val original = documentTree(saved.path)
+        assertEquals(tree.toString(), original)
+        assertTrue(app.recoverPublished(saved, original))
         assertTrue(current().complete)
         assertEquals(saved.path, current().path)
         assertEquals(0, provider.writes)
         assertFalse(app.partial(row).exists())
     }
 
-    @Test fun interruptedCopyRetriesToANewDocument() = sample { row ->
+    @Test fun interruptedCopyRequiresConfirmationBeforeCreatingANewDocument() = sample { row ->
         val prefix = content.copyOf(2)
         val saved = interrupted(row, prefix)
         assertFalse(app.recoverPublished(saved, tree.toString()))
-        app.publish(saved, tree.toString())
+        expectFailure(row) { app.publish(saved, tree.toString()) }
+        assertEquals(saved, current())
+        assertFalse(provider.file("2").exists())
+        check(app.updateDownload(saved) { put("state", "failed") })
+        val failed = current()
+        check(app.restart(failed) { _, _ -> })
+        assertEquals(saved.path, current().path)
+        check(app.updateDownload(current()) { put("state", "failed") })
+        assertFalse(app.restart(failed, confirmUnavailable = true) { _, _ -> })
+        check(app.restart(current(), confirmUnavailable = true) { _, _ -> })
+        assertTrue(current().path.isBlank())
+        app.publish(current(), tree.toString())
         assertTrue(current().complete)
         assertNotEquals(saved.path, current().path)
         assertArrayEquals(prefix, provider.file("1").readBytes())
         assertArrayEquals(content, provider.file("2").readBytes())
+    }
+
+    @Test fun webmUsesRealContainerForNameAndProviderMime() = sample { row ->
+        val webm = byteArrayOf(0x1a, 0x45, 0xdf.toByte(), 0xa3.toByte(), 0x87.toByte(),
+            0x42, 0x82.toByte(), 0x84.toByte()) + "webm".toByteArray()
+        app.partial(row).writeBytes(webm)
+        provider.name = "provider.webm"
+        app.publish(row, tree.toString())
+        assertEquals("video/webm", provider.lastMime)
+        assertTrue(provider.requested.endsWith(".webm"))
+        assertEquals(provider.name, current().name)
+        assertArrayEquals(webm, provider.file("1").readBytes())
+    }
+
+    @Test fun grantsCoverAllReferencesUntilTheLastRowIsRemoved() = sample { row ->
+        val original = tree.toString()
+        val other = DocumentsContract.buildTreeDocumentUri("test.haru.documents", "other").toString()
+        val saved = interrupted(row, content)
+        val managed = setOf(original, other)
+        assertTrue(unusedTrees(managed, null, listOf(row)).isEmpty())
+        for (state in listOf("paused", "failed", "complete")) {
+            assertTrue(unusedTrees(managed, other, listOf(saved.copy(state = state))).isEmpty())
+        }
+        assertEquals(setOf(original), unusedTrees(managed, other, emptyList()))
+        assertEquals(managed, unusedTrees(managed, null, emptyList()))
     }
 
     @Test fun sameNameAndSizeDoNotProveOwnership() = sample { row ->
@@ -195,6 +233,8 @@ class SafPublicationTest {
 
 private class TestDocuments(private val dir: File) : DocumentsProvider() {
     var name = "provider (1).mp4"
+    var lastMime = "video/mp4"
+    var requested = ""
     var denied = false
     var reuse = false
     var full = false
@@ -223,7 +263,7 @@ private class TestDocuments(private val dir: File) : DocumentsProvider() {
             when (column) {
                 Document.COLUMN_DISPLAY_NAME -> name
                 Document.COLUMN_SIZE -> if (unknown) null else file(documentId).length()
-                Document.COLUMN_MIME_TYPE -> "video/mp4"
+                Document.COLUMN_MIME_TYPE -> lastMime
                 else -> null
             }
         }
@@ -232,6 +272,8 @@ private class TestDocuments(private val dir: File) : DocumentsProvider() {
 
     override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
         if (reuse) return "1"
+        lastMime = mimeType
+        requested = displayName
         val id = (++last).toString()
         check(file(id).createNewFile())
         return id

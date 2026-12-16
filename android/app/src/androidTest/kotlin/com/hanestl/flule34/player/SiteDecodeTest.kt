@@ -57,7 +57,7 @@ class SiteDecodeTest {
         assumeTrue(Build.VERSION.SDK_INT >= 26)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        check(context.packageName == "com.hanestl.flule34.nativedebug")
+        check(context.packageName in setOf("com.hanestl.flule34.nativedebug", "com.hanestl.flule34.regression.nativedebug"))
         val client = OkHttpClient.Builder().cookieJar(CookieJar.NO_COOKIES)
             .withSiteHeaders()
             .followRedirects(false).connectTimeout(15, TimeUnit.SECONDS)

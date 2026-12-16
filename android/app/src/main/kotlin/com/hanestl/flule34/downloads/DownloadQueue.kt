@@ -1,5 +1,6 @@
 package com.hanestl.flule34.downloads
 
+import androidx.core.net.toUri
 import androidx.work.*
 import com.hanestl.flule34.HaruApp
 import com.hanestl.flule34.Video
@@ -11,7 +12,12 @@ internal const val TREE = "downloads.tree"
 internal const val WIFI = "flule34.settings.wifi_only_downloads"
 internal const val LIMIT = "flule34.settings.download_concurrent_tasks"
 internal val HaruApp.wifiOnly get() = prefs.getBoolean(WIFI, false)
-internal val HaruApp.parallelism get() = (prefs.all[LIMIT]?.toString()?.toIntOrNull() ?: 2).coerceIn(1, 4)
+internal val HaruApp.parallelism: Int
+    get() = (try {
+        prefs.getString(LIMIT, null)?.toIntOrNull() ?: 2
+    } catch (_: ClassCastException) {
+        runCatching { prefs.getInt(LIMIT, 2) }.getOrDefault(2)
+    }).coerceIn(1, 4)
 internal val HaruApp.downloadTree get() = prefs.getString(TREE, null)
 
 private fun taskId() = TASK_PREFIX + UUID.randomUUID()
@@ -73,10 +79,11 @@ internal suspend fun HaruApp.enqueue(
     }
 }
 
-private suspend fun HaruApp.restartLocked(row: Download, schedule: ScheduleDownload): Boolean =
+private suspend fun HaruApp.restartLocked(row: Download, schedule: ScheduleDownload, newCopy: Boolean = false): Boolean =
     commitAndSchedule(row.id, schedule) { token ->
         updateDownload(row) {
             put("task_id", token); put("state", "queued"); putNull("error_message")
+            if (newCopy) putNull("file_path") // Keep the validated private source for republication.
             if (!row.task.startsWith(TASK_PREFIX) || row.complete) {
                 putNull("file_path"); putNull("completed_at"); putNull("total_bytes"); put("bytes_downloaded", 0L)
             }
@@ -90,7 +97,8 @@ internal suspend fun HaruApp.restart(
         val current = findDownload(row.id) ?: return@withLock false
         if (current.task != row.task || current.active || (confirmUnavailable && current != row)) return@withLock false
         val status = if (current.complete && current.path.isNotBlank()) fileStatus(current) else null
-        current.canRetry(status, confirmUnavailable) && restartLocked(current, schedule)
+        current.canRetry(status, confirmUnavailable) && restartLocked(current, schedule,
+            newCopy = confirmUnavailable && current.hasUnverifiedDocument)
     }
 }
 
@@ -110,6 +118,7 @@ internal suspend fun HaruApp.pause(row: Download) = withContext(Dispatchers.IO +
             }
         }
     }
+    DownloadDestinations.prune(this@pause)
 }
 
 internal enum class DeleteMode { RECORDS, INVALID, FILES }
@@ -132,6 +141,8 @@ internal suspend fun HaruApp.removeDownloads(rows: List<Download>, mode: DeleteM
                         if (!current.canDeleteFile(row) || !validFile(current)) return@locked
                         if (!removeFile(current.path)) return@locked
                     }
+                    if (!current.complete && current.task.startsWith(TASK_PREFIX) && current.path.isNotBlank() &&
+                        ownedPending(current.path.toUri(), current) && !removeFile(current.path)) return@locked
                     if (deleteDownload(current)) {
                         clearPartial(current)
                         deleted++
@@ -139,6 +150,7 @@ internal suspend fun HaruApp.removeDownloads(rows: List<Download>, mode: DeleteM
                 }
             }
         }
+        DownloadDestinations.prune(this@removeDownloads)
         RemovalResult(matched, deleted)
     }
 
@@ -180,4 +192,5 @@ internal suspend fun restoreDownloads(app: HaruApp) = withContext(Dispatchers.IO
             android.util.Log.w("Downloads", "Restore failed: ${e.javaClass.simpleName}")
         }
     }
+    DownloadDestinations.prune(app)
 }

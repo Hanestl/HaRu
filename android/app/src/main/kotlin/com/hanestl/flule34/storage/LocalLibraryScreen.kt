@@ -209,8 +209,8 @@ internal fun LocalLibraryScreen(
             if (historyTab) {
                 val state = rememberLazyListState()
                 history.Content({ state.firstVisibleItemIndex }, R.string.storage_empty, { it.video.storageId },
-                    load = { limit, offset ->
-                        if (app.prefs.getBoolean("rememberPlaybackProgress", true)) store.history(limit, offset)
+                    load = { limit, _, last ->
+                        if (app.prefs.getBoolean("rememberPlaybackProgress", true)) store.history(limit, after = last)
                         else emptyList()
                     }) { rows, footer ->
                     TopLazyColumn(state = state) {
@@ -234,7 +234,7 @@ internal fun LocalLibraryScreen(
                     val pages = remember(source, filter) { LocalPages<Video>() }
                     val empty = if (selected.count == 0) R.string.storage_library_empty else R.string.storage_library_no_match
                     pages.Content({ gridState.firstVisibleItemIndex }, empty, { it.storageId },
-                        load = { limit, offset -> source.page(filter, limit, offset) }) { rows, footer ->
+                        load = { limit, offset, _ -> source.page(filter, limit, offset) }) { rows, footer ->
                         LocalVideoGrid(rows, LayoutColumns.VIDEO.read(app.prefs), app.prefs.getBoolean("blurThumbnails", false),
                             app.prefs.getBoolean("preview", true), onVideo, state = gridState, footer = footer) { video ->
                             mutate {

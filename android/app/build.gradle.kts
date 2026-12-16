@@ -11,6 +11,9 @@ val signing = Properties().apply { if (signingFile.exists()) signingFile.inputSt
 
 // Opt-in, isolated two-APK migration rehearsal. Never change normal debug/release IDs.
 val upgradeProbe = providers.gradleProperty("haruUpgradeProbe").orNull
+// Device regressions reset test state. Keep them out of the developer’s usual debug install.
+val isolatedTests = providers.gradleProperty("haruIsolatedTests").orNull == "true"
+require(!isolatedTests || upgradeProbe == null) { "Use separate builds for migration and regression tests" }
 if (upgradeProbe != null) {
     require(upgradeProbe == "seed" || upgradeProbe == "verify")
     layout.buildDirectory.set(layout.projectDirectory.dir("build/probe-$upgradeProbe"))
@@ -74,7 +77,11 @@ android {
     }
     buildTypes {
         debug {
-            applicationIdSuffix = if (upgradeProbe == null) ".nativedebug" else ".upgradecheck"
+            applicationIdSuffix = when {
+                upgradeProbe != null -> ".upgradecheck"
+                isolatedTests -> ".regression.nativedebug"
+                else -> ".nativedebug"
+            }
             versionNameSuffix = "-native-dev"
             if (upgradeProbe != null) {
                 buildConfigField("boolean", "SEED_UPGRADE", (upgradeProbe == "seed").toString())
@@ -89,6 +96,9 @@ android {
 }
 
 androidComponents {
+    if (isolatedTests) {
+        beforeVariants { variant -> if (variant.buildType != "debug") variant.enable = false }
+    }
     if (upgradeProbe != null) {
         beforeVariants { variant -> if (variant.buildType != "debug") variant.enable = false }
         if (upgradeProbe == "seed") onVariants { variant ->

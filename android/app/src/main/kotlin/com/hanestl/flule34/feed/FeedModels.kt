@@ -3,6 +3,7 @@ package com.hanestl.flule34.feed
 import com.hanestl.flule34.*
 import com.hanestl.flule34.network.FeedPage
 import com.hanestl.flule34.network.HttpFailure
+import com.hanestl.flule34.network.UnrecognizedFeed
 import com.hanestl.flule34.network.VerificationRequired
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -146,6 +147,8 @@ internal suspend fun Listing.loadFeedResult(
     }
 
     val direct = search(query)
+    // Optional title matches must not turn an unrecognized main page into a successful refresh.
+    (direct.exceptionOrNull() as? UnrecognizedFeed)?.let { throw it }
     val byId = direct.getOrNull()?.videos.orEmpty().associateByTo(linkedMapOf()) { it.identity() }
     // Several translated records can have the same original title. Query each title once.
     val originals = matches.map { it.title }.distinct().filter { it.isNotBlank() && it != query }

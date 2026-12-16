@@ -214,7 +214,7 @@ fun DownloadsScreen(onVideo: (Video) -> Unit, onSettings: () -> Unit, onBack: ((
                         perform(row) {
                             when (withContext(Dispatchers.IO) { app.fileStatus(row) }) {
                                 DownloadFileStatus.VALID -> if (!external) playing = row else {
-                                    val intent = withContext(Dispatchers.IO) { app.externalVideoIntent(row.path) }
+                                    val intent = withContext(Dispatchers.IO) { app.externalVideoIntent(row.path, row.name) }
                                     try {
                                         if (intent == null) context.downloadToast(R.string.downloads_external_failed)
                                         else context.startActivity(intent)
@@ -285,6 +285,8 @@ internal fun DownloadCard(
         row.complete && fileState == DownloadFileStatus.UNAVAILABLE -> R.string.downloads_unavailable
         row.complete && fileState == DownloadFileStatus.INVALID -> R.string.downloads_invalid
         row.complete -> R.string.downloads_done
+        !row.active && row.hasUnverifiedDocument -> R.string.downloads_pending_copy
+        row.state == "running" && row.path.isNotBlank() -> R.string.downloads_publishing
         row.connecting -> R.string.downloads_connecting
         row.state == "running" -> R.string.downloads_running
         row.state == "paused" -> R.string.downloads_paused
@@ -339,6 +341,12 @@ internal fun DownloadCard(
                         }
                         row.complete && fileState == DownloadFileStatus.UNAVAILABLE -> {
                             IconButton(onClick = onRecheck) {
+                                Icon(Icons.Default.Refresh, stringResource(R.string.downloads_recheck))
+                            }
+                            TextButton(onClick = { confirmCopy = true }) { Text(stringResource(R.string.downloads_again)) }
+                        }
+                        row.hasUnverifiedDocument -> {
+                            IconButton(onClick = { onRetry(false) }) {
                                 Icon(Icons.Default.Refresh, stringResource(R.string.downloads_recheck))
                             }
                             TextButton(onClick = { confirmCopy = true }) { Text(stringResource(R.string.downloads_again)) }

@@ -51,12 +51,12 @@
     <string name="downloads_path_label">Video save location: %1$s</string>
     <string name="downloads_unavailable">File unavailable. Check storage access.</string>
     <string name="downloads_summary">Tasks: %1$d · Completed: %2$d · About %3$s used</string>
-    <string name="downloads_keep_hint">Stop active tasks and clear partial files. Keep completed videos.</string>
+    <string name="downloads_keep_hint">Stop active tasks and clear private temporary data. Keep public files.</string>
     <string name="downloads_invalid_hint">Remove invalid records only. External files are not changed.</string>
-    <string name="downloads_files_hint">Stop active tasks, clear partial files and delete verified videos. Keep records if file deletion fails.</string>
+    <string name="downloads_files_hint">Delete verified videos and records, and clear private temporary data. Unverified files are kept.</string>
     <string name="downloads_unverified_hint">The file could not be verified. Only the record can be removed.</string>
     <string name="downloads_ready_hint">Keep the video or delete it together with the record.</string>
-    <string name="downloads_partial_hint">Removing this record stops the task and clears its partial file.</string>
+    <string name="downloads_partial_hint">Removing the record stops the task and clears private temporary data. Unverified files in the selected folder are kept.</string>
     <string name="downloads_invalid_title">Remove invalid record?</string>
     <string name="downloads_one_title">Delete download?</string>
     <string name="downloads_only_record">Remove record</string>
@@ -65,4 +65,6 @@
     <string name="downloads_recheck">Check again</string>
     <string name="downloads_again">Download again</string>
     <string name="downloads_again_hint">The original file may still exist. Download a new copy and link this record to it? The original will be kept.</string>
+    <string name="downloads_publishing">Saving and verifying file</string>
+    <string name="downloads_pending_copy">The previous copy could not be verified. Check it again or save a new copy.</string>
 </resources>

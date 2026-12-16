@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.content.edit
 import com.hanestl.flule34.commitChanges
+import com.hanestl.flule34.network.readPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -60,6 +61,8 @@ internal data class Provider(
     }
 }
 
+private const val TRANSLATION_BYTES = 512L * 1024
+private const val MODEL_LIST_BYTES = 2L * 1024 * 1024
 private const val PROVIDERS = "flule34.translation.providers.v1"
 private const val ALIAS = "haru.translate.v1"
 
@@ -154,10 +157,9 @@ internal class Providers(private val prefs: SharedPreferences) {
         return builder
     }
     suspend fun models(p: Provider, input: String) = withContext(Dispatchers.IO) {
-        val rows = client.newCall(request(p, secret(p, input), true).build()).execute().use {
-            check(it.isSuccessful)
-            JSONObject(requireNotNull(it.body).string()).getJSONArray("data")
-        }
+        val response = client.newCall(request(p, secret(p, input), true).build()).readPage(MODEL_LIST_BYTES)
+        check(response.isSuccessful)
+        val rows = JSONObject(response.body).getJSONArray("data")
         (0 until rows.length()).map { rows.getJSONObject(it).getString("id") }.filter { it.isNotBlank() }
             .distinct().sorted().also { require(it.isNotEmpty()) }
     }
@@ -188,7 +190,7 @@ internal class Providers(private val prefs: SharedPreferences) {
         call(p, key, text, term, requireNotNull(prefs.getString(p.profile, null)))
     }
     private class UnsupportedOption : Exception()
-    private fun call(p: Provider, key: String, text: String, term: Term, strategy: String): String {
+    private suspend fun call(p: Provider, key: String, text: String, term: Term, strategy: String): String {
         val request = request(p, key)
         val target = term.target
         val rule = when (term.kind) {
@@ -226,13 +228,13 @@ internal class Providers(private val prefs: SharedPreferences) {
             }
         }
         if (p.protocol != Protocol.myMemory) request.post(body.toString().toRequestBody("application/json".toMediaType()))
-        val result = client.newCall(request.build()).execute().use { response ->
-            val data = requireNotNull(response.body).string()
-            if (strategy.isNotEmpty() && response.code in listOf(400, 422) &&
-                listOf("reasoning", "thinking", "effort", "output_config").any { data.contains(it, true) }) throw UnsupportedOption()
-            check(response.isSuccessful)
-            JSONObject(data)
+        val response = client.newCall(request.build()).readPage(TRANSLATION_BYTES)
+        if (strategy.isNotEmpty() && response.code in listOf(400, 422) &&
+            listOf("reasoning", "thinking", "effort", "output_config").any { response.body.contains(it, true) }) {
+            throw UnsupportedOption()
         }
+        check(response.isSuccessful)
+        val result = JSONObject(response.body)
         fun parts(array: JSONArray) = (0 until array.length()).joinToString("") {
             val item = array.optJSONObject(it)
             if (item?.optString("type") in listOf("text", "output_text")) item?.optString("text").orEmpty() else ""

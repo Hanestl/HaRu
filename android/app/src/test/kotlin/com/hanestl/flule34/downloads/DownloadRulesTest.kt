@@ -238,7 +238,30 @@ class DownloadRulesTest {
         assertThrows(IOException::class.java) { responseRange(416, null, -1, 256) }
     }
 
+    @Test fun cancellationDuringPublicationStopsBeforeTheNextChunk() = runTest {
+        var writes = 0
+        val job = launch {
+            val writer = currentCoroutineContext().job
+            val sink = object : java.io.OutputStream() {
+                override fun write(b: Int) = error("expected buffered writes")
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    writes++
+                    writer.cancel()
+                }
+            }
+            ByteArray(512 * 1024).inputStream().copyDownloadTo(sink)
+        }
+        job.join()
+        assertTrue(job.isCancelled)
+        assertEquals(1, writes)
+    }
+
     @Test fun playlistsAreNotDownloadedAsVideoFiles() {
+        assertTrue(Stream("https://example.org/signed?id=1", "720p").downloadable)
+        assertTrue(Stream("https://example.org/clip.webm", "720p").downloadable)
+        assertFalse(Stream("http://example.org/clip.mp4", "720p").downloadable)
+        assertFalse(Stream("https://example.org/list.MPD#track", "720p").downloadable)
+        assertFalse(Stream("https://example.org/live", "DASH").downloadable)
         assertTrue(Stream("https://example.org/clip.mp4?sig=1", "720p").downloadable)
         assertFalse(Stream("https://example.org/clip.m3u8?x=1", "720p").downloadable)
         assertFalse(Stream("https://example.org/master", "HLS").downloadable)

@@ -342,6 +342,84 @@ class LocalStoreTest {
         assertEquals(video, store.history().single().video)
     }
 
+    @Test fun offlineProgressPreservesMetadataAndOnlinePlaybackCanRefreshIt() = isolated { store ->
+        val rich = video.copy(thumbnail = "https://example.org/new.jpg", duration = "1:00")
+        val local = video.copy(url = "${Site.R34.base}/video/42/video/", title = "Old title",
+            thumbnail = "https://example.org/old.jpg")
+        store.record(local, 6000, 60000)
+        assertEquals(local, store.history().single().video)
+        store.record(rich, 7000, 60000)
+        store.record(local, 12000, 61000)
+        store.close()
+        val saved = store.history().single()
+        assertEquals(rich, saved.video)
+        assertEquals(12000L, saved.positionMs)
+        assertEquals(61000L, saved.durationMs)
+        val updated = rich.copy(title = "New", url = "${Site.R34.base}/video/42/new/")
+        store.record(updated.copy(thumbnail = "", duration = ""), 8000, 60000)
+        assertEquals(updated, store.history().single().video)
+        store.record(other.copy(duration = "2:00"), 9000, 120000)
+        store.record(other.copy(title = other.id), 10000, 120000)
+        assertEquals(other.copy(duration = "2:00"), store.history().first().video)
+    }
+
+    @Test fun historySeekSurvivesRemovedBoundaryAndNewerWritesWithTimestampTies() = isolated { store ->
+        store.transaction { db ->
+            for (i in 1..7) db.execSQL("""INSERT INTO playback_positions
+                (video_id,title,slug,position_ms,updated_at) VALUES (?,'Title','slug',6000,?)""",
+                arrayOf<Any>(i.toString(), if (i < 3) 9 else 10))
+        }
+        val first = store.history(3)
+        assertEquals(listOf("7", "6", "5"), first.map { it.video.id })
+        store.removeHistory(first.last().video)
+        store.removeHistory(first.first().video)
+        store.record(video, 6000, 60000)
+        val second = store.history(3, after = first.last())
+        assertEquals(listOf("4", "3", "2"), second.map { it.video.id })
+        store.record(second.last().video, 11000, 60000)
+        assertEquals("1", store.history(3, after = second.last()).single().video.id)
+    }
+
+    @Test fun bulkImportReservesSuffixesAcrossCaseAliasesAndExistingGaps() = isolated { store ->
+        store.createLibrary("Foo")
+        store.createLibrary("Foo (3)")
+        val entries = (1..50).joinToString { n ->
+            val name = if (n % 2 == 0) "FOO" else "foo"
+            """{"key":"$n","name":"$name","videos":[]}"""
+        }
+        assertEquals(50, store.importLibraries("""{"version":1,"libraries":[$entries]}"""))
+        val names = store.withDb { db -> db.rows("SELECT name FROM local_libraries ORDER BY id") { it.getString(0) } }
+        assertEquals(listOf("Foo", "Foo (3)", "foo (2)", "FOO (4)"), names.take(4))
+        assertEquals("FOO (52)", names.last())
+    }
+
+    @Test fun sqlWindowsAndCompactSearchMatchGlobalFiltersAcrossSites() = isolated { store ->
+        val id = store.createLibrary("Filters")
+        store.transaction { db ->
+            for (i in 1..520) {
+                val key = if (i % 2 == 0) "hanime1:${i / 2}" else ((i + 1) / 2).toString()
+                db.execSQL("""INSERT INTO local_library_videos
+                    (library_id,video_id,title,slug,thumbnail_url,duration_label,added_at,rating,rating_votes)
+                    VALUES (?,?,?,'example','https://example.org/cover.jpg',?,10,?,?)""",
+                    arrayOf<Any>(id, key, "Äpfel $i", if (i % 2 == 0) "4:30" else "6:00", i % 4, i % 7))
+            }
+            db.execSQL("UPDATE local_library_videos SET rating=NULL WHERE video_id='1'")
+            db.execSQL("UPDATE local_library_videos SET rating_votes=3000000000 WHERE video_id='2'")
+        }
+        val source = LocalVideoSource(store, id)
+        val rows = store.videos(id)
+        for (filter in listOf(
+            PlaylistFilter(minRating = 2), PlaylistFilter(order = PlaylistOrder.RATING),
+            PlaylistFilter(order = PlaylistOrder.VOTES, minVotes = 2),
+            PlaylistFilter(query = "äPFEL", order = PlaylistOrder.LONGEST),
+            PlaylistFilter(query = "äPFEL", order = PlaylistOrder.RATING, minRating = 1, minVotes = 3),
+        )) {
+            val expected = filter.select(rows)
+            assertEquals(expected.take(511), source.page(filter, 511, 0))
+            assertEquals(expected.drop(511), source.page(filter, 48, 511))
+        }
+    }
+
     @Test fun localPagesBreakTiesAndApplyFiltersToTheEntireLibrary() = isolated { store ->
         val id = store.createLibrary("Pages")
         store.transaction { db ->

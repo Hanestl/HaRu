@@ -235,8 +235,10 @@ class PlaybackService : MediaSessionService() {
 
     private fun position() = if (preparing) startingPosition else player.currentPosition
 
+    internal val selectedQuality: Stream? get() = selectedQualityStream(streams, selected)
+
     internal fun switchTo(stream: Stream) {
-        if (stream == selected && !error) return
+        if (!error && (stream == selected || stream == selectedQuality)) return
         load?.cancel()
         recovering = false
         failed.clear()

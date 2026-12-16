@@ -4,8 +4,9 @@ set -euo pipefail
 : "${ANDROID_HOME:?Android SDK required}"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 api=${HARU_DEVICE_API:-29}
-case "$api" in 25|29|33|35) ;; *) echo "Unsupported API: $api" >&2; exit 2 ;; esac
+case "$api" in 24|25|29|33|35|37) ;; *) echo "Unsupported API: $api" >&2; exit 2 ;; esac
 image="system-images;android-${api};google_apis;x86_64"
+if [[ "$api" == 37 ]]; then image="system-images;android-37.0;google_apis;x86_64"; fi
 sdkmanager "emulator" "$image"
 echo no | avdmanager create avd -n haru_ci -k "$image" --device pixel_2
 sudo chgrp "$(id -gn)" /dev/kvm
@@ -32,28 +33,25 @@ done
 adb install android/app/build/outputs/apk/debug/app-debug.apk
 adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 
-cases=(
-  'com.hanestl.flule34.downloads.DownloadQueueTest'
-  'com.hanestl.flule34.downloads.SafPublicationTest'
-  'com.hanestl.flule34.downloads.DownloadRecoveryTest'
-  'com.hanestl.flule34.downloads.LegacyDownloadTest'
-  'com.hanestl.flule34.storage.LocalStoreTest'
-  'com.hanestl.flule34.SettingsUpgradeTest'
-  'com.hanestl.flule34.player.PlaybackServiceTest'
-  'com.hanestl.flule34.NativeUiTest#offlineDownloadCardShowsOnlyApplicableActions'
-  'com.hanestl.flule34.NativeUiTest#metadataGroupsExpandIndependently'
-  'com.hanestl.flule34.NativeUiTest#ruleSubscriptionsDistinguishEmptyDirectoryFromEmptySearch'
-  'com.hanestl.flule34.NativeUiTest#rulePlaylistFormFocusLimitsAndPrivateDraftStayLocal'
-  'com.hanestl.flule34.NativeUiTest#discoverySearchHintTracksLocalAndRemoteDirectories'
-  'com.hanestl.flule34.NativeUiTest#switchingSearchSiteKeepsTextButSeparatesFiltersAndTimelines'
-  'com.hanestl.flule34.NativeUiTest#commentDraftSurvivesCancelButNotAnAccountOrVideoChange'
-  'com.hanestl.flule34.NativeUiTest#successiveEpisodeSelectionsReturnInOrderWithoutDuplicatePages'
-  'com.hanestl.flule34.player.PlayerCollapseFlingTest#cachedFailureRetriesWithoutReplacingPlayingMedia'
-)
-selection=$(IFS=,; echo "${cases[*]}")
+# Run the entire offline suite by default. The excluded classes require live media
+# or a user-selected external app. SDK filters are applied by AndroidJUnitRunner.
+runner=com.hanestl.flule34.nativedebug.test/androidx.test.runner.AndroidJUnitRunner
+excluded=com.hanestl.flule34.player.SiteDecodeTest,com.hanestl.flule34.downloads.ExternalPlaybackTest
+args=(-e notClass "$excluded")
 result="$RUNNER_TEMP/haru-tests.log"
-adb shell am instrument -w -e class "$selection" \
-  com.hanestl.flule34.nativedebug.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee "$result"
-# am instrument can return zero after a failure, crash or an empty selection.
-count=$(sed -nE 's/^OK \(([0-9]+) tests\)$/\1/p' "$result")
-[[ "$count" =~ ^[0-9]+$ && "$count" -ge 51 ]]
+run_suite() {
+  adb shell am instrument -w "${args[@]}" "$@" "$runner" | tr -d '\r' | tee "$result"
+}
+# Discovery uses the same filters as execution. A partial or crashed run cannot pass.
+count_tests() {
+  sed -nE 's/^OK \(([0-9]+) tests?\)$/\1/p' "$result"
+}
+run_suite -e log true
+expected=$(count_tests)
+[[ "$expected" =~ ^[0-9]+$ && "$expected" -gt 0 ]]
+run_suite
+actual=$(count_tests)
+if [[ "$actual" != "$expected" ]]; then
+  echo "Expected $expected offline tests on API $api; completed ${actual:-none}." >&2
+  exit 1
+fi

@@ -41,7 +41,7 @@ private fun HaruApp.isDownloadItem(uri: Uri): Boolean {
     return type != DocumentsContract.Document.MIME_TYPE_DIR
 }
 
-internal fun HaruApp.externalVideoIntent(path: String): Intent? {
+internal fun HaruApp.externalVideoIntent(path: String, name: String = path): Intent? {
     val source = location(path)
     val uri = when (source.scheme) {
         "content" -> source.takeIf { isDownloadItem(it) }
@@ -54,7 +54,8 @@ internal fun HaruApp.externalVideoIntent(path: String): Intent? {
         }
         else -> null
     } ?: return null
-    return Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/mp4")
+    val mime = if (name.endsWith(DownloadMedia.WEBM.suffix, true)) DownloadMedia.WEBM.mime else DownloadMedia.MP4.mime
+    return Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 }
 
@@ -120,11 +121,11 @@ internal fun HaruApp.removeFile(path: String): Boolean = runCatching {
 }.getOrDefault(false)
 
 @Suppress("DEPRECATION")
-private fun HaruApp.createTarget(name: String): Uri {
+private fun HaruApp.createTarget(name: String, media: DownloadMedia): Uri {
     if (Build.VERSION.SDK_INT >= 29) {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
-            put(MediaStore.Downloads.MIME_TYPE, "video/mp4")
+            put(MediaStore.Downloads.MIME_TYPE, media.mime)
             put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$PUBLIC_FOLDER")
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
@@ -135,18 +136,21 @@ private fun HaruApp.createTarget(name: String): Uri {
     if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Cannot create directory")
     var file = File(dir, name)
     var n = 0
-    while (!file.createNewFile()) file = File(dir, "${name.removeSuffix(".mp4")} (${++n}).mp4")
+    while (!file.createNewFile()) file = File(dir, "${name.removeSuffix(media.suffix)} (${++n})${media.suffix}")
     return Uri.fromFile(file)
 }
 
 private suspend fun HaruApp.finishFile(row: Download, uri: Uri, size: Long) {
     val (name, bytes) = metadata(uri) ?: throw IOException("File missing")
     if (size != bytes || bytes <= 0) throw IOException("Size mismatch")
-    if (Build.VERSION.SDK_INT >= 29 && uri.authority == MediaStore.AUTHORITY) {
-        val values = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
-        if (contentResolver.update(uri, values, null, null) <= 0) throw IOException("Cannot publish")
+    currentCoroutineContext().ensureActive()
+    withContext(NonCancellable) {
+        if (Build.VERSION.SDK_INT >= 29 && uri.authority == MediaStore.AUTHORITY) {
+            val values = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+            if (contentResolver.update(uri, values, null, null) <= 0) throw IOException("Cannot publish")
+        }
+        commitDownload(row, uri, name, size)
     }
-    commitDownload(row, uri, name, size)
 }
 
 internal suspend fun HaruApp.commitDownload(row: Download, uri: Uri, name: String, size: Long) {
@@ -162,33 +166,43 @@ internal suspend fun HaruApp.commitDownload(row: Download, uri: Uri, name: Strin
     }
 }
 
-internal suspend fun HaruApp.publish(row: Download, tree: String?) = withContext(NonCancellable) {
+internal suspend fun HaruApp.publish(row: Download, tree: String?) {
+    if (row.hasUnverifiedDocument) throw IOException("Copy requires confirmation")
     val source = partial(row)
     val size = source.length()
-    if (size <= 0) throw IOException("Missing source")
-    if (tree != null) return@withContext publishDocument(row, tree.toUri(), source, size)
-    val target = createTarget(row.video.filename(row.quality))
+    val media = DownloadMedia.detect(source) ?: run {
+        // A full-length error response must not be reused on every retry.
+        clearPartial(row)
+        throw MissingSource()
+    }
+    currentCoroutineContext().ensureActive()
+    if (tree != null) return publishDocument(row, tree.toUri(), source, size, media)
+    val target = createTarget(row.video.filename(row.quality, media), media)
     try {
         // Persist the exact URI before copying, so recovery never has to guess by file name.
         val name = metadata(target)?.first ?: throw IOException("Cannot verify destination")
         check(updateDownload(row) {
             put("file_path", target.toString()); put("file_name", name); put("total_bytes", size)
         })
-        copyAndFinish(row, source, target, size)
+        copyInto(source, target)
     } catch (error: Exception) {
-        if (removeFile(target.toString())) updateDownload(row) { putNull("file_path") }
+        // Only the freshly created target is ours. Do not roll back a completed publication.
+        withContext(NonCancellable) {
+            if (removeFile(target.toString())) updateDownload(row) { putNull("file_path") }
+        }
         throw error
     }
-}
-
-private suspend fun HaruApp.copyAndFinish(row: Download, source: File, target: Uri, size: Long) {
-    val output = contentResolver.openOutputStream(target, "w") ?: throw IOException("Not writable")
-    output.use { sink -> source.inputStream().use { it.copyTo(sink, 128 * 1024) } }
     finishFile(row, target, size)
 }
 
+internal suspend fun HaruApp.copyInto(source: File, target: Uri) {
+    currentCoroutineContext().ensureActive()
+    val output = contentResolver.openOutputStream(target, "w") ?: throw IOException("Not writable")
+    output.use { sink -> source.inputStream().use { it.copyDownloadTo(sink) } }
+}
+
 // A stale path alone must never authorize overwriting a visible or third-party file.
-private fun HaruApp.ownedPending(uri: Uri, row: Download): Boolean {
+internal fun HaruApp.ownedPending(uri: Uri, row: Download): Boolean {
     if (Build.VERSION.SDK_INT < 29 || uri.authority != MediaStore.AUTHORITY || !isDownloadItem(uri)) return false
     val columns = arrayOf(MediaStore.Downloads.IS_PENDING, MediaStore.Downloads.OWNER_PACKAGE_NAME,
         MediaStore.Downloads.DISPLAY_NAME)
@@ -217,6 +231,7 @@ internal suspend fun HaruApp.recoverPublished(row: Download, tree: String? = dow
         check(updateDownload(row) { putNull("file_path") })
         return false
     }
-    copyAndFinish(row, source, uri, row.total)
+    copyInto(source, uri)
+    finishFile(row, uri, row.total)
     return true
 }

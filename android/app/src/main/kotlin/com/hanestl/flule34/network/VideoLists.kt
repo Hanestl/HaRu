@@ -51,6 +51,31 @@ private val votes = Regex("""\(([\d,.]+\s*[KMB]?)\)""", RegexOption.IGNORE_CASE)
 // Only locally filtered pages need a second set of identities for pagination.
 internal data class FeedPage(val videos: List<Video>, val rawIds: Set<String>? = null)
 
+// Validate whole feeds only. Account fragments, details and recommendations can lack a list shell.
+private val emptyMessage = Regex(
+    """\b(?:no (?:matching )?(?:videos?|results?|items?)|nothing (?:was )?found|0 (?:videos?|results?))\b""" +
+        """|(?:沒有|没有|暫無|暂无|查無|查无|找不到|未找到|搜尋不到|搜索不到).{0,24}(?:結果|结果|影片|视频|視頻|動畫|动画|作品)""",
+    RegexOption.IGNORE_CASE,
+)
+
+internal fun isEmptyFeed(site: Site, root: Element): Boolean {
+    val containers = when (site) {
+        Site.R34 -> ".thumbs, [id*=list_videos][id$=_items]"
+        Site.HANIME -> ".home-rows-videos-wrapper, .search-rows-wrapper, #home-rows-wrapper"
+    }
+    // Nonempty shells with unknown cards must not replace a working timeline on refresh.
+    val lists = root.select(containers)
+    val scope = if (lists.isEmpty()) listOf(root) else lists
+    if (scope.any { it.selectFirst("a[href*=/video/], a[href*=watch], [data-video-card-id], .video-item-container") != null }) {
+        return false
+    }
+    if (lists.isNotEmpty() && lists.all { it.childrenSize() == 0 && it.text().isBlank() }) return true
+    if (root.selectFirst(".no-results, .no-videos, .empty-results, .no_results, .no_videos, .fs-list[data-total=0]") != null) {
+        return true
+    }
+    return emptyMessage.containsMatchIn(root.text())
+}
+
 internal fun ruleVideos(root: Element, filters: Map<String, String> = emptyMap()): List<Video> =
     ruleFeedPage(root, filters).videos
 

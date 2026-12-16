@@ -144,11 +144,27 @@ class DownloadTransferTest {
         }
     }
 
+    @Test fun containerFollowsBytesEvenOnOpaqueEndpointsAndAfterRestart() {
+        val mp4 = byteArrayOf(0, 0, 0, 20) + "ftypxxxx0000mp42".toByteArray()
+        val webm = byteArrayOf(0x1a, 0x45, 0xdf.toByte(), 0xa3.toByte(), 0x87.toByte(),
+            0x42, 0x82.toByte(), 0x84.toByte()) + "webm".toByteArray()
+        for ((media, payload) in listOf(DownloadMedia.MP4 to mp4, DownloadMedia.WEBM to webm)) {
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/octet-stream")
+                .setBody(okio.Buffer().write(payload)))
+            fetch("/opaque?signature=1")
+            assertEquals(media, DownloadMedia.detect(file))
+        }
+        file.writeBytes(byteArrayOf(0, 0, 0, 16) + "ftypavif0000".toByteArray())
+        assertNull(DownloadMedia.detect(file))
+        file.writeBytes(webm.copyOf(8) + "matroska".toByteArray())
+        assertNull(DownloadMedia.detect(file))
+    }
+
     @Test fun expiredUrlsAndMislabeledErrorPagesDoNotCorruptPartial() {
         seed()
         server.enqueue(MockResponse().setResponseCode(403))
         assertThrows(IOException::class.java) { fetch() }
-        for (content in listOf("  <!DOCTYPE html><html>login", "<html>error", "#EXTM3U")) {
+        for (content in listOf("  <!DOCTYPE html><html>login", "<html>error", "#EXTM3U", "  <MPD>", "{\"error\":404}")) {
             server.enqueue(MockResponse().setHeader("Content-Type", "application/octet-stream").setBody(content))
             assertThrows(MissingSource::class.java) { fetch() }
             assertEquals("abc", file.readText())

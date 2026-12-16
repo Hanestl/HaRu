@@ -5,13 +5,18 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.hanestl.flule34.account.PlaylistFilter
+import com.hanestl.flule34.account.PlaylistOrder
 import com.hanestl.flule34.*
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 data class LocalLibrary(val id: Long, val name: String, val count: Int)
-data class HistoryEntry(val video: Video, val positionMs: Long, val durationMs: Long)
+data class HistoryEntry(
+    val video: Video, val positionMs: Long, val durationMs: Long,
+    internal val updatedAt: Long = 0, internal val rowId: Long = 0,
+)
 
 private const val RESUME_MIN_MS = 5_000L
 private const val END_MARGIN_MS = 15_000L
@@ -76,12 +81,25 @@ class LocalStore internal constructor(context: Context, path: String) :
         if (durationMs <= 0) return
         val position = if (durationMs - positionMs <= END_MARGIN_MS) 0L else positionMs.coerceAtLeast(0L)
         transaction { db ->
+            // The download queue reconstructs R34 links as /video/<id>/video/. Keep the
+            // last known metadata when a local copy or a restored route is less complete.
+            val slug = video.slug
+            val placeholder = video.site == Site.R34 && (slug == "video" || slug == video.id)
+            // A singleton LEFT JOIN also emits one row on the first save. REPLACE keeps
+            // the rowid tie-breaker in playback order even within a single second.
+            val title = video.title.takeUnless { placeholder || it.isBlank() || it == video.id }.orEmpty()
+            val thumbnail = video.thumbnail.takeUnless { placeholder || it.isBlank() }.orEmpty()
             db.execSQL("""
                 INSERT OR REPLACE INTO playback_positions
                 (video_id,title,slug,thumbnail_url,duration_label,position_ms,duration_ms,updated_at)
-                VALUES (?,?,?,?,?,?,?,?)
-            """, arrayOf<Any>(video.storageId, video.title, video.slug, video.thumbnail, video.duration,
-                position, durationMs, nowSeconds()))
+                SELECT ?,coalesce(nullif(?,''),nullif(nullif(title,''),?),?),
+                    coalesce(nullif(?,''),nullif(slug,''),?),
+                    coalesce(nullif(?,''),nullif(thumbnail_url,''),?),
+                    coalesce(nullif(?,''),duration_label,''),?,?,?
+                FROM (SELECT 1) LEFT JOIN playback_positions ON video_id=?
+            """, arrayOf<Any>(video.storageId, title, video.id, video.title.ifBlank { video.id },
+                if (placeholder) "" else slug, slug, thumbnail, video.thumbnail,
+                video.duration.trim(), position, durationMs, nowSeconds(), video.storageId))
             if (video.preview.isNotBlank()) db.execSQL(
                 "UPDATE local_library_videos SET preview_url=? WHERE video_id=? AND preview_url IS NOT ?",
                 arrayOf(video.preview, video.storageId, video.preview))
@@ -94,14 +112,29 @@ class LocalStore internal constructor(context: Context, path: String) :
         """, video.storageId) { it.getLong(0) }.firstOrNull() ?: 0L
     }
 
-    suspend fun history(limit: Int = Int.MAX_VALUE, offset: Int = 0): List<HistoryEntry> = withDb { db ->
-        require(limit > 0 && offset >= 0)
+    suspend fun history(
+        limit: Int = Int.MAX_VALUE, offset: Int = 0, after: HistoryEntry? = null,
+    ): List<HistoryEntry> = withDb { db ->
+        require(limit > 0 && offset >= 0 && (after == null || offset == 0))
+        // Seek from the displayed row, even if it was since removed or played again.
+        val args = mutableListOf<String>()
+        val boundary = if (after == null) "" else {
+            args.add(after.updatedAt.toString())
+            args.add(after.updatedAt.toString())
+            args.add(after.rowId.toString())
+            "AND updated_at <= ? AND (updated_at < ? OR rowid < ?)"
+        }
+        args.add(limit.toString())
+        args.add(offset.toString())
         db.rows("""
-            SELECT * FROM playback_positions WHERE $RESUMABLE AND title IS NOT NULL AND slug IS NOT NULL
+            SELECT rowid AS history_row, * FROM playback_positions
+            WHERE $RESUMABLE AND title IS NOT NULL AND slug IS NOT NULL $boundary
             ORDER BY updated_at DESC, rowid DESC LIMIT ? OFFSET ?
-        """, limit.toString(), offset.toString()) { cursor ->
+        """, *args.toTypedArray()) { cursor ->
             HistoryEntry(cursor.video(false), cursor.getLong(cursor.getColumnIndexOrThrow("position_ms")),
-                cursor.getLong(cursor.getColumnIndexOrThrow("duration_ms")))
+                cursor.getLong(cursor.getColumnIndexOrThrow("duration_ms")),
+                cursor.getLong(cursor.getColumnIndexOrThrow("updated_at")),
+                cursor.getLong(cursor.getColumnIndexOrThrow("history_row")))
         }
     }
 
@@ -173,6 +206,50 @@ class LocalStore internal constructor(context: Context, path: String) :
             SELECT * FROM local_library_videos WHERE library_id=?
             ORDER BY added_at DESC, rowid DESC LIMIT ? OFFSET ?
         """, libraryId.toString(), limit.toString(), offset.toString()) { it.video(true) }
+    }
+
+    // Bound the SQL result for numeric-only filters. For Unicode, duration or date
+    // filters, keep only the columns needed by PlaylistFilter and page the full rows by ID.
+    internal suspend fun filteredVideos(
+        libraryId: Long, filter: PlaylistFilter, limit: Int, offset: Int, keysOnly: Boolean,
+    ): List<Video> = withDb { db ->
+        val order = when (filter.order) {
+            PlaylistOrder.RATING -> "score DESC, "
+            PlaylistOrder.VOTES -> "votes DESC, "
+            else -> ""
+        }
+        // Cursor.video uses toIntOrNull(): out-of-range archive values are unknown.
+        val columns = if (keysOnly) "video_id,title,duration_label,views,published_label" else "*"
+        db.rows("""
+            SELECT * FROM (
+                SELECT $columns,
+                    CASE WHEN typeof(rating)='integer' AND rating BETWEEN -2147483648 AND 2147483647
+                        THEN rating END AS score,
+                    CASE WHEN typeof(rating_votes)='integer' AND rating_votes BETWEEN -2147483648 AND 2147483647
+                        THEN rating_votes END AS votes,
+                    added_at AS stamp, rowid AS seq
+                FROM local_library_videos WHERE library_id=?
+            ) WHERE coalesce(score,0)>=CAST(? AS INTEGER) AND coalesce(votes,0)>=CAST(? AS INTEGER)
+            ORDER BY ${order}stamp DESC, seq DESC LIMIT ? OFFSET ?
+        """, libraryId.toString(), filter.minRating.toString(), filter.minVotes.toString(),
+            limit.toString(), offset.toString()) { row ->
+            if (!keysOnly) return@rows row.video(true)
+            val key = row.text("video_id")
+            val site = if (key.startsWith("hanime1:")) Site.HANIME else Site.R34
+            Video(site, key.removePrefix("hanime1:"), row.text("title"), "",
+                duration = row.text("duration_label"), views = row.text("views"),
+                rating = row.text("score").toIntOrNull(), ratingVotes = row.text("votes").toIntOrNull(),
+                publishedLabel = row.text("published_label"))
+        }
+    }
+
+    internal suspend fun videosById(libraryId: Long, ids: List<String>): List<Video> = withDb { db ->
+        val byId = ids.chunked(500).flatMap { batch ->
+            val marks = batch.joinToString(",") { "?" }
+            db.rows("SELECT * FROM local_library_videos WHERE library_id=? AND video_id IN ($marks)",
+                libraryId.toString(), *batch.toTypedArray()) { it.video(true) }
+        }.associateBy { it.storageId }
+        ids.mapNotNull { byId[it] }
     }
 
     suspend fun createLibrary(name: String): Long = withDb { it.newLibrary(name) }

@@ -89,6 +89,19 @@ internal object AccountParser {
         return ProfileEdit(form.valueFor("name"), form.valueFor("email"))
     }
 
+    // A maintenance page or a partially parsed profile is not evidence of sign-out.
+    fun checkedProfile(site: Site, doc: Document): Profile? {
+        profile(site, doc)?.let { return it }
+        if (site == Site.HANIME && doc.selectFirst("#user-modal-trigger[href*=/user/]") != null) rejected()
+        if (site == Site.R34 && rUser.find(doc.data())?.groupValues?.get(1) == "0") return null
+        val origin = site.base.toHttpUrl()
+        if (doc.select("a[href], form[action]").none { item ->
+            val url = origin.resolve(item.attr(if (item.tagName() == "form") "action" else "href"))
+            url != null && url.host == origin.host && url.encodedPath.trimEnd('/') == "/login"
+        }) rejected()
+        return null
+    }
+
     fun profile(site: Site, doc: Document): Profile? {
         if (site == Site.HANIME) {
             val href = doc.selectFirst("#user-modal-trigger")?.attr("href") ?: return null

@@ -51,12 +51,12 @@
     <string name="downloads_path_label">動画の保存先：%1$s</string>
     <string name="downloads_unavailable">ファイルを確認できません。保存先とアクセス権を確認してください。</string>
     <string name="downloads_summary">全 %1$d 件 · 完了 %2$d 件 · 使用容量 約 %3$s</string>
-    <string name="downloads_keep_hint">実行中のタスクを停止し、未完了ファイルを削除します。保存済みの動画は残ります。</string>
+    <string name="downloads_keep_hint">実行中のタスクを停止し、アプリ内の一時データを消去します。公開ファイルは残ります。</string>
     <string name="downloads_invalid_hint">無効な履歴だけを削除し、外部ファイルは残します。</string>
-    <string name="downloads_files_hint">実行中のタスクを停止し、未完了ファイルと確認済みの動画を削除します。削除できない場合は履歴を残します。</string>
+    <string name="downloads_files_hint">確認済みの動画と記録を削除し、アプリ内の一時データを消去します。未確認のファイルは残ります。</string>
     <string name="downloads_unverified_hint">ファイルを確認できないため、履歴のみ削除できます。</string>
     <string name="downloads_ready_hint">動画を残すか、履歴と一緒に削除できます。</string>
-    <string name="downloads_partial_hint">履歴を削除するとタスクが停止し、未完了ファイルも削除されます。</string>
+    <string name="downloads_partial_hint">記録を削除するとタスクが停止し、アプリ内の一時データが消去されます。保存先の未確認ファイルは残ります。</string>
     <string name="downloads_invalid_title">無効な履歴を削除しますか？</string>
     <string name="downloads_one_title">ダウンロードを削除しますか？</string>
     <string name="downloads_only_record">履歴を削除</string>
@@ -65,4 +65,6 @@
     <string name="downloads_recheck">再確認</string>
     <string name="downloads_again">再ダウンロード</string>
     <string name="downloads_again_hint">元のファイルが残っている可能性があります。元のファイルを削除せずに新しいコピーをダウンロードし、この記録に関連付けますか？</string>
+    <string name="downloads_publishing">ファイルを保存・検証中</string>
+    <string name="downloads_pending_copy">前回保存したファイルを確認できません。再確認するか、新しいコピーを保存してください。</string>
 </resources>

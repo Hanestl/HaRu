@@ -13,7 +13,7 @@ internal suspend fun logoutSite(site: Site, request: suspend (String) -> String,
         request(if (site == Site.HANIME) "/logout" else "/logout/")
         // A read-only check: profile() would publish an account change before cookie cleanup.
         val home = request("/")
-        if (home.isBlank() || AccountParser.profile(site, Jsoup.parse(home, site.base)) != null) rejected()
+        if (AccountParser.checkedProfile(site, Jsoup.parse(home, site.base)) != null) rejected()
     } catch (error: AccountError) {
         // A redirect to login or an expired session on either request already confirms sign-out.
         if (error.label != R.string.account_required) throw error

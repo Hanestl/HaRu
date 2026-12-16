@@ -89,8 +89,8 @@ private fun String.limitName(chars: Int, bytes: Int): String {
     return result.trim()
 }
 
-internal fun Video.filename(quality: String): String {
-    val suffix = "_${safeName(sourceKey).limitName(56, 60)}_${safeName(quality).limitName(24, 36)}.mp4"
+internal fun Video.filename(quality: String, media: DownloadMedia = DownloadMedia.MP4): String {
+    val suffix = "_${safeName(sourceKey).limitName(56, 60)}_${safeName(quality).limitName(24, 36)}${media.suffix}"
     val text = safeName(title).limitName(72, 240 - suffix.toByteArray().size).ifEmpty { "video" }
     return text + suffix
 }

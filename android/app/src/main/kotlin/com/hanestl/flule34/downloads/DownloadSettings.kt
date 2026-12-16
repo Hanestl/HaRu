@@ -30,6 +30,7 @@ import androidx.core.content.edit
 import androidx.core.net.toUri
 import com.hanestl.flule34.*
 import com.hanestl.flule34.R
+import kotlinx.coroutines.launch
 
 internal fun permissionSettings(packageName: String, notifications: Boolean): List<Intent> = buildList {
     if (notifications && Build.VERSION.SDK_INT >= 26) {
@@ -146,14 +147,20 @@ internal fun DownloadSettings(values: Map<String, *>) {
     val app = app()
     val context = LocalContext.current
     val path = values[TREE] as? String
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
-            try {
-                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                app.contentResolver.takePersistableUriPermission(uri, flags)
-                app.prefs.edit { putString(TREE, uri.toString()) }
-            } catch (_: SecurityException) { context.downloadToast(R.string.downloads_storage) }
+    val scope = rememberCoroutineScope()
+    var changing by remember { mutableStateOf(false) }
+    fun select(tree: Uri?) {
+        if (changing) return
+        changing = true
+        scope.launch {
+            try { DownloadDestinations.select(app, tree) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { context.downloadToast(R.string.downloads_storage) }
+            finally { changing = false }
         }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) select(uri)
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         val options = mapOf("ask" to stringResource(R.string.downloads_ask)) + qualityOptions()
@@ -179,8 +186,8 @@ internal fun DownloadSettings(values: Map<String, *>) {
                     val folder = path?.toUri()?.lastPathSegment ?: "Download/$PUBLIC_FOLDER"
                     Text(stringResource(R.string.downloads_path_label, folder), Modifier.padding(start = 12.dp))
                 }
-                TextButton(onClick = { picker.launch(path?.toUri()) }) { Text(stringResource(R.string.downloads_choose)) }
-                if (path != null) TextButton(onClick = { app.prefs.edit { remove(TREE) } }) {
+                TextButton(enabled = !changing, onClick = { picker.launch(path?.toUri()) }) { Text(stringResource(R.string.downloads_choose)) }
+                if (path != null) TextButton(enabled = !changing, onClick = { select(null) }) {
                     Text(stringResource(R.string.downloads_reset))
                 }
             }

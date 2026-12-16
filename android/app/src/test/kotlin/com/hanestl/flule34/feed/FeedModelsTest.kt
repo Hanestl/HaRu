@@ -3,6 +3,7 @@ package com.hanestl.flule34.feed
 import com.hanestl.flule34.Site
 import com.hanestl.flule34.Video
 import com.hanestl.flule34.network.FeedPage
+import com.hanestl.flule34.network.UnrecognizedFeed
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -266,6 +267,16 @@ class FeedModelsTest {
         assertEquals(12, calls)
         assertEquals(2, peak)
         assertEquals(0, active)
+    }
+
+    @Test fun localTitleCannotHideUnrecognizedSearchRefresh() = runTest {
+        val timeline = Timeline()
+        timeline.acceptIdlePage(listOf(video))
+        timeline.loadPage(1) { page ->
+            search.loadFeedResult(page, { listOf(video) }) { _, _, _, _ -> throw UnrecognizedFeed(Site.R34) }
+        }
+        assertEquals(1, timeline.failed)
+        assertEquals(listOf(video), timeline.videos)
     }
 
     @Test fun reverseMatchesDoNotAdvanceOrExhaustTheDirectQuery() = runTest {

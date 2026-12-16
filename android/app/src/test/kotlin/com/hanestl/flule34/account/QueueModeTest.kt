@@ -30,11 +30,17 @@ class QueueModeTest {
     }
 
     @Test fun manualNextWrapsOnlyInRepeatAll() {
-        QueueMode.entries.forEach { assertEquals(1, it.next(0, 2)) }
-        assertNull(QueueMode.ORDER.next(1, 2))
-        assertNull(QueueMode.ONE.next(1, 2))
-        assertEquals(0, QueueMode.ALL.next(1, 2))
-        assertNull(QueueMode.ALL.next(0, 0))
+        QueueMode.entries.forEach { assertEquals(QueueStep.Select(1), it.next(0, 2)) }
+        assertEquals(QueueStep.End, QueueMode.ORDER.next(1, 2))
+        assertEquals(QueueStep.End, QueueMode.ONE.next(1, 2))
+        assertEquals(QueueStep.Select(0), QueueMode.ALL.next(1, 2))
+        assertEquals(QueueStep.End, QueueMode.ALL.next(0, 0))
+    }
+
+    @Test fun emptyLastPageReplaysOnlyTheSoleItemInRepeatAll() {
+        assertEquals(QueueStep.Replay, QueueMode.ALL.next(0, 1))
+        assertEquals(QueueStep.End, QueueMode.ORDER.next(0, 1))
+        assertEquals(QueueStep.End, QueueMode.ONE.next(0, 1))
     }
 
     @Test fun lookAheadNeverFetchesRuleDetailsAndStopsAfterTwo() {

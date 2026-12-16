@@ -16,7 +16,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import android.content.SharedPreferences
 import android.os.Build
 import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.graphics.Color
@@ -172,20 +171,6 @@ internal fun haruFixedColorScheme(dark: Boolean): ColorScheme = if (dark) darkCo
     surfaceContainerHigh = Color(0xFFE5E6E9), surfaceContainerHighest = Color(0xFFDFE1E5),
 )
 
-@Composable
-internal fun rememberPreferenceValues(prefs: SharedPreferences): Map<String, *> {
-    fun snapshot(): Map<String, *> = prefs.all.toMap()
-    var values by remember(prefs) { mutableStateOf(snapshot()) }
-    DisposableEffect(prefs) {
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> values = snapshot() }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        // Catch writes between the initial composition and listener registration.
-        values = snapshot()
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
-    return values
-}
-
 // Keep observing each site while its library destination is off the back stack.
 @Composable
 internal fun rememberLibrarySession(site: Site, values: Map<String, *>): String {
@@ -231,7 +216,8 @@ internal fun HaruRoot(
     val app = app()
     val ready by app.ready.collectAsStateWithLifecycle()
     if (!ready) return
-    val values = rememberPreferenceValues(app.prefs)
+    val settings = remember(app.prefs) { SettingsRepository(app.prefs) }
+    val values = settings.values(UiSettings.root)
     val dark = when (values["theme"]) {
         "light" -> false
         "dark" -> true
@@ -292,7 +278,7 @@ internal fun HaruRoot(
                     }
                 }
                 composable("library") {
-                    LibraryScopes(values, openVideo, openDownloadSettings, account = { site ->
+                    LibraryScopes(settings.values(UiSettings.library), openVideo, openDownloadSettings, account = { site ->
                         AccountScreen(site, openVideo, if (site == Site.R34) ruleSession else hanimeSession)
                     })
                 }
@@ -304,7 +290,7 @@ internal fun HaruRoot(
                 for (group in SettingsGroup.entries) {
                     composable(group.route) { page ->
                         Section(group.title, { nav.closeSettingsPage(page) }) {
-                            SettingsScreen(group, values) { route ->
+                            SettingsScreen(group, settings.values(UiSettings.section(group))) { route ->
                                 nav.openSettingsChild(page, route)
                             }
                         }
@@ -323,7 +309,9 @@ internal fun HaruRoot(
                     DownloadsScreen(openVideo, openDownloadSettings, onBack = { nav.closeSettingsPage(page) })
                 }
                 composable("download-settings") { page ->
-                    Section(R.string.downloads_settings, { nav.closeSettingsPage(page) }) { DownloadSettings(values) }
+                    Section(R.string.downloads_settings, { nav.closeSettingsPage(page) }) {
+                        DownloadSettings(settings.values(UiSettings.downloads))
+                    }
                 }
                 composable("translations") { page ->
                     Section(R.string.hub_translation, { nav.closeSettingsPage(page) }) {

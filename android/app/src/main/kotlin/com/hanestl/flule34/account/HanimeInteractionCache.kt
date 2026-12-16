@@ -19,9 +19,9 @@ internal class HanimeInteractionCache(private val capacity: Int = 48) {
     }
     private val entries = LinkedHashMap<String, Entry>(capacity, .75f, true)
 
-    @Synchronized fun session(currentUser: () -> String?): Session {
+    @Synchronized fun session(renew: Boolean = false, currentUser: () -> String?): Session {
         val owner = currentUser()
-        if (owner != session.owner) {
+        if (renew || owner != session.owner) {
             entries.clear()
             session = Session(owner)
         }

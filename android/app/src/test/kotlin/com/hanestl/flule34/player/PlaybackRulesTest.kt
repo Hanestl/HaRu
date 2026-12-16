@@ -91,6 +91,21 @@ class PlaybackRulesTest {
         assertSame(hd, chooseStream(streams, preferredQuality("auto", "alwaysDefault", true)))
     }
 
+    @Test fun refreshedQualityTracksTheMenuWithoutReplacingThePlayingSource() {
+        val fresh = hd.copy(url = "hd?new", headers = mapOf("X-Test" to "new"))
+        assertSame(fresh, selectedQualityStream(listOf(low, fresh), hd))
+        assertNull(selectedQualityStream(listOf(low), hd))
+        assertNull(selectedQualityStream(streams, null))
+    }
+
+    @Test fun sameQualityAlternativesPreferTheActualSourceThenItsUpdatedHeaders() {
+        val alternate = hd.copy(url = "alternate")
+        val updated = hd.copy(headers = mapOf("X-Test" to "new"))
+        assertSame(hd, selectedQualityStream(listOf(alternate, updated, hd), hd))
+        assertSame(updated, selectedQualityStream(listOf(alternate, updated), hd))
+        assertSame(alternate, selectedQualityStream(listOf(alternate, hd.copy(url = "other")), hd))
+    }
+
     @Test fun selectionUsesBestQualityBelowTargetThenSmallestAvailable() {
         assertSame(mid, chooseStream(streams, "720p"))
         assertSame(mid, chooseStream(streams, "960p"))

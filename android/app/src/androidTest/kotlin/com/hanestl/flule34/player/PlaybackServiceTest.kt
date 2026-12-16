@@ -253,6 +253,8 @@ class PlaybackServiceTest {
                         assertEquals(item.streams, streams)
                         assertTrue(updateDetail(first, fresh))
                         assertEquals(fresh.streams, streams)
+                        assertEquals(fresh.streams.single(), selectedQuality)
+                        switchTo(fresh.streams.single())
                         assertEquals(next, selected)
                         assertSame(active, player.currentMediaItem)
                         assertTrue(player.isPlaying)
@@ -310,6 +312,11 @@ class PlaybackServiceTest {
                         assertTrue(player.currentPosition >= 17_000)
                         player.seekTo(player.duration - 300)
                         awaitState { player.playbackState == Player.STATE_ENDED }
+                        val endedItem = player.currentMediaItem
+                        queue.replayQueueItem()
+                        awaitState { player.isPlaying }
+                        assertSame(endedItem, player.currentMediaItem)
+                        assertTrue(player.currentPosition < 5_000)
                         detach(first, false)
                         attach(second, item, true, queueRepeat = true)
                         awaitState { player.isPlaying }

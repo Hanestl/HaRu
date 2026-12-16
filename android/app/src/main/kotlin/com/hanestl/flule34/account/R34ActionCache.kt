@@ -28,8 +28,8 @@ internal class R34Favorites(private val capacity: Int = 128) {
     private var revision = 0L
     private var sessionStart = 0L
 
-    @Synchronized fun session(user: String?): Long {
-        if (user != owner) {
+    @Synchronized fun session(user: String?, renew: Boolean = false): Long {
+        if (renew || user != owner) {
             details.clear()
             known.clear()
             owner = user

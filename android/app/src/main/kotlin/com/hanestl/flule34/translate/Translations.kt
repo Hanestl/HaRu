@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
+import android.util.JsonReader
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.core.database.sqlite.transaction
 import com.hanestl.flule34.*
@@ -20,8 +21,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
-import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 private const val USER = "translation_overrides"
 private const val API = "learned_translations"
@@ -71,6 +71,39 @@ internal class CatalogIndex {
     fun observe(term: Term) = snapshots.map { it?.entry(term) }.distinctUntilChanged()
 }
 
+// Ordered by failure time. Reads never extend a cooldown, and retries move to the back.
+internal class TranslationCooldown(
+    private val capacity: Int = 512,
+    private val clockMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
+) {
+    private val failures = linkedMapOf<Term, Long>()
+    init { require(capacity > 0) }
+
+    private fun expire(now: Long) {
+        val iterator = failures.entries.iterator()
+        while (iterator.hasNext()) {
+            if (now - iterator.next().value < 60_000L) break
+            iterator.remove()
+        }
+    }
+
+    @Synchronized fun blocked(term: Term): Boolean {
+        expire(clockMs())
+        return term in failures
+    }
+
+    @Synchronized fun failed(term: Term) {
+        val now = clockMs()
+        expire(now)
+        failures.remove(term)
+        failures[term] = now
+        if (failures.size > capacity) failures.remove(failures.keys.first())
+    }
+
+    @Synchronized fun succeeded(term: Term) { failures.remove(term) }
+    @Synchronized fun clear() { failures.clear() }
+}
+
 internal class TranslationRequests(private val scope: CoroutineScope) {
     private class Request(val result: Deferred<String>, var waiters: Int = 0)
     private val active = mutableMapOf<Term, Request>()
@@ -112,7 +145,7 @@ internal class Translations private constructor(private val app: HaruApp) {
     val catalog = CatalogIndex()
     val failed = MutableStateFlow(false)
     private val lock = Mutex()
-    private val cooldown = ConcurrentHashMap<Term, Long>()
+    private val cooldown = TranslationCooldown()
     private val slots = Semaphore(3)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val requests = TranslationRequests(scope)
@@ -142,20 +175,26 @@ internal class Translations private constructor(private val app: HaruApp) {
                     val map = mutableMapOf<Term, Entry>()
                     for ((kind, suffix) in listOf("tag" to "tags", "category" to "categories")) {
                         val path = "translations/rule34video_${suffix}_zh.json"
-                        val rows = JSONObject(app.assets.open(path).bufferedReader().use { it.readText() })
-                        for (name in rows.keys()) {
-                            val key = normalize(name)
-                            val value = rows.getString(name).trim()
-                            if (value.isBlank() || key.isBlank() || normalize(value) == key) continue
-                            val term = Term(RULE, ZH, kind, key)
-                            map[term] = Entry(term, builtIn = value)
+                        JsonReader(app.assets.open(path).bufferedReader()).use { rows ->
+                            rows.beginObject()
+                            while (rows.hasNext()) {
+                                val key = normalize(rows.nextName())
+                                val value = rows.nextString().trim()
+                                if (value.isBlank() || key.isBlank() || normalize(value) == key) continue
+                                val term = Term(RULE, ZH, kind, key)
+                                map[term] = Entry(term, builtIn = value)
+                            }
+                            rows.endObject()
                         }
                     }
                     val db = app.store.readableDatabase
                     for (table in listOf(API, USER)) {
-                        val columns = if (table == API) ",created_at,provider_name,provider_id" else ""
-                        db.rawQuery("SELECT site_id,target_language,kind,canonical_name,translation,source_text," +
-                            "source_language,video_slug,updated_at$columns FROM $table", null).use { c ->
+                        val source = if (table == API) {
+                            ",t.created_at,t.provider_name,t.provider_id,s.protect_existing_learned FROM $API t " +
+                                "LEFT JOIN $STATE s USING(site_id,target_language,kind,canonical_name)"
+                        } else " FROM $USER t"
+                        db.rawQuery("SELECT t.site_id,t.target_language,t.kind,t.canonical_name,t.translation,t.source_text," +
+                            "t.source_language,t.video_slug,t.updated_at$source", null).use { c ->
                             while (c.moveToNext()) {
                                 val term = runCatching { Term(c.getString(0), c.getString(1), c.getString(2), c.getString(3)) }
                                     .getOrNull() ?: continue
@@ -163,22 +202,12 @@ internal class Translations private constructor(private val app: HaruApp) {
                                 val layer = runCatching {
                                     Layer(c.getString(4), c.getString(5).orEmpty(), c.getString(6), c.getString(7), c.getLong(8),
                                         if (table == API) c.getLong(9) else c.getLong(8),
-                                        if (table == API) c.getString(10) else null, if (table == API) c.getString(11) else null)
+                                        if (table == API) c.getString(10) else null, if (table == API) c.getString(11) else null,
+                                        // A pre-existing learned translation wins when first added to a built-in pack.
+                                        protected = table == API && (if (c.isNull(12)) item.builtIn != null else c.getInt(12) == 1))
                                 }.getOrNull() ?: continue
                                 map[term] = if (table == USER) item.copy(user = layer) else item.copy(learned = layer)
                             }
-                        }
-                    }
-                    // Existing learned translations win when a built-in term is introduced for the first time.
-                    db.rawQuery("SELECT a.site_id,a.target_language,a.kind,a.canonical_name,s.protect_existing_learned " +
-                        "FROM $API a LEFT JOIN $STATE s USING(site_id,target_language,kind,canonical_name)", null).use { c ->
-                        while (c.moveToNext()) {
-                            if (c.getString(1) !in languages || c.getString(2) !in kinds) continue
-                            val term = runCatching { Term(c.getString(0), c.getString(1), c.getString(2), c.getString(3)) }
-                                .getOrNull() ?: continue
-                            val item = map[term] ?: continue
-                            val protect = if (c.isNull(4)) item.builtIn != null else c.getInt(4) == 1
-                            if (protect) map[term] = item.copy(learned = item.learned?.copy(protected = true))
                         }
                     }
                     catalog.load(map)
@@ -253,8 +282,7 @@ internal class Translations private constructor(private val app: HaruApp) {
     }
 
     suspend fun online(term: Term, text: String, slug: String?, automatic: Boolean = false): String {
-        val now = System.currentTimeMillis()
-        if (automatic && ((cooldown[term] ?: 0L) > now || term.kind !in options.value.automatic)) return text
+        if (automatic && (term.kind !in options.value.automatic || cooldown.blocked(term))) return text
         return requests.share(term) {
             slots.withPermit {
                 if (automatic) {
@@ -266,6 +294,7 @@ internal class Translations private constructor(private val app: HaruApp) {
                     val answer = try { router.translate(p, text, term) } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) { continue }
+                    cooldown.succeeded(term)
                     if (term.target == "en" && answer == text) return@withPermit text
                     modify(listOf(term)) { item, _ ->
                         item.copy(learned = Layer(answer, text, slug = slug, provider = p.name, providerId = p.id,
@@ -273,7 +302,8 @@ internal class Translations private constructor(private val app: HaruApp) {
                     }
                     return@withPermit answer
                 }
-                cooldown[term] = now + 60000
+                currentCoroutineContext().ensureActive()
+                cooldown.failed(term)
                 error("Translation unavailable")
             }
         }

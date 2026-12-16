@@ -7,10 +7,14 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 
 class SiteApiTest {
@@ -99,6 +103,49 @@ class SiteApiTest {
         assertTrue(runCatching { api.feed(Site.R34) }.exceptionOrNull() is HttpFailure)
         val verify = mock { 200 to "<title>Just a moment...</title>" }
         assertTrue(runCatching { verify.feed(Site.HANIME) }.exceptionOrNull() is VerificationRequired)
+    }
+
+    @Test fun validEmptyFeedsAreDifferentFromMalformedSuccessResponses() = runBlocking {
+        val empty = listOf(
+            Site.R34 to """<div id="custom_list_videos_videos_list_search_items" class="thumbs"></div>""",
+            Site.R34 to "<div>No videos found</div>",
+            Site.HANIME to """<div class="search-rows-wrapper">沒有找到相關影片</div>""",
+            Site.HANIME to """<div class="home-rows-videos-wrapper"></div>""",
+        )
+        for ((site, html) in empty) assertTrue(mock { 200 to html }.feed(site, "term").isEmpty())
+        for (site in Site.entries) {
+            assertTrue(mock { 404 to "Not Found" }.feed(site, page = 2).isEmpty())
+            for (html in listOf("", "<h1>Maintenance</h1>", "<article>new card layout</article>")) {
+                for (number in 1..2) {
+                    val failure = runCatching { mock { 200 to html }.feed(site, page = number) }.exceptionOrNull()
+                    assertTrue(failure is UnrecognizedFeed)
+                }
+            }
+        }
+    }
+
+    @Test fun unparseableCardsDoNotEndPagination() = runBlocking {
+        val changed = listOf(
+            Site.R34 to """<div class="thumbs"><article><a href="/video/123/new/">Video</a></article></div>""",
+            Site.HANIME to """<div class="search-rows-wrapper"><a href="/watch?new=123">Video</a></div>""",
+        )
+        for ((site, html) in changed) {
+            assertTrue(runCatching { mock { 200 to html }.feed(site, page = 2) }.exceptionOrNull() is UnrecognizedFeed)
+        }
+    }
+
+    @Test fun boundedReadChecksActualBytesAndForwardsErrorsToCaller() = runBlocking {
+        val request = Request.Builder().url("https://example.invalid/").build()
+        fun call(length: Long) = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("test").body(Buffer().writeUtf8("视频").asResponseBody(contentLength = length)).build()
+        }.build().newCall(request)
+        assertEquals("视频", call(-1).readPage(maxBytes = 6).body)
+        assertEquals("视频", call(6).execute().use(::PageResponse).body)
+        for (length in listOf(-1L, 2L, 6L)) {
+            assertTrue(runCatching { call(length).readPage(5) }.exceptionOrNull() is IOException)
+        }
+        assertTrue(runCatching { call(9_000_000).execute().use(::PageResponse) }.exceptionOrNull() is IOException)
     }
 
     @Test fun clearingOneSiteKeepsOtherSiteCached() = runBlocking {

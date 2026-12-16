@@ -35,12 +35,17 @@ class SiteApi(val client: OkHttpClient) {
         site: Site, query: String, page: Int, filters: Map<String, String>,
     ): FeedPage = withContext(Dispatchers.IO) {
         val url = feedUrl(site, query, page, filters)
-        val body = client.getPage(url, page)
-        val root = Jsoup.parse(body, url.toString())
-        when (site) {
+        val body = client.getPageOrEnd(url, page)
+        val root = Jsoup.parse(body.orEmpty(), url.toString())
+        val result = when (site) {
             Site.R34 -> ruleFeedPage(root, filters)
             Site.HANIME -> FeedPage(hanimeVideos(root))
         }
+        // A 404 after the first page or rows hidden by local thresholds are valid empty results.
+        if (body != null && result.videos.isEmpty() && result.rawIds.isNullOrEmpty() && !isEmptyFeed(site, root)) {
+            throw UnrecognizedFeed(site)
+        }
+        result
     }
 
     internal suspend fun hanimeSubscribers(id: String): Long? = withContext(Dispatchers.IO) {

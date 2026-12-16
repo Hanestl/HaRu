@@ -12,28 +12,39 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.hanestl.flule34.Video
 import com.hanestl.flule34.account.PlaylistFilter
+import com.hanestl.flule34.account.PlaylistLength
+import com.hanestl.flule34.account.PlaylistOrder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private const val PAGE_SIZE = 48
 
-// The default view reads only the requested SQL window. PlaylistFilter has Unicode,
-// relative-date and duration semantics that cannot be reproduced by SQLite LIMIT + LIKE.
-// Select globally off the main thread, reusing the source across edits and the result across pages.
+// SQL pages simple filters directly. Keep only sorted storage IDs across complex result pages.
 internal class LocalVideoSource(
     private val store: LocalStore, private val libraryId: Long,
     private val loadVideos: (suspend LocalStore.(Long) -> List<Video>)? = null,
 ) {
     private var source: List<Video>? = null
-    private var selection: Pair<PlaylistFilter, List<Video>>? = null
+    private var selection: Pair<PlaylistFilter, List<String>>? = null
 
     suspend fun page(filter: PlaylistFilter, limit: Int, offset: Int): List<Video> {
-        if (!filter.active && loadVideos == null) return store.videos(libraryId, limit, offset)
-        val all = source ?: (loadVideos?.invoke(store, libraryId) ?: store.videos(libraryId)).also { source = it }
-        val matches = selection?.takeIf { it.first == filter }?.second ?:
-            withContext(Dispatchers.Default) { filter.select(all) }.also { selection = filter to it }
-        return matches.subList(offset.coerceAtMost(matches.size), (offset + limit).coerceAtMost(matches.size))
+        require(limit > 0 && offset >= 0)
+        if (loadVideos != null) {
+            val all = source ?: loadVideos.invoke(store, libraryId).also { source = it }
+            return withContext(Dispatchers.Default) { filter.select(all).drop(offset).take(limit) }
+        }
+        if (!filter.active) return store.videos(libraryId, limit, offset)
+        if (filter.query.isBlank() && filter.length == PlaylistLength.ANY && !filter.custom.active &&
+            filter.order in listOf(PlaylistOrder.SOURCE, PlaylistOrder.RATING, PlaylistOrder.VOTES)) {
+            return store.filteredVideos(libraryId, filter, limit, offset, keysOnly = false)
+        }
+        val ids = selection?.takeIf { it.first == filter }?.second ?: run {
+            val keys = store.filteredVideos(libraryId, filter, Int.MAX_VALUE, 0, keysOnly = true)
+            withContext(Dispatchers.Default) { filter.select(keys).map { it.storageId } }.also { selection = filter to it }
+        }
+        val start = offset.coerceAtMost(ids.size)
+        return store.videosById(libraryId, ids.subList(start, start + minOf(limit, ids.size - start)))
     }
 }
 
@@ -42,12 +53,13 @@ internal class LocalPages<T> {
     private var more by mutableStateOf(true)
     private var failed by mutableStateOf(false)
     private var offset = 0
+    private var last: T? = null
     private val seen = mutableSetOf<String>()
 
     @Composable
     fun Content(
         firstVisible: () -> Int, emptyMessage: Int, keyOf: (T) -> String,
-        load: suspend (limit: Int, offset: Int) -> List<T>,
+        load: suspend (limit: Int, offset: Int, last: T?) -> List<T>,
         content: @Composable (List<T>, (@Composable () -> Unit)?) -> Unit,
     ) {
         // On return from playback, restore enough rows before measuring the lazy layout.
@@ -57,9 +69,10 @@ internal class LocalPages<T> {
         LaunchedEffect(this, request) {
             try {
                 val count = if (offset == 0) initial else PAGE_SIZE
-                val page = load(count + 1, offset)
+                val page = load(count + 1, offset, last)
                 val items = page.take(count)
-                // Playback may update history while this screen is open and shift the SQL offset.
+                // Advance past consumed rows only, never past the look-ahead item.
+                last = items.lastOrNull()
                 rows.addAll(items.filter { seen.add(keyOf(it)) })
                 offset += items.size
                 more = page.size > count

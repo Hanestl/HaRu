@@ -163,14 +163,14 @@ class NativeUiTest {
     private fun captureOfflineReview(name: String) {
         val args = InstrumentationRegistry.getArguments()
         if (args.getString("haruCaptureOffline") != "true") return
-        check(app.packageName == "com.hanestl.flule34.nativedebug")
+        check(app.packageName in setOf("com.hanestl.flule34.nativedebug", "com.hanestl.flule34.regression.nativedebug"))
         val root = ui.onRoot().assertIsDisplayed()
         saveOfflineImage(name, root.captureToImage().asAndroidBitmap())
     }
 
     private fun capturePlaylistOverlay(name: String, window: SemanticsMatcher) {
         if (InstrumentationRegistry.getArguments().getString("haruCaptureOffline") != "true") return
-        check(app.packageName == "com.hanestl.flule34.nativedebug")
+        check(app.packageName in setOf("com.hanestl.flule34.nativedebug", "com.hanestl.flule34.regression.nativedebug"))
         if (android.os.Build.VERSION.SDK_INT < 29) return
         ui.onNode(window).assertIsDisplayed()
         val image = ui.runOnIdle {
@@ -201,7 +201,7 @@ class NativeUiTest {
 
     private fun captureEmptyLoginSheet(name: String) {
         if (InstrumentationRegistry.getArguments().getString("haruCaptureOffline") != "true") return
-        check(app.packageName == "com.hanestl.flule34.nativedebug")
+        check(app.packageName in setOf("com.hanestl.flule34.nativedebug", "com.hanestl.flule34.regression.nativedebug"))
         if (android.os.Build.VERSION.SDK_INT < 29) return
         val fields = ui.onAllNodes(hasSetTextAction()).fetchSemanticsNodes()
         check(fields.size == 2 && fields.all { it.config[SemanticsProperties.EditableText].isEmpty() })
@@ -2640,7 +2640,7 @@ class NativeUiTest {
     }
 
     @Test fun accountSummariesRetainKnownNamesAndResetOnlyTheChangedSite() {
-        check(app.packageName == "com.hanestl.flule34.nativedebug")
+        check(app.packageName in setOf("com.hanestl.flule34.nativedebug", "com.hanestl.flule34.regression.nativedebug"))
         val reads = mutableListOf<Site>()
         val destinations = mutableListOf<String>()
         val owner = androidx.compose.runtime.mutableStateOf("42")
@@ -3862,7 +3862,7 @@ class NativeUiTest {
             check(color == expected) { "$name card: ${color.toUInt().toString(16)}" }
             val args = InstrumentationRegistry.getArguments()
             if (args.getString("haruCaptureOffline") == "true") {
-                check(app.packageName == "com.hanestl.flule34.nativedebug")
+                check(app.packageName in setOf("com.hanestl.flule34.nativedebug", "com.hanestl.flule34.regression.nativedebug"))
                 saveOfflineImage(name, image)
             }
         }
@@ -5353,7 +5353,7 @@ class NativeUiTest {
     }
 
     @Test fun offlineLoginImeFailureAndButtonRetryKeepFeedbackInView() {
-        check(app.packageName == "com.hanestl.flule34.nativedebug")
+        check(app.packageName in setOf("com.hanestl.flule34.nativedebug", "com.hanestl.flule34.regression.nativedebug"))
         val site = androidx.compose.runtime.mutableStateOf(Site.R34)
         val busy = androidx.compose.runtime.mutableStateOf(false)
         val errorId = mutableIntStateOf(0)
@@ -5619,7 +5619,7 @@ class NativeUiTest {
     }
 
     @Test fun profileCardsOpenOnlyTheSelectedNativeForm() {
-        check(app.packageName == "com.hanestl.flule34.nativedebug")
+        check(app.packageName in setOf("com.hanestl.flule34.nativedebug", "com.hanestl.flule34.regression.nativedebug"))
         val dark = androidx.compose.runtime.mutableStateOf(false)
         ui.setContent {
             OfflineReviewTheme(dark.value) {

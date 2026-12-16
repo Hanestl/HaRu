@@ -303,13 +303,13 @@ internal fun BoxScope.PlayerControls(
                         onPreview = { preview = it }, onCommit = { preview?.let { seek(it) } })
                     val quality = stringResource(R.string.player_quality)
                     val streams = service.streams
-                    val selected = service.selected
+                    val selected = service.selectedQuality
                     if (streams.isNotEmpty()) {
-                        ChoiceButton(selected?.quality?.takeIf { it.isNotBlank() } ?: quality, quality,
+                        ChoiceButton(service.selected?.quality?.takeIf { it.isNotBlank() } ?: quality, quality,
                             menu == "quality", { menu = "quality" }, { menu = null }) {
                             streams.forEach { stream ->
                                 ChoiceItem(stream.quality.ifBlank { quality }, selected == stream) {
-                                    if (selected != stream) service.switchTo(stream)
+                                    service.switchTo(stream)
                                     menu = null
                                 }
                             }

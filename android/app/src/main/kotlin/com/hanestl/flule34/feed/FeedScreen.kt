@@ -2,7 +2,6 @@
 
 package com.hanestl.flule34.feed
 
-import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -93,19 +92,14 @@ fun FeedScreen(
     initialCollection: DiscoveryItem? = null, onExit: (() -> Unit)? = null,
 ) {
     val app = LocalContext.current.applicationContext as HaruApp
-    var revision by remember { mutableIntStateOf(0) }
-    DisposableEffect(app) {
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> revision++ }
-        app.prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { app.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
     val prefs = app.prefs
-    val owners = remember(revision) {
-        Site.entries.associateWith { it.searchOwner(prefs.getString("account_${it.name}_id", null)) }
+    val values = rememberPreferenceValues(prefs, UiSettings.feed)
+    val owners = remember(values) {
+        Site.entries.associateWith { it.searchOwner(values["account_${it.name}_id"] as? String) }
     }
     val state = rememberFeedState(homeSite, owners, initialKind, initialQuery)
     if (homeSite == Site.R34 && initialQuery.isBlank() && initialCollection == null) {
-        val orientation = ContentOrientation.from(prefs.getString("defaultOrientation", null))
+        val orientation = ContentOrientation.from(values["defaultOrientation"] as? String)
         if (!state.initialized) state.syncHomeOrientation(orientation)
         LaunchedEffect(state, orientation) { state.syncHomeOrientation(orientation) }
     }
@@ -153,10 +147,10 @@ fun FeedScreen(
             }
         }
         val back = rememberFeedBack(state, onExit)
-        val columns = LayoutColumns.VIDEO.read(prefs)
-        val hidden = prefs.getBoolean("blurThumbnails", false)
-        val preview = prefs.getBoolean("preview", true)
-        val prefetch = prefs.getBoolean("prefetch", true)
+        val columns = LayoutColumns.VIDEO.resolve(values[LayoutColumns.VIDEO.key])
+        val hidden = values["blurThumbnails"] == true
+        val preview = values["preview"] != false
+        val prefetch = values["prefetch"] != false
         val results: @Composable (Listing, Timeline) -> Unit = { request, page ->
             val category = request.channel
             key(page) {
@@ -186,7 +180,7 @@ fun FeedScreen(
             if (channel != null) {
                 HomeChannelPager(state, site, channels, openFilters = { sheet = true }) { request ->
                     if (request.channel?.following == true && user.isNullOrBlank()) {
-                        FollowingSignedOut(site) { revision++ }
+                        FollowingSignedOut(site) {}
                     } else {
                         results(request, remember(request) { state.timeline(request) })
                     }

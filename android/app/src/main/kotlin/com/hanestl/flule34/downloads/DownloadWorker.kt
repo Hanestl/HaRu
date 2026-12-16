@@ -16,10 +16,6 @@ import kotlinx.coroutines.*
 
 private const val GROUP = "flule34-background-tasks"
 
-internal val Stream.downloadable: Boolean
-    get() = (url.startsWith("https://") || url.startsWith("http://")) &&
-        !url.substringBefore('?').endsWith(".m3u8", true) && !quality.equals("HLS", true)
-
 // Waiting for a transfer slot must not count as a WorkManager retry.
 internal class DownloadSlots(private val limit: () -> Int) {
     private val waiting = ArrayDeque<CompletableDeferred<Unit>>()
@@ -64,7 +60,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             downloadFiles.withLock(record) {
                 val row = app.findDownload(record)
                 if (row == null || row.task != token || !row.active) Result.success()
-                else perform(row)
+                else perform(row).also { DownloadDestinations.prune(app) }
             }
         }
     }
@@ -74,7 +70,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         try {
             setForeground(notification(null))
             // Recovery can also involve a long sequential read from a remote provider.
-            if (app.recoverPublished(row, tree)) return Result.success()
+            // Recheck the original tree even if the user changed their default directory.
+            val previous = if (row.hasUnverifiedDocument) documentTree(row.path) else tree
+            if (app.recoverPublished(row, previous)) return Result.success()
+            if (row.hasUnverifiedDocument) throw IOException("Copy requires confirmation")
             saving = false
             if (!app.updateDownload(row) { put("state", "running") }) return Result.success()
             val file = app.partial(row)
@@ -101,8 +100,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val retry = !storage && e is IOException && e !is MissingSource && row.error != "retry"
             val reason = when {
                 retry -> "retry"
-                storage -> "storage"
                 e is MissingSource -> "source"
+                storage -> "storage"
                 e is IOException -> "network"
                 else -> "interrupted"
             }

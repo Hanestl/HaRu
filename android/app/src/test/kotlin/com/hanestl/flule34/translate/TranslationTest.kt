@@ -223,6 +223,40 @@ class TranslationTest {
         assertEquals(mapOf(other to unrelated), index.snapshots.value?.rows)
     }
 
+    @Test fun cooldownExpiresFromLastFailureAndEvictsOldestWithoutExtendingOnRead() {
+        var now = 0L
+        val cooldown = TranslationCooldown(2) { now }
+        val b = key.copy(target = "ja")
+        val c = key.copy(site = HANIME)
+        cooldown.failed(key)
+        now = 100L
+        cooldown.failed(b)
+        assertTrue(cooldown.blocked(key))
+        cooldown.failed(c)
+        assertFalse(cooldown.blocked(key))
+        now += 5_000L
+        cooldown.failed(b)
+        now = 60_099L
+        assertTrue(cooldown.blocked(c))
+        now++
+        assertFalse(cooldown.blocked(c))
+        assertTrue(cooldown.blocked(b))
+        now += 5_000L
+        assertFalse(cooldown.blocked(b))
+    }
+
+    @Test fun manualSuccessClearsOnlyItsOwnFailureAndConfigChangeClearsAll() {
+        val cooldown = TranslationCooldown()
+        val other = key.copy(target = "ja")
+        cooldown.failed(key)
+        cooldown.failed(other)
+        cooldown.succeeded(key)
+        assertFalse(cooldown.blocked(key))
+        assertTrue(cooldown.blocked(other))
+        cooldown.clear()
+        assertFalse(cooldown.blocked(other))
+    }
+
     @Test fun simultaneousRequestsShareTheAnswerAndSurviveOneCancellation() = runBlocking {
         val requests = TranslationRequests(this)
         val answer = CompletableDeferred<String>()

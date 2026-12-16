@@ -55,6 +55,16 @@ private fun height(label: String, url: String = ""): Int? {
 
 private fun Stream.height() = height(quality, url)
 
+// The player keeps its prepared URL. A refreshed menu may have new signatures and headers.
+internal fun selectedQualityStream(streams: List<Stream>, playing: Stream?): Stream? {
+    if (playing == null) return null
+    streams.firstOrNull { it == playing }?.let { return it }
+    streams.firstOrNull { it.url == playing.url }?.let { return it }
+    val label = playing.quality.trim()
+    if (label.isEmpty()) return null
+    return streams.firstOrNull { it.quality.trim().equals(label, ignoreCase = true) }
+}
+
 internal fun chooseStream(streams: List<Stream>, quality: String): Stream? {
     if (quality != "auto") streams.firstOrNull { it.quality.equals(quality, ignoreCase = true) }?.let { return it }
     val target = height(quality) ?: Int.MAX_VALUE

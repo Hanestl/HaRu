@@ -312,7 +312,7 @@ internal fun OfficialPage(
         if (!checks.isCurrent(landing, web?.url)) return@LaunchedEffect
         tasks.launchTask {
             val profile = try {
-                api.profile()
+                api.profile(webLogin = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -328,7 +328,7 @@ internal fun OfficialPage(
                 OfficialPageHeader(site, login, host, tasks.busy || checks.closed, progress, ::cancel, { web?.reload() }) {
                     tasks.launchTask {
                         withContext(Dispatchers.IO) { CookieManager.getInstance().flush() }
-                        if (login && api.profile() == null) requireLogin()
+                        if (login && api.profile(webLogin = true) == null) requireLogin()
                         finish()
                     }
                 }

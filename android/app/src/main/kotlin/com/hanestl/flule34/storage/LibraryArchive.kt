@@ -71,18 +71,27 @@ private fun JSONObject.entry(): ContentValues {
     return fields
 }
 
-private fun SQLiteDatabase.availableName(base: String, bundled: Boolean): String {
-    var candidate = base
-    var n = 1
-    while (rows("SELECT 1 FROM local_libraries WHERE normalized_name=?", candidate.lowercase()) { true }.isNotEmpty()) {
-        candidate = when {
-            !bundled -> "$base (${n + 1})"
-            n == 1 -> "$base（精选）"
-            else -> "$base（精选 $n）"
+private class ImportNames(db: SQLiteDatabase, private val bundled: Boolean) {
+    private val used = db.rows("SELECT normalized_name FROM local_libraries") { it.getString(0) }.toHashSet()
+    private val next = mutableMapOf<String, Int>()
+
+    fun reserve(base: String): String {
+        val key = base.lowercase()
+        if (used.add(key)) return base
+        var n = next[key] ?: 1
+        while (true) {
+            val candidate = when {
+                !bundled -> "$base (${n + 1})"
+                n == 1 -> "$base（精选）"
+                else -> "$base（精选 $n）"
+            }
+            n++
+            if (used.add(candidate.lowercase())) {
+                next[key] = n
+                return candidate
+            }
         }
-        n++
     }
-    return candidate
 }
 
 // Match literal prefixes rather than LIKE, including library names containing % or _.
@@ -104,6 +113,7 @@ internal suspend fun LocalStore.importLibraries(json: String, bundled: Boolean =
         val keys = mutableSetOf<String>()
         val libraries = root.getJSONArray("libraries").objects()
         transaction { db ->
+            val names by lazy { ImportNames(db, bundled) }
             var imported = 0
             for (library in libraries) {
                 val key = library.required("key")
@@ -122,7 +132,7 @@ internal suspend fun LocalStore.importLibraries(json: String, bundled: Boolean =
                 }
                 if (!bundled || videos.isNotEmpty()) {
                     val base = if (prior == null) name else "$name（内置新增 v$version）"
-                    val id = db.newLibrary(db.availableName(base, bundled), key.takeIf { bundled && prior == null })
+                    val id = db.newLibrary(names.reserve(base), key.takeIf { bundled && prior == null })
                     for (video in videos.asReversed()) {
                         video.put("library_id", id)
                         db.insertOrThrow("local_library_videos", null, video)

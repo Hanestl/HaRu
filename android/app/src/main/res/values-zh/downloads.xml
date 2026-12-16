@@ -51,12 +51,12 @@
     <string name="downloads_path_label">视频保存路径：%1$s</string>
     <string name="downloads_unavailable">暂时无法核实文件，请检查存储设备和访问权限。</string>
     <string name="downloads_summary">共 %1$d 个任务 · 已完成 %2$d 个 · 约占用 %3$s</string>
-    <string name="downloads_keep_hint">取消进行中的任务并清理未完成文件，保留已下载的视频。</string>
+    <string name="downloads_keep_hint">停止进行中的任务并清理应用内临时数据，保留公共文件。</string>
     <string name="downloads_invalid_hint">只移除失效记录，不会删除外部文件。</string>
-    <string name="downloads_files_hint">取消进行中的任务，清理未完成文件并删除校验匹配的视频。无法删除文件的记录会保留。</string>
+    <string name="downloads_files_hint">删除校验匹配的视频和记录，清理应用内临时数据。未核实的文件会保留。</string>
     <string name="downloads_unverified_hint">文件尚未通过校验，只能移除记录。</string>
     <string name="downloads_ready_hint">可以保留已下载的视频，也可以同时删除文件和记录。</string>
-    <string name="downloads_partial_hint">移除记录会停止该任务并清理未完成文件。</string>
+    <string name="downloads_partial_hint">移除记录会停止任务并清理应用内临时数据。所选目录中未核实的文件会保留。</string>
     <string name="downloads_invalid_title">移除失效记录？</string>
     <string name="downloads_one_title">删除下载？</string>
     <string name="downloads_only_record">移除记录</string>
@@ -65,4 +65,6 @@
     <string name="downloads_recheck">重新检查</string>
     <string name="downloads_again">重新下载</string>
     <string name="downloads_again_hint">原文件可能仍然存在。重新下载会保留原文件，并将这条记录关联到新副本。是否继续？</string>
+    <string name="downloads_publishing">正在保存并校验文件</string>
+    <string name="downloads_pending_copy">上次保存的文件尚未通过校验。请重新检查，或确认后另存新副本。</string>
 </resources>

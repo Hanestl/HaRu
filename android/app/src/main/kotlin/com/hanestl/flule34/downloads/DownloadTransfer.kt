@@ -73,11 +73,11 @@ internal class DownloadTransfer(
         if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
         val body = response.body ?: throw IOException("Empty response")
         val mime = body.contentType()?.toString().orEmpty().lowercase()
-        if (mime.startsWith("text/") || "mpegurl" in mime || "json" in mime) throw MissingSource()
+        if (mime.startsWith("text/") || "mpegurl" in mime || "json" in mime || "xml" in mime) throw MissingSource()
         val range = responseRange(response.code, response.header("Content-Range"), body.contentLength(), offset)
         if (range.offset == 0L) {
-            val prefix = response.peekBody(128).string().trimStart().lowercase()
-            if (prefix.startsWith("#extm3u") || prefix.startsWith("<!doctype html") || prefix.startsWith("<html")) {
+            val prefix = response.peekBody(512).string().removePrefix("\uFEFF").trimStart().lowercase()
+            if (prefix.startsWith("#extm3u") || prefix.startsWith("<") || prefix.startsWith("{")) {
                 throw MissingSource()
             }
         }

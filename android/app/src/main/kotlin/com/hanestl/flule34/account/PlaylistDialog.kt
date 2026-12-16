@@ -39,13 +39,20 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+internal sealed interface QueueStep {
+    data object End : QueueStep
+    data object Replay : QueueStep
+    data class Select(val index: Int) : QueueStep
+}
+
 internal enum class QueueMode(val label: Int) {
     ORDER(R.string.queue_order), ONE(R.string.player_loop), ALL(R.string.queue_all);
 
-    fun next(index: Int, size: Int): Int? = when {
-        index + 1 < size -> index + 1
-        this == ALL && size > 0 -> 0
-        else -> null
+    fun next(index: Int, size: Int): QueueStep = when {
+        index + 1 < size -> QueueStep.Select(index + 1)
+        this != ALL || size == 0 -> QueueStep.End
+        size == 1 -> QueueStep.Replay
+        else -> QueueStep.Select(0)
     }
 }
 
@@ -100,11 +107,7 @@ internal fun PlaylistDialog(
         showList = false
         if (target != index || detail == null) pending = QueueRequest(target, notifyEnd)
     }
-    fun next(automatic: Boolean) {
-        if (!end || index < videos.lastIndex) select(index + 1, notifyEnd = !automatic)
-        else if (mode == QueueMode.ALL) select(0)
-        else if (!automatic && messages.currentSnackbarData == null) scope.launch { messages.showSnackbar(lastMessage) }
-    }
+    fun next(automatic: Boolean) = select(index + 1, notifyEnd = !automatic)
     LaunchedEffect(pending) {
         val request = pending ?: return@LaunchedEffect
         val requested = request.index
@@ -115,12 +118,18 @@ internal fun PlaylistDialog(
                 snapshotFlow { latestVideos.size > requested || latestEnd }.first { it }
             }
             if (requested >= latestVideos.size) {
-                val nextIndex = mode.next(index, latestVideos.size)
-                if (nextIndex == null) {
-                    if (request.notifyEnd) scope.launch { messages.showSnackbar(lastMessage) }
-                    return@LaunchedEffect
+                // The final page can be empty. Reassigning the same detail would leave Media3 ended.
+                when (val step = mode.next(index, latestVideos.size)) {
+                    QueueStep.End -> {
+                        if (request.notifyEnd) scope.launch { messages.showSnackbar(lastMessage) }
+                        return@LaunchedEffect
+                    }
+                    QueueStep.Replay -> {
+                        pause.replayQueueItem()
+                        return@LaunchedEffect
+                    }
+                    is QueueStep.Select -> target = step.index
                 }
-                target = nextIndex
             }
             val item = latestVideos.getOrNull(target) ?: return@LaunchedEffect
             // A failed switch must not detach the current player or move the queue cursor.
