@@ -52,10 +52,20 @@ Assert-Rejected { Assert-HaruInstallable @("E: uses-sdk") } "Incomplete release 
 Assert-Rejected { Assert-HaruInstallable @("E: application") } "Incomplete release manifest"
 
 $signer = "Signer #1 certificate SHA-256 digest: dcaa6ff2d850d6353a32fe77d7f826155a47c368f070d06fff2df171c02283e6"
+$v2Signer = $signer.Replace("Signer #1", "V2 Signer:")
 Assert-HaruSigner @($signer)
+Assert-HaruSigner @("V2 Signer: certificate DN: example", $v2Signer, "V2 Signer: certificate SHA-1 digest: example")
 Assert-Rejected { Assert-HaruSigner @("Signer #1 certificate DN: example") } "certificate"
 Assert-Rejected { Assert-HaruSigner @($signer.Replace("dcaa", "0000")) } "certificate"
 Assert-Rejected { Assert-HaruSigner @($signer, $signer.Replace("#1", "#2")) } "certificate"
+Assert-Rejected { Assert-HaruSigner @($v2Signer.Replace("dcaa", "0000")) } "certificate"
+Assert-Rejected { Assert-HaruSigner @($v2Signer, $v2Signer) } "certificate"
+Assert-Rejected { Assert-HaruSigner @($signer, $v2Signer) } "certificate"
+Assert-Rejected { Assert-HaruSigner @($v2Signer, $signer.Replace("#1", "#2")) } "certificate"
+Assert-Rejected { Assert-HaruSigner @($signer.Replace("#1", "#2")) } "certificate"
+Assert-Rejected { Assert-HaruSigner @($v2Signer.Replace("V2", "Unknown")) } "certificate"
+Assert-Rejected { Assert-HaruSigner @($v2Signer.Substring(0, $v2Signer.Length - 1)) } "certificate"
+Assert-Rejected { Assert-HaruSigner @($v2Signer.Replace("certificate", "public key")) } "certificate"
 
 $entry = @{ type = "SINGLE"; outputFile = "app-release.apk"; versionName = "2.7.1"; versionCode = 20053 }
 $metadata = @{ artifactType = @{ type = "APK" }; applicationId = "com.hanestl.flule34"; variantName = "release"; elements = @($entry) }
@@ -98,4 +108,4 @@ Assert-HaruDownloadPaths $paths
 Assert-Rejected { Assert-HaruDownloadPaths ($paths -creplace "Download/Flule34/", "Download/") } "shared download directory"
 Assert-Rejected { Assert-HaruDownloadPaths ($paths + "  E: root-path") } "shared download directory"
 Assert-Rejected { Assert-HaruDownloadPaths ($paths -creplace "external-path", "files-path") } "shared download directory"
-Write-Host "Upgrade policy passed: 10 accepted and 42 rejected cases"
+Write-Host "Upgrade policy passed: 11 accepted and 50 rejected cases"

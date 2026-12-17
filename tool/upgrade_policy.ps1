@@ -115,8 +115,10 @@ function Assert-HaruSigner {
 
     # Public certificate of the v2.6.2 ARM64 release.
     $expectedSigner = "dcaa6ff2d850d6353a32fe77d7f826155a47c368f070d06fff2df171c02283e6"
-    $signers = @($Certs | Where-Object { $_ -match "^Signer #[0-9]+ certificate SHA-256 digest:" })
-    if ($signers.Count -ne 1 -or $signers[0].Trim() -ne "Signer #1 certificate SHA-256 digest: $expectedSigner") {
+    # Count all certificate digests before accepting either apksigner format (Build Tools 36/37).
+    $signers = @($Certs -match "certificate SHA-256 digest:")
+    if ($signers.Count -ne 1 -or
+        $signers[0].Trim() -notmatch "^(Signer #1|V2 Signer:) certificate SHA-256 digest: $expectedSigner$") {
         throw "Signing certificate does not match the existing HaRu distribution"
     }
 }
