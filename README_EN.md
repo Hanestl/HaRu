@@ -1,70 +1,63 @@
 <p align="center">
-  <img src="assets/branding/haru_icon.svg" width="128" alt="HaRu icon">
+  <img src="assets/branding/haru_icon.svg" width="104" alt="HaRu">
 </p>
 
 <h1 align="center">HaRu</h1>
 
-<p align="center">An independent Android client for Rule34Video and Hanime</p>
+<p align="center">Browse Rule34Video and Hanime on Android and organize your playlists and local collections.</p>
+
+<p align="center">
+  <a href="https://github.com/Hanestl/HaRu/releases/latest"><strong>Download the latest APK</strong></a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/Hanestl/HaRu/issues">Report an issue</a>
+</p>
 
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong> · <a href="README_JA.md">日本語</a> · <a href="README_KO.md">한국어</a></p>
 
-HaRu uses the existing pages, endpoints, and media sources of both websites to provide equal but independent browsing, account, library, and playback experiences in one app.
-
 > [!IMPORTANT]
-> This project is not affiliated with Rule34Video or Hanime. It is intended only for users who are of legal age and may lawfully access this content where they live.
+> HaRu is an independent, unofficial client for adults who can legally access this content where they live.
 
-## Core experience
+## Install
 
-- R34V and Hanime are equal top-level sources with separate home feeds, search, filters, and account state;
-- The library is organized by Local, R34V, and Hanime, covering history, favorites or likes, playlists, subscriptions, watch later, local collections, and downloads;
-- Hanime supports sign-in and Cloudflare verification, category browsing, advanced filters, ratings, watch later, creator subscriptions, playlists, and comment interactions;
-- Video pages support multiple qualities, downloads, playback memory, speed control, background and loop playback, plus a collapsible player while paused;
-- Feeds use caching, adjacent-content prefetching, failure recovery, one- or two-column layouts, and persistent scroll and filter state;
-- Local collections work without an account, and the multilingual content translation library can be edited, imported, and exported;
-- The interface supports Simplified Chinese, English, Japanese, and Korean. Bottom navigation and library scopes can be reordered;
-- Local diagnostic logs are redacted, size-limited, retained for seven days, and leave the device only when explicitly exported.
+Download `HaRu-X.Y.Z.apk` from **Assets** on the [latest release page](https://github.com/Hanestl/HaRu/releases/latest) and open it on your device. The same APK runs on `arm64-v8a` and `x86_64` devices with Android 7.0 or later.
 
-## Installation
+## Browse and watch
 
-Download `HaRu-X.Y.Z.apk` from [GitHub Releases](https://github.com/Hanestl/HaRu/releases/latest), where `X.Y.Z` is the version number. The same APK supports `arm64-v8a` and `x86_64`. Use `SHA256SUMS.txt` from the same release to verify the file.
+- **Find a video.** Search R34V or Hanime and filter by tag. When you return from a video, your filters and scroll position are still there.
+- **Pick up where you left off.** Resume playback, change quality or speed, or play a whole playlist in sequence.
+- **Read the discussion.** Pause and collapse the player to read the description and comments. Enable background playback to keep listening in another app.
+- **Translate titles and tags.** Edit individual translations or import and export your glossary. The interface supports Simplified Chinese, English, Japanese and Korean.
 
-HaRu requires Android 7.0 (API 24) or later. Android may ask you to allow your browser or file manager to install unknown apps.
+## Your library
 
-### Upgrading from an older version
+Use **Local** to group videos from both sites in a single collection. To edit a playlist on a website, choose that site instead.
 
-Install a newer official release with the same signing certificate over the existing app on the same device. **Do not uninstall the app or clear its data first.** If Android reports a signature mismatch, stop and check the source of the APK.
+| View | What you can do |
+| --- | --- |
+| Local | Organize collections, check playback progress and manage downloads. These stay on your device when you switch accounts. |
+| R34V | Browse favorites and create or edit public and private playlists. |
+| Hanime | Find your Watch Later list, creator subscriptions and playlists. |
 
-The native app reuses the existing database for local collections, playback progress, and download records, and imports compatible settings. You may need to sign in again and re-enter your translation service API key. The separate debug build (`.nativedebug`) does not read release app data.
+Each site has its own sign-in session. Signing out of one leaves the other signed in. You can reorder the library views and bottom navigation in Settings.
 
-## Data and privacy
+## Privacy
 
-Android WebView cookies maintain website sessions. HaRu stores account IDs in private app storage and does not store website passwords directly. Local collections, download records, playback progress, settings, search history, and translations remain on the device. The app includes no advertising, analytics, or third-party crash-reporting SDKs.
+HaRu includes no advertising or analytics SDKs. Search history is separate for each site and account. You can disable recording or clear past searches in privacy settings. Automatic translation is off by default. Online translation sends the selected text to your chosen provider. See the [privacy policy](PRIVACY.md).
 
-When you are signed in, HaRu saves searches separately for each site and account. In privacy settings, you can stop saving new searches or clear the current account’s search history. To sign out of a site, open its account page.
+<details>
+<summary>Build from source</summary>
 
-Website account data remains under the control of each website. See [PRIVACY.md](PRIVACY.md) for details.
-
-## Local build
-
-Kotlin · Jetpack Compose · JDK 21 · Android SDK 37.1
+Kotlin · Jetpack Compose · JDK 21 · Android SDK Platform 37.1
 
 ```powershell
 cd android
 .\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
 
-Release signing and publishing are documented in [docs/release.md](docs/release.md).
+Debug APK: `android/app/build/outputs/apk/debug/app-debug.apk`
 
-## Known boundaries
+[Signing and publishing](docs/release.md)
 
-- Features depend on the websites' current HTML, endpoints, and sign-in flows; parser updates may be required after site changes;
-- The app does not bypass permissions, paywalls, regional restrictions, or Cloudflare verification;
-- Video URLs may expire, so playback and downloads refresh their sources when necessary.
+</details>
 
-## License
+---
 
-The project is released under the [MIT License](LICENSE). Third-party notices are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-## Links
-
-- [LINUX DO](https://linux.do/)
+[MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [LINUX DO](https://linux.do/)
