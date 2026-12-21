@@ -1,6 +1,5 @@
 <resources>
     <string name="privacy_preferences">履歴の設定</string>
-    <string name="privacy_credentials">ログイン情報の管理</string>
     <string name="privacy_cleanup">端末のデータを消去</string>
     <string name="privacy_login_empty">ログイン情報は保存されていません</string>
     <string name="privacy_visits">閲覧履歴</string>

@@ -25,7 +25,7 @@ data class Video(
 data class Stream(val url: String, val quality: String, val headers: Map<String, String> = emptyMap())
 
 data class HanimeTag(val value: String, val genre: String)
-data class HanimeArtistSearch(val query: String, val genre: String)
+data class HanimeArtistSearch(val query: String, val genre: String, val sort: String = "")
 
 data class Detail(
     val video: Video,

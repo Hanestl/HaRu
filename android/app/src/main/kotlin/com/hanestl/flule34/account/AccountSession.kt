@@ -6,7 +6,8 @@ import com.hanestl.flule34.Site
 // successive logins. Hold the monitor only for local state transitions, never for HTTP.
 internal class AccountSession {
     class Token(val owner: String?)
-    private var current = Token(null)
+    @Volatile private var current = Token(null)
+    private val cookieLock = Any()
     private var changing = false
 
     @Synchronized fun capture(owner: () -> String?): Token {
@@ -20,12 +21,11 @@ internal class AccountSession {
         if (expected !== current || expected.owner != owner()) rejected()
     }
 
-    // Carry an unconfirmed sign-out across the prompt. A new login (even for the same
-    // owner) or any intervening transition invalidates both retry and local confirmation.
-    @Synchronized fun pendingLogout(expected: Token, owner: () -> String?): Token {
-        check(expected, owner)
-        current = Token(expected.owner)
-        return current
+    fun cookieToken(): Token = current
+
+    // CookieManager can block on WebView startup. Never hold the account monitor while calling it.
+    fun <T> withCookies(expected: Token, action: () -> T): T? = synchronized(cookieLock) {
+        if (expected === current) action() else null
     }
 
     // Publish identity and invalidate account-scoped caches under the same generation check.

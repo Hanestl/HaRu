@@ -23,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import com.hanestl.flule34.storage.libraryFilterSaver
 import androidx.compose.ui.platform.testTag
@@ -77,24 +78,17 @@ internal fun AccountLibraryContent(
     val current = pager?.currentPage ?: selected
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize()) {
-        PrimaryScrollableTabRow(selectedTabIndex = current, edgePadding = 0.dp, minTabWidth = 48.dp,
-            containerColor = MaterialTheme.colorScheme.background) {
-            tabs.forEachIndexed { index, tab ->
-                val title = when (tab) {
-                    Shelf.HISTORY -> R.string.libscope_history
-                    Shelf.FOLLOWING -> R.string.libscope_following
-                    Shelf.LIKES -> R.string.libscope_likes
-                    else -> tab.label
-                }
-                Tab(selected = index == current,
-                    selectedContentColor = MaterialTheme.colorScheme.primary,
-                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    onClick = {
-                        if (pager == null) selected = index
-                        else scope.launch { pager.scrollToPage(index) }
-                    },
-                    text = { Text(stringResource(title), maxLines = 1) })
-            }
+        val titles = tabs.map { tab ->
+            stringResource(when (tab) {
+                Shelf.HISTORY -> R.string.libscope_history
+                Shelf.FOLLOWING -> R.string.libscope_following
+                Shelf.LIKES -> R.string.libscope_likes
+                else -> tab.label
+            })
+        }
+        LibraryTabs(titles, current) { index ->
+            if (pager == null) selected = index
+            else scope.launch { pager.scrollToPage(index) }
         }
         if (pager == null || owner == null) {
             SignedOut(site)
@@ -146,6 +140,7 @@ private val shelfChildSaver = androidx.compose.runtime.saveable.listSaver<Collec
 @Composable
 internal fun AccountShelf(api: AccountApi, shelf: Shelf, onVideo: (Video) -> Unit,
                           active: Boolean = true, cacheKey: ShelfKey? = null,
+                          unfollow: suspend (CollectionItem) -> Unit = api::unfollow,
                           fetch: suspend (CollectionItem?, Int, String) -> Page = { item, page, sort ->
                               api.page(shelf, page, item, sort)
                           }) {
@@ -173,7 +168,7 @@ internal fun AccountShelf(api: AccountApi, shelf: Shelf, onVideo: (Video) -> Uni
                     ShelfResults(api, shelf, null, PlaylistFilter(), false, {}, {
                         focus.clearFocus()
                         child = it
-                    }, onVideo, tasks, pages, active, notify)
+                    }, onVideo, tasks, pages, active, notify, unfollow = unfollow)
                 }
             }
         } else {
@@ -254,6 +249,9 @@ internal fun Tasks.loadPlaylistForm(isolated: Tasks, load: suspend () -> Unit) {
     if (canRetryRead) isolated.launchTask(load) else launchTask(load)
 }
 
+// No verified single-item delete on this site. Open the actual site history, not a local hide.
+internal val LocalRuleHistoryPage = staticCompositionLocalOf<(() -> Unit)?> { null }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ShelfResults(
@@ -261,10 +259,21 @@ private fun ShelfResults(
     update: (PlaylistFilter) -> Unit, open: (CollectionItem) -> Unit, onVideo: (Video) -> Unit,
     tasks: Tasks, pages: ShelfPages, active: Boolean, notify: (Int) -> Unit = {}, queue: PlaylistQueue? = null,
     translations: TranslationQuery? = null,
+    unfollow: suspend (CollectionItem) -> Unit = api::unfollow,
 ) {
     var editor by remember { mutableStateOf<Pair<CollectionItem?, PlaylistForm>?>(null) }
     var deletion by remember { mutableStateOf<CollectionItem?>(null) }
     var removal by remember { mutableStateOf<Video?>(null) }
+    var webHistory by remember(pages) { mutableStateOf(false) }
+    val manageHistory: (() -> Unit)? = if (api.site == Site.R34 && shelf == Shelf.HISTORY && active) {
+        { webHistory = true }
+    } else null
+    if (webHistory && manageHistory != null) {
+        OfficialPage(Site.R34, "/my/history/", login = false, dismiss = { webHistory = false }, done = {
+            webHistory = false
+            if (!tasks.busy) tasks.launchRead { pages.load(1) }
+        })
+    }
     val playlists = shelf == Shelf.PLAYLISTS
     val insidePlaylist = playlists && child != null
     val queuePlayback = queue != null
@@ -285,7 +294,8 @@ private fun ShelfResults(
     val page = pages.content
     val number = pages.number
     val end = pages.end
-    val foreground = active && session == null && editor == null && deletion == null && removal == null && pagingForeground()
+    val foreground = active && !webHistory && session == null && editor == null && deletion == null &&
+        removal == null && pagingForeground()
     fun loadMore() {
         if (!foreground) return
         if (feedFilter == null) pages.requestNext(tasks) else pages.searchMore(tasks, feedFilter, translations)
@@ -312,6 +322,7 @@ private fun ShelfResults(
     }
     if (searchHint != null) {
         PlaylistSearch(filter, api.site == Site.R34, update,
+            artist = child.takeIf { api.site == Site.HANIME && shelf == Shelf.FOLLOWING },
             ready = !videos.isNullOrEmpty() && !tasks.busy && !pages.needsRefill, hint = searchHint, history = history,
             onSubmit = { if (foreground) pages.searchMore(tasks, localFilter, translations) },
             onApply = { selected ->
@@ -390,16 +401,31 @@ private fun ShelfResults(
         })
         return
     }
-    // Keep the artist grid in place during a refresh, including a failed read.
-    val keepArtists = hanimeArtists && page.items.isNotEmpty() &&
-        (tasks.refreshing || (tasks.error == R.string.account_failure && tasks.canRetryRead))
+    // An append retry belongs to the existing list. A failed refresh or mutation
+    // must stay visible even if the user is still at the top of a long page.
+    val appendFailed = pages.appending && !page.empty && tasks.error != 0 && tasks.canRetryRead
+    val refreshPage: () -> Unit = { tasks.launchRead(pages.pageRead(1, feedFilter, translations)) }
+    val appendStatus: @Composable () -> Unit = {
+        if (appendFailed) {
+            if (tasks.error == R.string.account_failure) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("shelf-append-error"),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.shelf_append_failed), Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.error)
+                    TextButton({ tasks.retryOr(refreshPage) }) { Text(stringResource(R.string.account_retry)) }
+                }
+            } else tasks.Status(api.site, refreshPage)
+        }
+    }
     if (editTasks !== tasks && editTasks.busy) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
-    } else if (!keepArtists && !(tasks.busy && number > 0)) {
-        tasks.Status(api.site) { tasks.launchRead(pages.pageRead(1, feedFilter, translations)) }
+    } else if (!appendFailed && !(tasks.busy && number > 0)) {
+        tasks.Status(api.site, refreshPage)
     }
     val footer: @Composable () -> Unit = {
-        if (tasks.busy && !tasks.refreshing) {
+        if (appendFailed) {
+            appendStatus()
+        } else if (tasks.busy && !tasks.refreshing) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
         } else if (!end && !refill && tasks.error == 0 && number > 0) {
             PageBoundary(number, foreground) { loadMore() }
@@ -413,9 +439,7 @@ private fun ShelfResults(
         }
     }, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            if (hanimeArtists) {
-                HanimeArtists(pages, tasks, LayoutColumns.SUBSCRIPTIONS.read(app().prefs), open, active)
-            } else if (shelf == Shelf.FOLLOWING && child == null && page.empty && end && tasks.error == 0) {
+            if (subscriptionDirectory && page.empty && end && tasks.error == 0) {
                 TopLazyColumn(Modifier.fillMaxSize()) {
                     item {
                         Box(Modifier.fillMaxWidth().heightIn(min = 360.dp).padding(24.dp), contentAlignment = Alignment.Center) {
@@ -423,9 +447,13 @@ private fun ShelfResults(
                         }
                     }
                 }
-            } else if (shelf == Shelf.FOLLOWING && child == null) {
+            } else if (hanimeArtists) {
+                HanimeArtists(pages, tasks, LayoutColumns.SUBSCRIPTIONS.read(app().prefs), open,
+                    active && deletion == null, appendStatus) { deletion = it }
+            } else if (subscriptionDirectory) {
                 SubscriptionBrowser(pages, tasks, LayoutColumns.SUBSCRIPTIONS.read(app().prefs), open,
-                    { deletion = it }, api.activityCache, active, avatars = app().subscriptionAvatars) {
+                    { deletion = it }, api.activityCache, active && deletion == null, avatars = app().subscriptionAvatars,
+                    appendStatus = appendStatus) {
                     api.page(Shelf.FOLLOWING, 1, it).videos
                 }
             } else if (hanimeDirectory && page.empty && tasks.error == 0) {
@@ -453,7 +481,9 @@ private fun ShelfResults(
                     CircularProgressIndicator(Modifier.testTag("shelf-filtering"))
                 }
             } else if (videos.isEmpty() && (filter.active && page.videos.isNotEmpty() || page.empty && !end && number > 0)) {
-                if (tasks.error == 0) {
+                if (appendFailed) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) { appendStatus() }
+                } else if (tasks.error == 0) {
                     if (end) ShelfMessage(R.string.libscope_filtered_empty, showIcon = !queuePlayback, filtered = true,
                         onContinue = { update(PlaylistFilter()) })
                     else {
@@ -483,16 +513,18 @@ private fun ShelfResults(
                 val openVideo: (Video) -> Unit = { video ->
                     if (queue == null) onVideo(video) else if (!tasks.busy && !pages.needsRefill) openQueue(video)
                 }
-                gridState.SaveableStateProvider("videos") {
-                    ShelfVideoGrid(videos, LayoutColumns.VIDEO.read(prefs), hidden, preview, shelf,
-                        openVideo, onVideo, { target = it }, queuePlayback = queuePlayback,
-                        remove = if (canRemove && !tasks.busy && !pages.needsRefill) ({ removal = it }) else null,
-                        onPlaylistRemoved = { video, id ->
-                            if (queuePlayback && child?.id == id) pages.videoRemoved(video)
-                        },
-                        onNearEnd = {
-                            if (session == null && target == null && removal == null) loadMore()
-                        }, footer = footer)
+                CompositionLocalProvider(LocalRuleHistoryPage provides manageHistory) {
+                    gridState.SaveableStateProvider("videos") {
+                        ShelfVideoGrid(videos, LayoutColumns.VIDEO.read(prefs), hidden, preview, shelf,
+                            openVideo, onVideo, { target = it }, queuePlayback = queuePlayback,
+                            remove = if (canRemove && !tasks.busy && !pages.needsRefill) ({ removal = it }) else null,
+                            onPlaylistRemoved = { video, id ->
+                                if (queuePlayback && child?.id == id) pages.videoRemoved(video)
+                            },
+                            onNearEnd = {
+                                if (session == null && target == null && removal == null) loadMore()
+                            }, footer = footer)
+                    }
                 }
                 target?.let { video ->
                     PreviewDialog(app(), video, { target = null }) { target = null; openVideo(video) }
@@ -517,7 +549,7 @@ private fun ShelfResults(
                     pages.content = page.copy(items = page.items - item)
                     if (ruleDirectory) notify(R.string.rule_directory_deleted)
                 } else {
-                    api.unfollow(item)
+                    unfollow(item)
                     pages.subscriptionRemoved(item)
                 }
             }
@@ -530,7 +562,7 @@ private fun ShelfResults(
                 dismissButton = { TextButton(dismiss) { Text(stringResource(R.string.feed_cancel)) } })
         } else if (ruleDirectory) {
             ConfirmRulePlaylistDelete(item.name, dismiss, confirm)
-        } else if (subscriptionDirectory && api.site == Site.R34) {
+        } else if (subscriptionDirectory) {
             ConfirmRuleUnsubscribe(item.name, dismiss, confirm)
         } else {
             Confirm(if (playlists) R.string.account_delete else R.string.account_unfollow, item.name, dismiss, confirm)

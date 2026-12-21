@@ -1,0 +1,8 @@
+<resources>
+    <string name="card_manage_favorite">즐겨찾기 관리…</string>
+    <string name="card_manage_saved">나중에 볼 동영상 관리…</string>
+    <string name="card_manage_like">좋아요 관리…</string>
+    <string name="card_add_favorite">즐겨찾기에 추가</string>
+    <string name="card_add_saved">나중에 볼 동영상에 추가</string>
+    <string name="card_unknown_favorite">사이트에서 이 동영상의 즐겨찾기 상태를 확인할 수 없습니다.</string>
+</resources>

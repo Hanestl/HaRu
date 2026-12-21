@@ -1,0 +1,4 @@
+<resources>
+    <string name="site_rate_limited">リクエストが多すぎます。しばらくしてからお試しください。</string>
+    <string name="loading_video_grid">動画を読み込み中</string>
+</resources>

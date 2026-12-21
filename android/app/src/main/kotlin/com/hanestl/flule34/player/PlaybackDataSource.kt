@@ -133,10 +133,10 @@ internal class PlaybackDataSource(
     private fun identify(cache: Cache, spec: DataSpec): MediaVersion? {
         // The anonymous prefix is useful only after the signed-in stream was selected. Avoid
         // adding a validation round trip before its first frame. Tail checks stay in HeadDataSource.
-        if (head != null && spec.position < head.bytes.size && confirmed == null) {
-            val (field, tag) = head.validator ?: return null
-            return MediaVersion(tag, head.total, if (field == "ETag") url.substringBefore('?') else url)
+        val expected = head?.validator?.let { (field, tag) ->
+            MediaVersion(tag, head.total, if (field == "ETag") url.substringBefore('?') else url)
         }
+        if (head != null && spec.position < head.bytes.size && confirmed == null) return expected
         // On a cold miss use the playback response itself. Replays require an online access
         // and version check before exposing any cached byte, including after process death.
         fun useGet(): MediaVersion? {
@@ -154,6 +154,8 @@ internal class PlaybackDataSource(
             if (e.responseCode !in setOf(403, 405, 501)) throw e
             null
         } finally { closeUpstream() }
+        // Never index old prefix bytes under a newer version learned from a later HEAD.
+        if (head != null && result != null && !result.matches(expected)) throw ResumeRejected()
         if (result != null) return result
         // An ordinary GET may provide a reliable tag when HEAD did not. Never pass
         // an unvalidated memory prefix off as a fresh GET in that case.

@@ -29,6 +29,9 @@ import com.hanestl.flule34.Cover
 import com.hanestl.flule34.R
 import com.hanestl.flule34.TopLazyColumn
 import com.hanestl.flule34.Video
+import com.hanestl.flule34.network.LoadIssue
+import com.hanestl.flule34.player.playbackAction
+import com.hanestl.flule34.player.playbackMessage
 import com.hanestl.flule34.storage.storageId
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
@@ -66,7 +69,8 @@ internal fun QueuePanel(
     videos: List<Video>, index: Int, invalid: Set<String>, mode: QueueMode, loading: Boolean,
     hasPrevious: Boolean, onMode: (QueueMode) -> Unit,
     onPrevious: () -> Unit, onNext: () -> Unit, onSelect: (Int) -> Unit,
-    retry: (() -> Unit)?, onAppend: (() -> Unit)? = null, appendFailed: Boolean = false,
+    retry: (() -> Unit)?, onAppend: (() -> Unit)? = null, onAppendRetry: (() -> Unit)? = null,
+    appendIssue: LoadIssue? = null, retryIssue: LoadIssue = LoadIssue.GENERIC,
     info: @Composable () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -81,7 +85,7 @@ internal fun QueuePanel(
         }
     }
     val append by rememberUpdatedState(onAppend)
-    if (pager.settledPage == 1 && onAppend != null && !appendFailed) {
+    if (pager.settledPage == 1 && onAppend != null && appendIssue == null) {
         LaunchedEffect(list, videos.size) {
             snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.key == "queue-footer" }
                 .first { it }
@@ -95,9 +99,9 @@ internal fun QueuePanel(
             QueueControls(mode, !loading, hasPrevious, compact, onMode, onPrevious, onNext)
             if (retry != null) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.queue_load_failed), Modifier.weight(1f), color = MaterialTheme.colorScheme.error,
+                    Text(stringResource(retryIssue.playbackMessage(R.string.queue_load_failed)), Modifier.weight(1f), color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    TextButton(retry) { Text(stringResource(R.string.haru_retry)) }
+                    TextButton(retry) { Text(stringResource(retryIssue.playbackAction(R.string.haru_retry))) }
                 }
             }
             PrimaryTabRow(pager.currentPage, containerColor = MaterialTheme.colorScheme.background) {
@@ -121,8 +125,12 @@ internal fun QueuePanel(
                     }
                     if (onAppend != null) item(key = "queue-footer") {
                         Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                            if (appendFailed) TextButton(onAppend, Modifier.testTag("queue-append-retry")) {
-                                Text(stringResource(R.string.haru_retry))
+                            if (appendIssue != null) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(stringResource(appendIssue.playbackMessage(R.string.feed_failed)),
+                                    style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                                TextButton(onAppendRetry ?: onAppend, Modifier.testTag("queue-append-retry")) {
+                                    Text(stringResource(appendIssue.playbackAction(R.string.haru_retry)))
+                                }
                             } else CircularProgressIndicator(Modifier.size(24.dp))
                         }
                     }

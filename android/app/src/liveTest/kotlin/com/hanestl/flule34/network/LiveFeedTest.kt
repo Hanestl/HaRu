@@ -20,6 +20,30 @@ class LiveFeedTest {
     @Test fun ruleDetailSources() = checkDetail(Site.R34)
     @Test fun hanimeDetailSources() = checkDetail(Site.HANIME)
 
+    // Contrast release order with upload order using the same public artist, without
+    // credentials, per-video reads or assumptions about a fixed number of pages.
+    @Test fun artistDefaultOrderAndLastPage() = anonymous(Site.HANIME) { api ->
+        val name = "PIXY"
+        suspend fun request(page: Int, sort: String? = null) = api.feedPage(Site.HANIME, name, page,
+            if (sort == null) emptyMap() else mapOf("sort" to sort))
+        val first = request(1)
+        val ids = first.videos.map { it.id }
+        check(ids.isNotEmpty() && !first.end)
+        check(request(1, "最新上市").videos.map { it.id } == ids)
+        check(request(1, "最新上傳").videos.map { it.id } != ids)
+        val seen = ids.toMutableSet()
+        for (i in 2..5) {
+            val next = request(i)
+            check(next.videos.isNotEmpty() && seen.addAll(next.videos.map { it.id }))
+            if (next.end) {
+                check(request(i + 1).videos.isEmpty())
+                println("Checked default order, $i pages, ${seen.size} unique IDs and empty page")
+                return@anonymous
+            }
+        }
+        error("Artist pagination did not reach a verified end within the probe limit")
+    }
+
     private fun checkDetail(site: Site) = anonymous(site) { api ->
         val card = api.feed(site).firstOrNull() ?: error("${site.name}: no detail candidate")
         val detail = api.detail(card)

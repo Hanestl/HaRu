@@ -17,12 +17,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.hanestl.flule34.R
-import com.hanestl.flule34.SettingsSwitch
 import com.hanestl.flule34.Site
 import com.hanestl.flule34.app
 import kotlinx.coroutines.CancellationException
@@ -31,30 +29,27 @@ import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal const val SYSTEM_FILL = "nativeLoginSystemAutofill"
-
 @Composable
 internal fun LoginRecoveryObserver() {
     val app = app()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(app, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            for (site in Site.entries) launch {
-                val gate = loginGates.getValue(site)
-                val vault = LoginVault(app, site)
-                // Subscribe before the initial probe so expiry during that read is not missed.
-                gate.expired.onSubscription { emit(Unit) }.collect {
-                    if (!vault.automatic) return@collect
-                    try {
-                        gate.recover {
-                            val notice = withContext(Dispatchers.IO) { AccountApi(app, site).checkSavedLogin() }
-                            if (notice != null) Toast.makeText(app, app.getString(notice, site.label), Toast.LENGTH_LONG).show()
-                        }
-                    } catch (cancel: CancellationException) {
-                        throw cancel
-                    } catch (_: Exception) {
-                        // No sign-out, immediate retry or user-facing credentials on transient failures.
+            val site = Site.R34
+            val gate = loginGates.getValue(site)
+            val vault = LoginVault(app, site)
+            // Subscribe before the initial probe so expiry during that read is not missed.
+            gate.expired.onSubscription { emit(Unit) }.collect {
+                if (!vault.automatic) return@collect
+                try {
+                    gate.recover {
+                        val notice = withContext(Dispatchers.IO) { AccountApi(app, site).checkSavedLogin() }
+                        if (notice != null) Toast.makeText(app, app.getString(notice, site.label), Toast.LENGTH_LONG).show()
                     }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    // No sign-out, immediate retry or user-facing credentials on transient failures.
                 }
             }
         }
@@ -64,14 +59,8 @@ internal fun LoginRecoveryObserver() {
 @Composable
 internal fun LoginPrivacySettings() {
     val app = app()
-    if (Build.VERSION.SDK_INT >= 26) {
-        var fill by remember { mutableStateOf(app.prefs.getBoolean(SYSTEM_FILL, false)) }
-        SettingsSwitch(R.string.login_privacy_fill, fill, R.string.login_privacy_fill_hint) {
-            fill = it
-            app.prefs.edit { putBoolean(SYSTEM_FILL, fill) }
-        }
-    }
-    for (site in Site.entries) key(site) {
+    val site = Site.R34
+    key(site) {
         val vault = remember { LoginVault(app, site) }
         val scope = rememberCoroutineScope()
         val gate = loginGates.getValue(site)
@@ -160,24 +149,68 @@ internal fun LoginPrivacySettings() {
             }
         }
     }
+    LegacyLoginCleanup(remember(app) { LoginVault(app, Site.HANIME) })
 }
 
-// The login bottom sheet has its own Compose view. Never change the activity-wide setting.
 @Composable
-internal fun LoginAutofillPolicy(enabled: Boolean) {
+internal fun LegacyLoginCleanup(vault: LoginVault) {
+    val app = app()
+    var available by remember(vault) { mutableStateOf(false) }
+    LaunchedEffect(vault) {
+        available = withContext(Dispatchers.IO) { vault.hasLegacyLogins }
+    }
+    if (!available) return
+    val scope = rememberCoroutineScope()
+    var confirm by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val label = stringResource(R.string.websignin_clear_legacy)
+    TextButton(onClick = { confirm = true }, enabled = !busy) { Text(label) }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text(label) },
+        text = { Text(stringResource(R.string.websignin_clear_note)) },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(android.R.string.cancel)) } },
+        confirmButton = {
+            TextButton(onClick = {
+                if (busy) return@TextButton
+                busy = true
+                confirm = false
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            loginGates.getValue(Site.HANIME).manual { vault.clearLegacyLogins() }
+                        }
+                        available = false
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        Toast.makeText(app, R.string.haru_failed, Toast.LENGTH_SHORT).show()
+                    } finally { busy = false }
+                }
+            }) { Text(stringResource(R.string.feed_clear_all)) }
+        },
+    )
+}
+
+internal fun View.excludeFromLoginAutofill() {
+    if (Build.VERSION.SDK_INT >= 26) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+}
+
+// Login dialogs and the sheet have separate Compose views. Do not change the activity-wide setting.
+@Composable
+internal fun LoginAutofillPolicy() {
     val view = LocalView.current
-    if (Build.VERSION.SDK_INT >= 26) DisposableEffect(view, enabled) {
-        val original = view.importantForAutofill
+    if (Build.VERSION.SDK_INT >= 26) DisposableEffect(view) {
+        // AndroidComposeView can mark itself YES again as semantics change. The
+        // dialog decor excludes the whole subtree, including any embedded WebView.
+        val root = view.rootView
+        val original = root.importantForAutofill
         val manager = view.context.getSystemService(AutofillManager::class.java)
-        if (!enabled) {
-            view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-            manager?.cancel()
-        }
+        root.excludeFromLoginAutofill()
+        manager?.cancel()
         onDispose {
-            if (!enabled) {
-                manager?.cancel()
-                view.importantForAutofill = original
-            }
+            manager?.cancel()
+            root.importantForAutofill = original
         }
     }
 }

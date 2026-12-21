@@ -36,7 +36,16 @@ internal class ForegroundLoads : EventListener() {
 internal class IdlePreloader(private val clock: () -> Long = ::accountClockMs) {
     private val serial = Mutex()
     private val attempts = mutableMapOf<Any, Long>()
-    private val pausedUntil = mutableMapOf<Site, Long>()
+    private val pausedUntil = java.util.concurrent.ConcurrentHashMap<Site, Long>()
+
+    // Both OkHttp and the idle coroutine can pause a site. Never shorten an existing hold.
+    private fun pause(site: Site, wait: Long) {
+        pausedUntil.merge(site, clock() + wait, ::maxOf)
+    }
+
+    fun rateLimited(site: Site, retryAfterMs: Long?) {
+        pause(site, (retryAfterMs ?: 0L).coerceIn(120_000L, 86_400_000L))
+    }
 
     enum class Priority { SUBSCRIPTIONS, PROFILES, UPDATES, AVATARS, HOME, LIBRARY, OTHER }
     internal class Task(val key: Any, val needed: () -> Boolean, val site: Site = Site.R34,
@@ -57,12 +66,11 @@ internal class IdlePreloader(private val clock: () -> Long = ::accountClockMs) {
         val wait = when {
             failure is VerificationRequired || failure is AccountError && failure.label in
                 setOf(R.string.account_verify, R.string.account_required) -> 300_000L
-            failure is HttpFailure && failure.status in setOf(403, 429) ->
-                maxOf(120_000L, failure.retryAfterMs ?: 0L).coerceAtMost(86_400_000L)
+            failure is HttpFailure && failure.status in setOf(403, 429) -> return rateLimited(site, failure.retryAfterMs)
             failure is IOException && failure !is AccountError -> 30_000L
             else -> return
         }
-        pausedUntil[site] = clock() + wait
+        pause(site, wait)
     }
 
     // Lists get one finite pass per quiet window. Only signed-in accounts schedule a

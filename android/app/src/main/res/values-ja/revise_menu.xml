@@ -1,0 +1,8 @@
+<resources>
+    <string name="card_manage_favorite">お気に入りを管理…</string>
+    <string name="card_manage_saved">「後で見る」を管理…</string>
+    <string name="card_manage_like">高評価を管理…</string>
+    <string name="card_add_favorite">お気に入りに追加</string>
+    <string name="card_add_saved">「後で見る」に追加</string>
+    <string name="card_unknown_favorite">サイトからこの動画のお気に入り登録状況を取得できませんでした。</string>
+</resources>

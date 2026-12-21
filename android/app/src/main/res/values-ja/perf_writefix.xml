@@ -1,0 +1,11 @@
+<resources>
+    <string name="discussion_loading">コメントを読み込んでいます…</string>
+    <string name="discussion_send_unconfirmed">送信を確認できませんでした。下書きは残っています。再送する前に更新して確認してください。</string>
+    <string name="discussion_sent_refresh_failed">送信済みです。コメントを更新できませんでした。再試行すると一覧のみ更新します。</string>
+    <string name="discussion_vote_refresh_failed">評価を送信しましたが、コメントを更新できませんでした。</string>
+    <string name="detail_change_pending">サイトの確認待ち</string>
+    <string name="detail_change_refresh_failed">変更は保存されましたが、状態を更新できませんでした。</string>
+    <string name="device_later_save_retry">保存できませんでした。追加を再試行</string>
+    <string name="device_later_remove_retry">削除できませんでした。削除を再試行</string>
+    <string name="device_favorite_check">フォルダを開いて確認</string>
+</resources>

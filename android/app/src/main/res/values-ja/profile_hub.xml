@@ -47,6 +47,5 @@
     <string name="hub_messages_hint">サイトのメッセージセンターを開く</string>
     <string name="hub_profile_retry">データを読み込めませんでした。再試行</string>
     <string name="hub_logout_title">%1$s からログアウトしますか？</string>
-    <string name="hub_logout_hint">この端末で %1$s からログアウトします。もう一方のアカウント、ダウンロード、お気に入りフォルダには影響しません。</string>
     <string name="hub_logout_action">ログアウト</string>
 </resources>

@@ -465,7 +465,6 @@ internal fun ProfileDetails(
         val writes = rememberTasks()
         var page by remember { mutableStateOf<String?>(null) }
         var logout by remember { mutableStateOf(false) }
-        var pendingLogout by remember { mutableStateOf<AccountSession.Token?>(null) }
         var pulling by remember { mutableStateOf(false) }
         var reading by remember { mutableStateOf(true) }
         var background by remember { mutableStateOf(slot.hasCachedDetails()) }
@@ -575,20 +574,14 @@ internal fun ProfileDetails(
             val close = { page = null; background = false; refresh() }
             OfficialPage(site, path, false, close, close)
         }
-        fun signOut(localOnly: Boolean = false) {
-            val pending = pendingLogout
-            pendingLogout = null
+        if (logout) ProfileLogoutDialog(site, { logout = false }) {
             logout = false
             slot.invalidate()
             writes.launchTask {
                 reading = false
                 leaving = true
                 try {
-                    val choice = api.logout(id, pending, localOnly)
-                    if (choice != null) {
-                        leaving = false
-                        pendingLogout = choice
-                    }
+                    api.logout(id)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (error: Exception) {
@@ -597,9 +590,6 @@ internal fun ProfileDetails(
                 }
             }
         }
-        if (logout) ProfileLogoutDialog(site, { logout = false }) { signOut() }
-        if (pendingLogout != null) HanimeLogoutChoice(
-            dismiss = { pendingLogout = null }, retry = { signOut() }, localOnly = { signOut(localOnly = true) })
     }
 }
 
@@ -746,24 +736,10 @@ internal fun ProfileLoadStatus(
 }
 
 @Composable
-internal fun HanimeLogoutChoice(dismiss: () -> Unit, retry: () -> Unit, localOnly: () -> Unit) {
-    AlertDialog(onDismissRequest = dismiss,
-        title = { Text(stringResource(R.string.hanime_logout_unconfirmed)) },
-        text = { Text(stringResource(R.string.hanime_logout_explanation)) },
-        dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(android.R.string.cancel)) } },
-        confirmButton = {
-            Column(horizontalAlignment = Alignment.End) {
-                TextButton(onClick = localOnly) { Text(stringResource(R.string.hanime_logout_device)) }
-                Button(onClick = retry) { Text(stringResource(R.string.account_retry)) }
-            }
-        })
-}
-
-@Composable
 internal fun ProfileLogoutDialog(site: Site, dismiss: () -> Unit, confirm: () -> Unit) {
     AlertDialog(onDismissRequest = dismiss,
         title = { Text(stringResource(R.string.hub_logout_title, site.fullName)) },
-        text = { Text(stringResource(R.string.hub_logout_hint, site.fullName)) },
+        text = { Text(stringResource(R.string.local_logout_hint, site.fullName)) },
         dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(android.R.string.cancel)) } },
         confirmButton = { Button(onClick = confirm) { Text(stringResource(R.string.hub_logout_action)) } })
 }

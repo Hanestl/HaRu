@@ -29,13 +29,15 @@ internal enum class ContentOrientation(val key: String, val flag: String) {
 
 internal data class DetailSearch(val query: String, val filters: Filters = Filters())
 
-// Keep the two source parameters together in the existing URI-encoded query route.
+// Preserve the site's source parameters together in the existing URI-encoded query route.
 internal fun Detail.searchMetadata(kind: String, name: String, navigate: (String, String) -> Unit) {
     val tag = if (video.site == Site.HANIME && kind == "tag") hanimeTags[name] else null
-    val artist = if (video.site == Site.HANIME && kind == "model") hanimeArtistSearches[name] else null
+    val artist = if (video.site == Site.HANIME && kind == "model") {
+        hanimeArtistSearches[name] ?: HanimeArtistSearch(name, "")
+    } else null
     when {
         tag != null -> navigate("hanime-tag", JSONArray(listOf(tag.value, tag.genre)).toString())
-        artist != null -> navigate("hanime-artist", JSONArray(listOf(artist.query, artist.genre)).toString())
+        artist != null -> navigate("hanime-artist", JSONArray(listOf(artist.query, artist.genre, artist.sort)).toString())
         else -> navigate(kind, name)
     }
 }
@@ -50,7 +52,7 @@ internal fun detailSearch(site: Site, kind: String, name: String): DetailSearch 
         }
         "hanime-artist" -> {
             val artist = JSONArray(value)
-            DetailSearch(artist.getString(0), Filters().set("genre", artist.getString(1)))
+            DetailSearch(artist.getString(0), Filters().set("genre", artist.getString(1)).set("sort", artist.optString(2)))
         }
         "category" -> DetailSearch("", Filters().set("genre", value))
         "model" -> DetailSearch("", Filters().set("brands[]", value))
@@ -151,38 +153,62 @@ internal suspend fun Listing.loadFeedResult(
     pages: ReverseSearchPages? = null,
     aliases: suspend (String) -> List<String> = { emptyList() },
     resolve: suspend (String) -> com.hanestl.flule34.network.DiscoveryItem? = { null },
+    onDirect: (List<Video>) -> Unit = {},
     fetch: suspend (Site, String, Int, Map<String, String>) -> FeedPage,
 ): FeedPage {
     val params = params()
     if (channel != null || path.isNotBlank() || query.isBlank()) return fetch(site, query, page, params)
-    val matches = if (page == 1) titles(query).asSequence().filter { it.site == site && it.id.isNotBlank() }
-        .distinctBy { it.id }.take(6).toList() else emptyList()
-    if (pages == null) return titlePage(page, matches, fetch)
-    val alternatives = if (page == 1) aliasSources(aliases(query)) else emptyList()
+    if (page != 1) {
+        val direct = suspend { fetch(site, query, page, params) }
+        return pages?.load(this, page, emptyList(), direct, resolve, fetch) ?: direct()
+    }
+
+    // Publish a preview before waiting for the catalog or reverse searches. Only the final
+    // merged page owns pagination and retry state. Never issue the direct request twice.
+    val direct = try {
+        Result.success(fetch(site, query, page, params))
+    } catch (error: java.io.IOException) {
+        currentCoroutineContext().ensureActive()
+        if (error is HttpFailure || error is UnrecognizedFeed || error.blocksSearch()) throw error
+        Result.failure(error)
+    }
+    currentCoroutineContext().ensureActive()
+    val preview = direct.getOrNull()?.videos.orEmpty().filter { it.site == site }.distinctBy { it.identity() }
+    if (preview.isNotEmpty()) onDirect(preview)
+    currentCoroutineContext().ensureActive()
+    val matches = titles(query).asSequence().filter { it.site == site && it.id.isNotBlank() }
+        .distinctBy { it.id }.take(6).toList()
+    currentCoroutineContext().ensureActive()
+    if (matches.isEmpty()) direct.getOrThrow()
+    if (pages == null) return titlePage(direct, matches, fetch)
+    val alternatives = aliasSources(aliases(query))
     return pages.load(this, page, alternatives, {
-        titlePage(page, matches.take(6 - alternatives.size), fetch)
+        titlePage(direct, matches.take(6 - alternatives.size), fetch)
     }, resolve, fetch)
 }
 
 private suspend fun Listing.titlePage(
-    page: Int, matches: List<Video>,
+    direct: Result<FeedPage>, matches: List<Video>,
     fetch: suspend (Site, String, Int, Map<String, String>) -> FeedPage,
 ): FeedPage {
+    if (matches.isEmpty()) return direct.getOrThrow()
     val params = params()
-    if (matches.isEmpty()) return fetch(site, query, page, params)
-
-    suspend fun search(text: String, optional: Boolean = false): Result<FeedPage> = try {
+    suspend fun search(text: String, optional: Boolean): Result<FeedPage> = try {
+        currentCoroutineContext().ensureActive()
         Result.success(fetch(site, text, 1, params))
     } catch (e: java.io.IOException) {
         currentCoroutineContext().ensureActive()
+        if (e is HttpFailure && e.status == 429) throw e
         if (!optional && (e is VerificationRequired || e is javax.net.ssl.SSLException)) throw e
         Result.failure(e)
     }
 
-    val direct = search(query)
-    // A failed original title is optional, but never mask an invalid main response.
-    direct.exceptionOrNull()?.let { if (it is HttpFailure || it is UnrecognizedFeed) throw it }
-    val byId = direct.getOrNull()?.videos.orEmpty().associateByTo(linkedMapOf()) { it.identity() }
+    // IDs are only unique inside one site. Match the first, same-site preview even if a
+    // different source returned a duplicate ID later in the response.
+    val byId = linkedMapOf<String, Video>()
+    for (video in direct.getOrNull()?.videos.orEmpty()) {
+        if (video.site == site) byId.putIfAbsent(video.identity(), video)
+    }
     // Several translated records can have the same original title. Query each title once.
     val originals = matches.map { it.title }.distinct().filter { it.isNotBlank() && it != query }
     val reverse = coroutineScope {
@@ -206,7 +232,8 @@ private suspend fun Listing.titlePage(
     }
     // An empty direct page ends pagination even if reverse lookups supplied visible rows.
     val rawIds = direct.getOrNull()?.let { if (it.videos.isEmpty()) it.rawIds.orEmpty() else it.rawIds }
-    return FeedPage(merged, rawIds, direct.exceptionOrNull() as? java.io.IOException)
+    return FeedPage(merged, rawIds, direct.exceptionOrNull() as? java.io.IOException,
+        end = direct.getOrNull()?.end == true)
 }
 
 // A seed is a placeholder for page one, never an additional page.

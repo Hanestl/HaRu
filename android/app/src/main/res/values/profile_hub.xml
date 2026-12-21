@@ -47,6 +47,5 @@
     <string name="hub_messages_hint">Open the website message center</string>
     <string name="hub_profile_retry">Failed to load data. Retry</string>
     <string name="hub_logout_title">Sign out of %1$s?</string>
-    <string name="hub_logout_hint">This signs you out of %1$s on this device. Your other account, downloads and favorite folders are not affected.</string>
     <string name="hub_logout_action">Sign out</string>
 </resources>

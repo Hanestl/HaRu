@@ -21,7 +21,7 @@ internal suspend fun clearImageCache(loader: ImageLoader) = withContext(Dispatch
 
 internal enum class PrivacyPage(val title: Int, val route: String) {
     HISTORY(R.string.privacy_preferences, "privacy/history"),
-    LOGIN(R.string.privacy_credentials, "privacy/credentials"),
+    LOGIN(R.string.websignin_credentials, "privacy/credentials"),
     CLEANUP(R.string.privacy_cleanup, "privacy/cleanup"),
 }
 

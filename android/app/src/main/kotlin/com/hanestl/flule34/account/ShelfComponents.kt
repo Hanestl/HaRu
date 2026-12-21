@@ -3,6 +3,9 @@ package com.hanestl.flule34.account
 import com.hanestl.flule34.*
 import com.hanestl.flule34.R
 import com.hanestl.flule34.feed.FeedTile
+import com.hanestl.flule34.feed.HanimeOptions
+import com.hanestl.flule34.feed.language
+import com.hanestl.flule34.network.hanimeArtistLink
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
@@ -32,7 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 internal enum class RuleListSort(val label: Int) {
-    SOURCE(R.string.rule_directory_latest), NAME(R.string.libscope_name), COUNT(R.string.rule_directory_count),
+    SOURCE(R.string.shelf_default_order), NAME(R.string.libscope_name), COUNT(R.string.rule_directory_count),
 }
 
 internal fun visibleRulePlaylists(items: List<CollectionItem>, query: String, sort: RuleListSort): List<CollectionItem> {
@@ -195,20 +198,26 @@ internal fun ShelfVideoGrid(
     }
 }
 
+internal fun artistSourceOrder(path: String, language: String): String? {
+    val sort = hanimeArtistLink(path)?.queryParameter("sort") ?: "最新上市"
+    return HanimeOptions.sort.firstOrNull { it.value == sort }?.label(language)
+}
+
 @Composable
 internal fun PlaylistSearch(
     filter: PlaylistFilter, showVotes: Boolean, update: (PlaylistFilter) -> Unit,
     ready: Boolean = false, hint: Int = R.string.playlist_search, play: (() -> Unit)? = null,
-    history: Boolean = false,
+    history: Boolean = false, artist: CollectionItem? = null,
     onSubmit: () -> Unit = {}, onApply: (PlaylistFilter) -> Unit = update,
 ) {
     val focus = LocalFocusManager.current
     var expanded by rememberSaveable { mutableStateOf(false) }
     if (expanded) {
         val sourceLabel = when {
-            history -> R.string.libscope_recent_history
-            play != null -> R.string.playlist_order
-            else -> R.string.libscope_site_order
+            history -> stringResource(R.string.libscope_recent_history)
+            play != null -> stringResource(R.string.playlist_order)
+            artist != null -> artistSourceOrder(artist.path, language()) ?: stringResource(R.string.shelf_default_order)
+            else -> stringResource(R.string.shelf_default_order)
         }
         LibraryVideoFiltersSheet(filter, if (play == null) R.string.libscope_filter_videos else R.string.libscope_filter_playlist,
             sourceLabel, fullOptions = showVotes, history = history,

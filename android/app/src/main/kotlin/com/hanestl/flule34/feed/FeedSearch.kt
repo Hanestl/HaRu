@@ -46,7 +46,7 @@ internal fun CollectionConditions(state: FeedState) {
     val entries = filters.entities.sortedWith(compareBy<Entity> { it.excluded }.thenBy { order.indexOf(it.kind) })
     LazyRow(contentPadding = PaddingValues(12.dp, 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        items(entries) { entity ->
+        items(entries, key = { "entity:${it.kind}:${it.id}" }, contentType = { "condition" }) { entity ->
             ConditionChip {
                 Row(Modifier.widthIn(max = 240.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (entity.excluded) Text(stringResource(R.string.feed_collection_exclude, ""))
@@ -57,9 +57,9 @@ internal fun CollectionConditions(state: FeedState) {
                 }
             }
         }
-        if (rating != null) item { ConditionChip { Text(stringResource(R.string.feed_collection_rating, rating), Modifier.padding(end = 12.dp)) } }
-        if (votes != null) item { ConditionChip { Text(stringResource(R.string.feed_collection_votes, votes), Modifier.padding(end = 12.dp)) } }
-        item { TextButton(onClick = state::clearCollectionConditions) { Text(stringResource(R.string.feed_collection_clear)) } }
+        if (rating != null) item("rating", contentType = "value") { ConditionChip { Text(stringResource(R.string.feed_collection_rating, rating), Modifier.padding(end = 12.dp)) } }
+        if (votes != null) item("votes", contentType = "value") { ConditionChip { Text(stringResource(R.string.feed_collection_votes, votes), Modifier.padding(end = 12.dp)) } }
+        item("clear", contentType = "clear") { TextButton(onClick = state::clearCollectionConditions) { Text(stringResource(R.string.feed_collection_clear)) } }
     }
 }
 
@@ -84,7 +84,7 @@ internal fun ActiveFilters(filters: Filters, update: (Filters) -> Unit) {
     val han = remember(lang) { with(HanimeOptions) { (genre + sort + duration + date + tags + brands).associate { it.value to it.label(lang) } } }
     LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         filters.fields.forEach { (key, _) ->
-            items(filters.values(key)) { value ->
+            items(filters.values(key).distinct(), key = { "field:$key:$it" }, contentType = { "field" }) { value ->
                 val label = when (key) {
                     "flag2", "broad" -> labels.getValue(key)
                     "duration_from", "duration_to" -> {
@@ -99,17 +99,26 @@ internal fun ActiveFilters(filters: Filters, update: (Filters) -> Unit) {
                 InputChip(true, { update(filters.toggle(key, value)) }, label = { Text(label) }, trailingIcon = { Icon(Icons.Default.Close, stringResource(R.string.feed_remove)) })
             }
         }
-        items(filters.entities) { entity ->
+        items(filters.entities, key = { "entity:${it.kind}:${it.id}" }, contentType = { "entity" }) { entity ->
             InputChip(true, { update(filters.toggle(entity)) }, label = { Text((if (entity.excluded) "− " else "+ ") + entity.name) },
                 trailingIcon = { Icon(Icons.Default.Close, stringResource(R.string.feed_remove)) })
         }
-        item { TextButton(onClick = { update(Filters()) }) { Text(stringResource(R.string.feed_clear)) } }
+        item("clear", contentType = "clear") { TextButton(onClick = { update(Filters()) }) { Text(stringResource(R.string.feed_clear)) } }
     }
 }
 
 private suspend fun remote(app: HaruApp, query: String): List<DiscoveryItem> = supervisorScope {
     listOf("tag", "model", "category").map { kind ->
-        async { runCatching { app.api.suggestions(query, kind) } }
+        async {
+            try {
+                Result.success(app.api.suggestions(query, kind))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ensureActive()
+                Result.failure(e)
+            }
+        }
     }.awaitAll().let { results ->
         if (results.all { it.isFailure }) results.first().getOrThrow()
         results.flatMap { it.getOrNull().orEmpty().take(6) }
@@ -124,12 +133,12 @@ internal fun suggestionReady(text: String): Boolean = text.length >= 2 || text.a
 @Composable
 private fun SuggestionRows(items: List<DiscoveryItem>, limit: Int, open: (DiscoveryItem) -> Unit) {
     for (kind in listOf("tag", "category", "model")) {
-        val group = items.filter { it.kind == kind }.take(limit)
+        val group = items.filter { it.kind == kind }.distinctBy { it.path.ifBlank { it.id } }.take(limit)
         if (group.isEmpty()) continue
         Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(kindLabel(kind), Modifier.width(52.dp), style = MaterialTheme.typography.labelMedium)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(group) { item ->
+                items(group, key = { it.path.ifBlank { it.id } }, contentType = { "suggestion" }) { item ->
                     AssistChip(onClick = { open(item) }, label = {
                         TranslatedText(item.title, maxLines = 1, kind = item.kind, suffix = " · ${compactCount(item.total.toString())}")
                     })
@@ -155,6 +164,7 @@ internal suspend fun translatedSuggestions(
     var error: java.io.IOException? = null
     for (term in terms) {
         try {
+            currentCoroutineContext().ensureActive()
             val items = reverseSearchSlots.withPermit { fetch(term, kind) }
             currentCoroutineContext().ensureActive()
             rows += items.filter { it.kind == kind }
@@ -200,8 +210,27 @@ internal class SearchResults {
 }
 
 @Composable
+internal fun SearchResultSkeleton() {
+    val color = MaterialTheme.colorScheme.surfaceVariant
+    val shape = RoundedCornerShape(8.dp)
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        repeat(5) { index ->
+            Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Spacer(Modifier.size(36.dp).background(color, shape))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spacer(Modifier.fillMaxWidth(if (index % 2 == 0) .65f else .48f).height(16.dp).background(color, shape))
+                    Spacer(Modifier.fillMaxWidth(.3f).height(12.dp).background(color, shape))
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun SearchSuggestions(
-    state: FeedState, verify: () -> Unit, fetch: suspend (String, String) -> List<DiscoveryItem>,
+    state: FeedState, verify: (() -> Unit) -> Unit, fetch: suspend (String, String) -> List<DiscoveryItem>,
 ) {
     val query = state.query
     val section = state.scope
@@ -210,8 +239,8 @@ internal fun SearchSuggestions(
     val translated = rememberTranslationQuery(query)
     for ((kind, group) in results.groups) {
         if (!overview && section != kind) continue
-        val aliases = translated.aliases(Site.R34, kind).take(2)
-        LaunchedEffect(results, kind, group.retry, state.verificationRevision, aliases) {
+        LaunchedEffect(results, query, kind, group.retry, state.verificationRevision, translated) {
+            val aliases = translated.directoryAliases(kind)
             if (group.items != null && group.aliases == aliases) return@LaunchedEffect
             group.aliases = aliases
             group.items = null
@@ -242,7 +271,7 @@ internal fun SearchSuggestions(
         Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
             when {
                 failure != null -> RetryLine(failure, verify) { group.retry++ }
-                items == null -> CircularProgressIndicator()
+                items == null -> SearchResultSkeleton()
                 else -> Text(stringResource(R.string.feed_scope_empty, kindLabel(section)))
             }
         }
@@ -251,7 +280,7 @@ internal fun SearchSuggestions(
     key(group) {
         TopLazyColumn(Modifier.fillMaxSize(), state = group.scroll,
             contentPadding = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 24.dp)) {
-            items(items) { item ->
+            items(items, key = { it.id.ifBlank { it.path } }, contentType = { "directory" }) { item ->
                 Card(onClick = { state.open(item) }, modifier = Modifier.fillMaxWidth().padding(4.dp),
                     shape = RoundedCornerShape(8.dp)) {
                     ListItem(headlineContent = { TranslatedText(item.title, kind = item.kind) },
@@ -334,7 +363,7 @@ internal suspend fun debouncedSuggestions(query: String, lookup: suspend (String
 
 @Composable
 internal fun SearchAutocomplete(
-    app: HaruApp, state: FeedState, site: Site, query: String, submit: (String) -> Unit, verify: () -> Unit,
+    app: HaruApp, state: FeedState, site: Site, query: String, submit: (String) -> Unit, verify: (() -> Unit) -> Unit,
     onVideo: (Video) -> Unit, openTag: (String) -> Unit,
     local: (suspend (String) -> LocalSuggestions)? = null,
     fetch: suspend (String) -> List<DiscoveryItem> = { remote(app, it) },
@@ -365,7 +394,7 @@ internal fun SearchAutocomplete(
         issue = null
         delay(350)
         try {
-            suggestions = fetch(query)
+            suggestions = fetch(query).also { ensureActive() }
         } catch (e: Exception) {
             ensureActive()
             issue = e.loadIssue()
@@ -440,7 +469,7 @@ internal fun SearchAutocomplete(
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 internal fun SearchLanding(
-    state: FeedState, site: Site, user: String?, submit: (String) -> Unit, verify: () -> Unit,
+    state: FeedState, site: Site, user: String?, submit: (String) -> Unit, verify: (() -> Unit) -> Unit,
     loadHistory: suspend (String) -> List<String>, delete: suspend (String, String) -> Unit,
     clear: suspend (String) -> Unit, privateMode: Boolean = false, popular: suspend () -> List<DiscoveryItem>,
 ) = key(site, user) {
@@ -504,7 +533,7 @@ internal fun SearchLanding(
     val language = language()
     Box(Modifier.fillMaxSize()) {
         TopLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 32.dp)) {
-            item {
+            item("history", contentType = "history") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.feed_history), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     if (!history.isNullOrEmpty()) TextButton(enabled = !changing, onClick = { confirm = true }) {
@@ -534,7 +563,7 @@ internal fun SearchLanding(
                 }
                 Spacer(Modifier.height(24.dp))
             }
-            if (site == Site.HANIME) item {
+            if (site == Site.HANIME) item("genres", contentType = "genres") {
                 Text(stringResource(R.string.feed_category), style = MaterialTheme.typography.titleMedium)
                 Text(stringResource(R.string.feed_home_genre_hint), modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
                     style = MaterialTheme.typography.bodySmall)
@@ -546,7 +575,7 @@ internal fun SearchLanding(
                         }, label = { Text(option.label(language)) }, leadingIcon = { Icon(Icons.Default.Category, null, Modifier.size(18.dp)) })
                     }
                 }
-            } else item {
+            } else item("popular", contentType = "popular") {
                 Text(stringResource(R.string.feed_home_popular), style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
                 when {

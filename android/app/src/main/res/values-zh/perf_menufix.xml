@@ -1,0 +1,4 @@
+<resources>
+    <string name="card_preparing_download">正在准备下载…</string>
+    <string name="card_retry_download">重试下载</string>
+</resources>

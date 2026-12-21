@@ -14,7 +14,6 @@
     </plurals>
     <string name="vdetail_related">Related videos</string>
     <string name="vdetail_uploader">Uploader</string>
-    <string name="vdetail_open_artist">Open artist video</string>
     <string name="vdetail_open_collection">Open the %1$s collection</string>
     <string name="vdetail_uploader_name">Uploader: %1$s</string>
     <string name="vdetail_views">%1$s views</string>

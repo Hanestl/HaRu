@@ -7,8 +7,6 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -86,22 +84,74 @@ internal fun VideoDescription(data: Detail) {
     }
 }
 
+@Composable
+internal fun VideoArtists(
+    data: Detail, subscription: ArtistSubscription? = null,
+    openCollection: (DiscoveryItem) -> Unit = {},
+    collectionSubscription: (DiscoveryItem) -> ArtistSubscription? = { null },
+    search: (String, String) -> Unit,
+) {
+    val names = remember(data.artists) { data.artists.map(String::trim).filter(String::isNotEmpty).distinct() }
+    if (names.isEmpty()) return
+    val video = data.video
+    val limit = if (video.site == Site.R34) 3 else names.size
+    var expanded by rememberSaveable(video.site, video.id) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().testTag("detail-artists")) {
+        SectionTitle(stringResource(R.string.feed_model))
+        (if (expanded) names else names.take(limit)).forEach { name ->
+            val item = if (video.site == Site.R34) data.collections.singleOrNull {
+                it.kind == "model" && it.title.trim() == name
+            } else null
+            val action = if (video.site == Site.HANIME) subscription else item?.let(collectionSubscription)
+            key(video.site, video.id, name, item?.path) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).heightIn(min = 52.dp).clickable {
+                        if (item != null) openCollection(item) else search("model", name)
+                    }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val avatar = item?.thumbnail.orEmpty().trim()
+                        if (avatar.isEmpty()) Icon(Icons.Outlined.Brush, null, Modifier.size(36.dp).padding(6.dp))
+                        else SubcomposeAsyncImage(model = avatar, contentDescription = null,
+                            modifier = Modifier.size(36.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                                .testTag("metadata-avatar-model"), contentScale = ContentScale.Crop,
+                            loading = { Icon(Icons.Outlined.Brush, null) },
+                            error = { Icon(Icons.Outlined.Brush, null) })
+                        Spacer(Modifier.width(10.dp))
+                        Text(name + item.voteSuffix(), Modifier.weight(1f, fill = false),
+                            style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Default.ChevronRight, null, Modifier.size(20.dp))
+                    }
+                    if (action != null) DetailSubscriptionButton(name, action)
+                }
+            }
+        }
+        if (names.size > limit) TextButton({ expanded = !expanded },
+            modifier = Modifier.padding(horizontal = 16.dp).testTag("detail-artists-expand")) {
+            Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
+            val remaining = names.size - limit
+            Text(if (expanded) stringResource(R.string.vdetail_collapse)
+                else pluralStringResource(R.plurals.vdetail_more, remaining, remaining))
+        }
+    }
+}
+
+private fun DiscoveryItem?.voteSuffix() = if (this == null || (upScore == 0 && downScore == 0)) ""
+    else " · ↑$upScore ↓$downScore"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun VideoMetadata(
-    data: Detail, subscription: ArtistSubscription? = null,
+    data: Detail,
     openCollection: (DiscoveryItem) -> Unit = { },
     collectionAction: @Composable (DiscoveryItem, () -> Unit) -> Unit = { _, _ -> },
     marks: CollectionMarks? = null,
     search: (String, String) -> Unit,
 ) {
     var collection by remember(data.video.site, data.video.id) { mutableStateOf<DiscoveryItem?>(null) }
-    var artist by remember(data.video.site, data.video.id) { mutableStateOf<String?>(null) }
     fun choose(kind: String, name: String) {
         val item = data.collections.singleOrNull { it.kind == kind && it.title == name }
         when {
             data.video.site == Site.R34 && item != null -> collection = item
-            data.video.site == Site.HANIME && kind == "model" -> artist = name
             else -> search(kind, name)
         }
     }
@@ -109,12 +159,10 @@ internal fun VideoMetadata(
     Column(Modifier.fillMaxWidth()) {
         MetadataGroup(data, data.categories, R.string.feed_category, Icons.Outlined.Category, "category", marks, ::choose)
         MetadataGroup(data, data.tags, R.string.feed_tag, Icons.Default.Tag, "tag", marks, ::choose)
-        MetadataGroup(data, data.artists, R.string.feed_model, Icons.Outlined.Brush, "model", marks, ::choose)
     }
     collection?.let { item ->
         val kindLabel = when (item.kind) {
             "category" -> R.string.feed_category
-            "model" -> R.string.feed_model
             else -> R.string.feed_tag
         }
         ModalBottomSheet(onDismissRequest = { collection = null }) {
@@ -122,26 +170,6 @@ internal fun VideoMetadata(
                 leadingContent = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null) },
                 modifier = Modifier.clickable { collection = null; openCollection(item) })
             collectionAction(item) { collection = null }
-        }
-    }
-    artist?.let { name ->
-        ModalBottomSheet(onDismissRequest = { artist = null }) {
-            ListItem(headlineContent = { Text(stringResource(R.string.vdetail_open_artist)) },
-                leadingContent = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null) },
-                modifier = Modifier.clickable { artist = null; search("model", name) })
-            if (subscription != null) {
-                val label = if (subscription.subscribed) R.string.account_unfollow else R.string.account_follow
-                ListItem(headlineContent = { Text(stringResource(label)) },
-                    leadingContent = {
-                        if (subscription.busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                        else Icon(if (subscription.subscribed) Icons.Outlined.NotificationsOff
-                            else Icons.Outlined.NotificationsActive, null)
-                    },
-                    modifier = Modifier.clickable(enabled = !subscription.busy) {
-                        artist = null
-                        subscription.toggle()
-                    })
-            }
         }
     }
 }
@@ -157,7 +185,6 @@ private fun MetadataGroup(data: Detail, values: List<String>, title: Int, icon: 
     val colors = MaterialTheme.colorScheme
     val (background, outline) = when (kind) {
         "category" -> colors.secondaryContainer.copy(alpha = .35f) to colors.secondary.copy(alpha = .4f)
-        "model" -> colors.primaryContainer.copy(alpha = .35f) to colors.primary.copy(alpha = .4f)
         else -> colors.surfaceContainerHighest to colors.outlineVariant
     }
     SectionTitle(stringResource(title))
@@ -165,8 +192,7 @@ private fun MetadataGroup(data: Detail, values: List<String>, title: Int, icon: 
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         (if (expanded) tags else tags.take(5)).forEach { tag ->
             val item = data.collections.singleOrNull { it.kind == kind && it.title == tag }
-            val suffix = if (item == null || (item.upScore == 0 && item.downScore == 0)) ""
-                else " · ↑${item.upScore} ↓${item.downScore}"
+            val suffix = item.voteSuffix()
             val count = if (kind == "tag") data.tagCounts[tag] else null
             val busy = item != null && marks?.updating == item.path
             val followed = item != null && marks?.subscribed(item.path) == true
@@ -195,8 +221,7 @@ private fun MetadataGroup(data: Detail, values: List<String>, title: Int, icon: 
                     }
                     Spacer(Modifier.width(6.dp))
                     ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
-                        if (kind == "model") Text(tag + suffix, Modifier.weight(1f, fill = false))
-                        else TranslatedText(tag, Modifier.weight(1f, fill = false), site = video.site, kind = kind, suffix = suffix)
+                        TranslatedText(tag, Modifier.weight(1f, fill = false), site = video.site, kind = kind, suffix = suffix)
                     }
                     if (count != null && count > 0) {
                         Spacer(Modifier.width(2.dp))

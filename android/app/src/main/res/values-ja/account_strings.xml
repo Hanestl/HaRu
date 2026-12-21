@@ -26,11 +26,8 @@
     <string name="account_following">登録一覧</string>
     <string name="subscription_search">登録先を検索</string>
     <string name="subscription_added">フォロー日時が新しい順</string>
-    <string name="subscription_name">名前順</string>
-    <string name="subscription_updated">最近の更新</string>
     <string name="subscription_partial">一部の更新日時を取得できませんでした。</string>
     <string name="account_history">再生履歴</string>
-    <string name="account_latest">新しい順</string>
     <string name="account_like">高評価</string>
     <string name="account_likes">高評価動画</string>
     <string name="account_lists">再生リスト</string>
@@ -40,7 +37,6 @@
     <string name="rule_list_name">名前</string>
     <string name="rule_list_description">説明（任意）</string>
     <string name="rule_list_private">非公開にする</string>
-    <string name="account_oldest">古い順</string>
     <string name="account_popular">人気順</string>
     <string name="account_refresh">更新</string>
     <string name="account_remove">取り除く</string>

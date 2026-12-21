@@ -128,6 +128,7 @@ class FeedModelsTest {
             Jsoup.parse(it, "UTF-8", site.base)
         }
         val detail = parseDetail(Video(site, "404990", "", ""), page)
+        assertEquals("裏番", detail.hanimeArtistSearches["あんてきぬすっ"]?.genre)
         assertTrue("偶像" in detail.tags)
         assertFalse("偶像" in detail.categories)
         assertEquals(6, detail.tagCounts["偶像"])
@@ -140,6 +141,22 @@ class FeedModelsTest {
         assertEquals(listOf("偶像"), request.queryParameterValues("tags[]"))
         assertEquals("裏番", request.queryParameter("genre"))
         assertEquals("", request.queryParameter("query"))
+    }
+
+    @Test fun artistDetailUsesTheSameSearchLinkAsSubscriptionsAndAcceptsOldRoutes() {
+        val site = Site.HANIME
+        fun target(href: String): DetailSearch {
+            val doc = Jsoup.parse("""<a href="$href"><span id="video-artist-name">Team</span></a>""", site.base)
+            val detail = parseDetail(Video(site, "1", "", ""), doc)
+            lateinit var result: DetailSearch
+            detail.searchMetadata("model", "Team") { kind, name -> result = detailSearch(site, kind, name) }
+            return result
+        }
+        val artist = target("/search?query=A%2BB&amp;genre=動畫&amp;sort=最新上市")
+        assertEquals("A+B", artist.query)
+        assertEquals(mapOf("genre" to "動畫", "sort" to "最新上市"), artist.filters.params())
+        assertEquals(DetailSearch("Team"), target("https://example.org/search?query=NotTeam"))
+        assertEquals(DetailSearch("Team"), detailSearch(site, "hanime-artist", """["Team", ""]"""))
     }
 
     @org.junit.Test fun detailSearchSeparatesHanimeGenreBrandAndText() {

@@ -1,8 +1,10 @@
 package com.hanestl.flule34.translate
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -68,6 +70,11 @@ private val hitOrder = compareBy<Hit>({ it.rank }, { it.alias.source },
     { if (it.entry.term.kind == "title") 0 else it.alias.value.length }, { it.original }, { it.entry.term.canonical })
 private val titleOrder = compareBy<Hit>({ it.rank }, { it.alias.source }, { it.entry.term.canonical })
 
+private fun Comparator<Hit>.checking(job: Job?): Comparator<Hit> = if (job == null) this else Comparator { left, right ->
+    job.ensureActive()
+    compare(left, right)
+}
+
 private fun searchRows(entries: Collection<Entry>, job: Job?): SearchRows {
     val groups = mutableMapOf<SearchGroup, MutableMap<String, SearchRow>>()
     for (entry in entries) {
@@ -128,7 +135,7 @@ internal class TranslationQuery internal constructor(
             }
             if (best != null) matches += best
         }
-        matches.sortWith(if (kind == "title") titleOrder else hitOrder)
+        matches.sortWith((if (kind == "title") titleOrder else hitOrder).checking(job))
         job?.ensureActive()
         return synchronized(hits) { hits.getOrPut(key) { matches } }
     }
@@ -137,20 +144,45 @@ internal class TranslationQuery internal constructor(
 
     private val originals = mutableMapOf<Pair<Site, String>, Set<String>>()
 
-    fun aliases(site: Site, kind: String): Set<String> {
+    fun aliases(site: Site, kind: String, job: Job? = null): Set<String> {
         if (needle.isEmpty() || kind !in kinds) return emptySet()
         val key = site to kind
         synchronized(originals) { originals[key]?.let { return it } }
-        val names = hits(site, kind).asSequence().map { it.original }
+        val names = hits(site, kind, job).asSequence().onEach { job?.ensureActive() }.map { it.original }
             .filter { it.isNotBlank() }.toCollection(linkedSetOf())
         return synchronized(originals) { originals.getOrPut(key) { names } }
     }
 
+    suspend fun directoryKind(site: Site, original: String): String? = withContext(Dispatchers.Default) {
+        val job = coroutineContext.job
+        when (original) {
+            in aliases(site, "tag", job) -> "tag"
+            in aliases(site, "category", job) -> "category"
+            else -> null
+        }
+    }
+
+    @Composable
+    fun rememberDirectoryAliases(kind: String, filter: Boolean = false): List<String>? {
+        if (needle.isEmpty() || kind != "tag" && kind != "category") return emptyList()
+        val result = remember(this, kind, filter) { mutableStateOf<List<String>?>(null) }
+        LaunchedEffect(this, kind, filter) { result.value = directoryAliases(kind, filter) }
+        return result.value
+    }
+
+    suspend fun directoryAliases(kind: String, filter: Boolean = false): List<String> {
+        if (needle.isEmpty() || kind != "tag" && kind != "category") return emptyList()
+        return withContext(Dispatchers.Default) {
+            if (filter) filterTerms(kind, coroutineContext.job)
+            else aliases(Site.R34, kind, coroutineContext.job).take(2)
+        }
+    }
+
     // A single Latin letter is usually unfinished input. Only a complete CJK
     // translation can expand a short query into a valid website search term.
-    internal fun filterTerms(kind: String): List<String> {
+    internal fun filterTerms(kind: String, job: Job? = null): List<String> {
         if (query.length < 2 && query.singleOrNull()?.let { Character.isIdeographic(it.code) } != true) return emptyList()
-        return hits(Site.R34, kind).asSequence()
+        return hits(Site.R34, kind, job).asSequence().onEach { job?.ensureActive() }
             .filter { query.length >= 2 || it.rank == 0 }
             .map { it.original.trim() }
             .filter { it.length >= 2 && normalize(it) != needle }
@@ -165,7 +197,7 @@ internal class TranslationQuery internal constructor(
         .onEach { job?.ensureActive() }.mapNotNull { it.title(site) }.take(8).toList()
 
     internal fun directAliases(site: Site, job: Job?): List<String> {
-        val names = kinds.flatMap { hits(site, it, job) }.sortedWith(hitOrder)
+        val names = kinds.flatMap { hits(site, it, job) }.sortedWith(hitOrder.checking(job))
         return names.asSequence().onEach { job?.ensureActive() }.filter { hit ->
             hit.entry.term.kind != "title" || hit.title(site) == null
         }.map { it.original }.filter { it.isNotBlank() && normalize(it) != needle }

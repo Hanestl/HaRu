@@ -1,6 +1,5 @@
 <resources>
     <string name="privacy_preferences">History preferences</string>
-    <string name="privacy_credentials">Sign-in details</string>
     <string name="privacy_cleanup">Clear device data</string>
     <string name="privacy_login_empty">No sign-in details saved</string>
     <string name="privacy_visits">Browsing history</string>

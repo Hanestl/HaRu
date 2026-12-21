@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shelf_default_order">標準の順序</string>
+    <string name="shelf_loaded_order">%1$s（読み込み済みの動画のみ）</string>
+    <string name="shelf_published_desc">公開日の新しい順</string>
+    <string name="shelf_published_asc">公開日の古い順</string>
+    <string name="shelf_watched_asc">視聴日の古い順</string>
+    <string name="subs_local_name">名前順（読み込み済みのみ）</string>
+    <string name="subs_local_updated">新着動画順（読み込み済みのみ）</string>
+    <string name="shelf_append_failed">続きを読み込めませんでした。</string>
+    <string name="subscription_identity_unavailable">フォロー先を確認できません。リストを更新してからもう一度お試しください。</string>
+</resources>

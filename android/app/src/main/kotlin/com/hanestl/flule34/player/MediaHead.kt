@@ -16,13 +16,18 @@ internal class MediaHead(
     val bytes: ByteArray, val total: Long, val validator: Pair<String, String>?,
     val allowDisk: Boolean = true,
 ) {
-    fun validates(headers: Map<String, List<String>>): Boolean {
+    fun validates(headers: Map<String, List<String>>, offset: Long = bytes.size.toLong(),
+                  length: Long = total - offset): Boolean {
         val (name, value) = validator ?: return false
         fun header(field: String) = headers.entries.firstOrNull { it.key.equals(field, true) }?.value?.singleOrNull()
-        if (header(name) != value) return false
+        if (header(name) != value || offset !in 0 until total || length <= 0 ||
+            headers.keys.any { it.equals("icy-metaint", true) } ||
+            header("Content-Encoding")?.equals("identity", true) == false) return false
+        val contentLength = header("Content-Length")
+        if (contentLength != null && contentLength.toLongOrNull() != length) return false
         val range = header("Content-Range") ?: return false
         return try {
-            responseRange(206, range, -1, bytes.size.toLong()).total == total
+            responseRange(206, range, length, offset).total == total
         } catch (_: IOException) { false }
     }
 }

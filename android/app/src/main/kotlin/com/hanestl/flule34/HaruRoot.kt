@@ -2,6 +2,10 @@ package com.hanestl.flule34
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -209,6 +213,42 @@ internal fun androidx.navigation.NavController.closeSettingsPage(source: android
     if (currentBackStackEntry === source) popBackStack()
 }
 
+// A route owns an opaque, stationary background. Only its content moves. Animating
+// the alpha of the whole destination lets text from the previous screen bleed through.
+internal fun androidx.navigation.NavGraphBuilder.haruPage(
+    route: String, content: @Composable (androidx.navigation.NavBackStackEntry) -> Unit,
+) {
+    composable(route) { entry ->
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            if (route in tabs || route == videoDetailRoute) {
+                content(entry)
+            } else {
+                val progress = remember(entry) { Animatable(0f) }
+                LaunchedEffect(progress) { progress.animateTo(1f, tween(165)) }
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    translationX = 14.dp.toPx() * (1f - progress.value)
+                    alpha = .68f + .32f * progress.value
+                }) { content(entry) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PageHost(
+    nav: androidx.navigation.NavHostController, start: String, modifier: Modifier = Modifier,
+    graph: androidx.navigation.NavGraphBuilder.() -> Unit,
+) {
+    NavHost(nav, start, modifier,
+        enterTransition = { EnterTransition.None }, exitTransition = { ExitTransition.None },
+        popEnterTransition = { EnterTransition.None }, popExitTransition = { ExitTransition.None },
+        predictivePopEnterTransition = { EnterTransition.None },
+        predictivePopExitTransition = {
+            if (initialState.destination.route == videoDetailRoute) ExitTransition.None
+            else slideOutHorizontally { it }
+        }, builder = graph)
+}
+
 @Composable
 internal fun HaruRoot(
     feed: @Composable (Site, (Video) -> Unit) -> Unit = { site, open -> FeedScreen(site, open) },
@@ -265,12 +305,9 @@ internal fun HaruRoot(
                 }
             }
         }) { padding ->
-            NavHost(nav, first, Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
-                enterTransition = { EnterTransition.None }, exitTransition = { ExitTransition.None },
-                popEnterTransition = { EnterTransition.None }, popExitTransition = { ExitTransition.None },
-            ) {
+            PageHost(nav, first, Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 for ((route, site) in homeRoutes) {
-                    composable(route) { page ->
+                    haruPage(route) { page ->
                         val setHidden: (Boolean) -> Unit = remember(page) {
                             { hidden ->
                                 if (hidden) hiddenEntries[page.id] = true else hiddenEntries.remove(page.id)
@@ -281,18 +318,18 @@ internal fun HaruRoot(
                         }
                     }
                 }
-                composable("library") {
+                haruPage("library") {
                     LibraryScopes(settings.values(UiSettings.library), openVideo, openDownloadSettings, account = { site ->
                         AccountScreen(site, openVideo, if (site == Site.R34) ruleSession else hanimeSession)
                     })
                 }
-                composable("profile") { page ->
+                haruPage("profile") { page ->
                     ProfileHub(values, profiles, isCurrent = { nav.currentBackStackEntry === page }) { route ->
                         nav.navigate(route) { launchSingleTop = true }
                     }
                 }
                 for (group in SettingsGroup.entries) {
-                    composable(group.route) { page ->
+                    haruPage(group.route) { page ->
                         Section(group.title, { nav.closeSettingsPage(page) }) {
                             SettingsScreen(group, settings.values(UiSettings.section(group))) { route ->
                                 nav.openSettingsChild(page, route)
@@ -301,14 +338,14 @@ internal fun HaruRoot(
                     }
                 }
                 for (child in PrivacyPage.entries) {
-                    composable(child.route) { page ->
+                    haruPage(child.route) { page ->
                         Section(child.title, { nav.closeSettingsPage(page) }) {
                             PrivacySubpage(child, settings.values(UiSettings.section(SettingsGroup.Privacy)))
                         }
                     }
                 }
                 for (site in Site.entries) {
-                    composable("account/${site.name}") { page ->
+                    haruPage("account/${site.name}") { page ->
                         Section(site.accountTitle, { nav.closeSettingsPage(page) }) {
                             ProfileDetails(site, profiles.getValue(site)) {
                                 nav.closeSettingsPage(page)
@@ -316,36 +353,36 @@ internal fun HaruRoot(
                         }
                     }
                 }
-                composable("download-settings") { page ->
+                haruPage("download-settings") { page ->
                     Section(R.string.downloads_settings, { nav.closeSettingsPage(page) }) {
                         DownloadSettings(settings.values(UiSettings.downloads))
                     }
                 }
-                composable("translations") { page ->
+                haruPage("translations") { page ->
                     Section(R.string.hub_translation, { nav.closeSettingsPage(page) }) {
                         TranslationScreen { nav.openSettingsChild(page, "translation-catalog") }
                     }
                 }
-                composable("translation-catalog") { page ->
+                haruPage("translation-catalog") { page ->
                     Section(R.string.translate_catalog, { nav.closeSettingsPage(page) }) {
                         com.hanestl.flule34.translate.TranslationCatalogScreen()
                     }
                 }
-                composable("diagnostics") { page ->
+                haruPage("diagnostics") { page ->
                     DiagnosticsScreen(back = { nav.closeSettingsPage(page) })
                 }
-                composable("updates") { page ->
+                haruPage("updates") { page ->
                     Section(R.string.haru_updates, { nav.closeSettingsPage(page) }) { Updates(installer) }
                 }
-                composable("help") { page ->
+                haruPage("help") { page ->
                     Section(R.string.support_help, { nav.closeSettingsPage(page) }) {
                         HelpScreen { nav.openSettingsChild(page, "diagnostics") }
                     }
                 }
-                composable("privacy") { page ->
+                haruPage("privacy") { page ->
                     Section(R.string.support_privacy, { nav.closeSettingsPage(page) }) { SupportDocuments("PRIVACY.md") }
                 }
-                composable("licenses") { page ->
+                haruPage("licenses") { page ->
                     Section(R.string.support_licenses, { nav.closeSettingsPage(page) }) {
                         SupportDocuments("LICENSE", "THIRD_PARTY_NOTICES.md")
                     }
@@ -360,7 +397,7 @@ internal fun androidx.navigation.NavGraphBuilder.videoDestinations(
     nav: androidx.navigation.NavHostController,
     openVideo: (Video) -> Unit = { nav.openVideoDetail(it) },
 ) {
-    composable(videoDetailRoute) { page ->
+    haruPage(videoDetailRoute) { page ->
         val video = remember(page) { page.detailVideo() }
         VideoDetail(video, openVideo, { nav.popBackStack() }, { uploader ->
             nav.navigate("uploader/" + Uri.encode(uploader.encode())) { launchSingleTop = true }
@@ -370,17 +407,17 @@ internal fun androidx.navigation.NavGraphBuilder.videoDestinations(
             nav.navigate("query/${video.site.name}/$kind/${Uri.encode(name)}")
         }
     }
-    composable("uploader/{data}") { page ->
+    haruPage("uploader/{data}") { page ->
         val uploader = remember(page) { Uploader.decode(page.arguments!!.getString("data")!!) }
         UploaderScreen(uploader, openVideo, { nav.popBackStack() })
     }
-    composable(collectionRoute) { page ->
+    haruPage(collectionRoute) { page ->
         val item = remember(page) { page.collectionItem() }
         FeedScreen(Site.R34, openVideo, initialCollection = item) {
             if (nav.currentBackStackEntry == page) nav.popBackStack()
         }
     }
-    composable("query/{site}/{kind}/{query}") { page ->
+    haruPage("query/{site}/{kind}/{query}") { page ->
         val args = page.arguments!!
         FeedScreen(Site.valueOf(args.getString("site")!!), openVideo,
             initialQuery = args.getString("query").orEmpty(), initialKind = args.getString("kind").orEmpty()) {

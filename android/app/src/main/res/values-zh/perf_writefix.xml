@@ -1,0 +1,11 @@
+<resources>
+    <string name="discussion_loading">正在加载评论…</string>
+    <string name="discussion_send_unconfirmed">未能确认是否发送成功，已保留草稿。请先刷新查看，避免重复发送。</string>
+    <string name="discussion_sent_refresh_failed">已发送，但评论刷新失败。重试只会刷新列表。</string>
+    <string name="discussion_vote_refresh_failed">评价已提交，但评论刷新失败。</string>
+    <string name="detail_change_pending">等待网站确认</string>
+    <string name="detail_change_refresh_failed">更改已保存，但状态刷新失败。</string>
+    <string name="device_later_save_retry">保存失败，重试添加</string>
+    <string name="device_later_remove_retry">移除失败，重试移除</string>
+    <string name="device_favorite_check">打开收藏夹查看</string>
+</resources>

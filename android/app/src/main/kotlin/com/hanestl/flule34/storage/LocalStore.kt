@@ -105,13 +105,41 @@ class LocalStore internal constructor(context: Context, path: String) :
     private val localLock = Mutex()
     private val localChanges = MutableStateFlow(0L)
     val localRevision = localChanges.asStateFlow()
+    private val visits = MutableStateFlow(0L)
+    private val later = MutableStateFlow(0L)
+    private val membership = MutableStateFlow(0L)
+    internal val laterMembershipRevision = membership.asStateFlow()
+    internal fun shelfRevision(shelf: LocalShelf) =
+        (if (shelf == LocalShelf.BROWSE) visits else later).asStateFlow()
+
+    private val sessions = PlaybackHistories()
+    internal fun playbackHistory(video: Video) = sessions.open(video)
+
+    // Progress is joined onto both lists, but never changes the bookmark button.
+    private enum class Change { VISIT, MEMBERSHIP, PROGRESS }
+    private fun publish(change: Change, affectsLater: Boolean = true) {
+        localChanges.update { it + 1 }
+        if (change != Change.MEMBERSHIP) visits.update { it + 1 }
+        if (change == Change.MEMBERSHIP) membership.update { it + 1 }
+        if (change != Change.VISIT && affectsLater) later.update { it + 1 }
+    }
 
     // Queue mutations before dispatch to IO. Even if the caller is cancelled on the
     // way back, a committed change must still invalidate the UI.
-    private suspend fun changeLocal(block: (SQLiteDatabase) -> Boolean) {
+    private suspend fun changeLocal(
+        change: Change, progress: Video? = null, committed: () -> Unit = {},
+        block: (SQLiteDatabase) -> Boolean,
+    ) {
         localLock.withLock {
             withDb { db ->
-                if (runTransaction(db, block)) localChanges.update { it + 1 }
+                var affectsLater = true
+                val changed = runTransaction(db) {
+                    val result = block(it)
+                    if (result && progress != null) affectsLater = it.hasLocalVideo(LocalShelf.LATER, progress)
+                    result
+                }
+                committed()
+                if (changed) publish(change, affectsLater)
             }
         }
     }
@@ -119,11 +147,13 @@ class LocalStore internal constructor(context: Context, path: String) :
     suspend fun containsLocal(shelf: LocalShelf, video: Video): Boolean =
         withDb { it.hasLocalVideo(shelf, video) }
 
-    suspend fun setLocal(shelf: LocalShelf, video: Video, enabled: Boolean) = changeLocal { db ->
+    suspend fun setLocal(shelf: LocalShelf, video: Video, enabled: Boolean) = changeLocal(
+        if (shelf == LocalShelf.LATER) Change.MEMBERSHIP else Change.VISIT,
+    ) { db ->
         if (enabled) db.addLocalVideo(shelf, video) else db.deleteLocalVideos(shelf, listOf(video))
     }
 
-    suspend fun recordVisit(video: Video, enabled: () -> Boolean) = changeLocal { db ->
+    suspend fun recordVisit(video: Video, enabled: () -> Boolean) = changeLocal(Change.VISIT) { db ->
         enabled() && db.addLocalVideo(LocalShelf.BROWSE, video, revisit = true)
     }
 
@@ -139,24 +169,26 @@ class LocalStore internal constructor(context: Context, path: String) :
     }
 
     suspend fun removeLocal(shelf: LocalShelf, videos: List<Video>) = historyLock.withLock {
-        changeLocal { db ->
+        changeLocal(if (shelf == LocalShelf.BROWSE) Change.PROGRESS else Change.MEMBERSHIP,
+            committed = { if (shelf == LocalShelf.BROWSE) sessions.invalidate(videos) }) { db ->
             val changed = db.deleteLocalVideos(shelf, videos)
             (shelf == LocalShelf.BROWSE && db.deleteVideos("playback_positions", videos)) || changed
         }
     }
 
     // Privacy settings clear these sources separately. History management removes both.
-    suspend fun clearVisits() = changeLocal { it.clearLocalVideos(LocalShelf.BROWSE) }
+    suspend fun clearVisits() = changeLocal(Change.VISIT) { it.clearLocalVideos(LocalShelf.BROWSE) }
 
     suspend fun clearLocal(shelf: LocalShelf) = historyLock.withLock {
-        changeLocal { db ->
+        changeLocal(if (shelf == LocalShelf.BROWSE) Change.PROGRESS else Change.MEMBERSHIP,
+            committed = { if (shelf == LocalShelf.BROWSE) sessions.invalidate() }) { db ->
             val changed = db.clearLocalVideos(shelf)
             (shelf == LocalShelf.BROWSE && db.delete("playback_positions", null, null) > 0) || changed
         }
     }
 
     suspend fun clearCompletedLater() = historyLock.withLock {
-        changeLocal { db ->
+        changeLocal(Change.MEMBERSHIP) { db ->
             db.delete("local_shelf_videos", "profile=? AND shelf=? AND video_id IN " +
                 "(SELECT video_id FROM playback_positions WHERE completed=1)",
                 arrayOf("local", LocalShelf.LATER.name)) > 0
@@ -193,7 +225,7 @@ class LocalStore internal constructor(context: Context, path: String) :
     suspend fun record(video: Video, positionMs: Long, durationMs: Long, enabled: () -> Boolean = { true }) {
         if (durationMs <= 0) return
         historyLock.withLock {
-            changeLocal { db ->
+            changeLocal(Change.PROGRESS, video) { db ->
                 if (!enabled() || positionMs <= 0) return@changeLocal false
                 // Near-end resume points are discarded. For short clips, merely starting
                 // playback is not evidence that the viewer reached the end.
@@ -207,17 +239,17 @@ class LocalStore internal constructor(context: Context, path: String) :
 
     suspend fun markCompleted(videos: List<Video>, completed: Boolean, enabled: () -> Boolean = { true }) =
         historyLock.withLock {
-            changeLocal { db ->
+            val edited = mutableListOf<Video>()
+            changeLocal(Change.PROGRESS, committed = { sessions.invalidate(edited) }) { db ->
                 check(enabled())
-                var changed = false
                 for (video in videos.distinctBy { it.storageId }) {
                     if (completed) {
                         recordPosition(db, video, 0, 0, true)
-                        changed = true
+                        edited.add(video)
                     } else if (db.delete("playback_positions", "video_id=? AND completed=1",
-                            arrayOf(video.storageId)) > 0) changed = true
+                            arrayOf(video.storageId)) > 0) edited.add(video)
                 }
-                changed
+                edited.isNotEmpty()
             }
         }
 
@@ -282,11 +314,15 @@ class LocalStore internal constructor(context: Context, path: String) :
     }
 
     suspend fun removeHistory(video: Video) = withHistoryDb { db ->
-        if (db.delete("playback_positions", "video_id=?", arrayOf(video.storageId)) > 0) localChanges.update { it + 1 }
+        val removed = db.delete("playback_positions", "video_id=?", arrayOf(video.storageId))
+        sessions.invalidate(listOf(video))
+        if (removed > 0) publish(Change.PROGRESS)
     }
 
     private fun SQLiteDatabase.clearPlaybackPositions() {
-        if (delete("playback_positions", null, null) > 0) localChanges.update { it + 1 }
+        val removed = delete("playback_positions", null, null)
+        sessions.invalidate()
+        if (removed > 0) publish(Change.PROGRESS)
     }
 
     suspend fun clearHistory() = withHistoryDb { it.clearPlaybackPositions() }

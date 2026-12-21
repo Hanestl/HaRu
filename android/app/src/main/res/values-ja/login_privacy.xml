@@ -2,8 +2,6 @@
     <string name="login_privacy_remember">パスワードを保存</string>
     <string name="login_privacy_auto">セッションが切れたら自動で再ログイン</string>
     <string name="login_privacy_note">ログイン後、アカウントを端末に暗号化して保存します。保存したパスワードはログアウト後も残ります。ウェブログインではパスワードを保存しません。</string>
-    <string name="login_privacy_fill">ログイン画面でシステムの自動入力を使う</string>
-    <string name="login_privacy_fill_hint">サイト間でパスワードが混同される場合はオフにしてください。HaRu に保存したパスワードにはシステムの自動入力を使用しません。</string>
     <string name="login_privacy_saved">保存済みのログイン情報 · %1$s</string>
     <string name="login_privacy_forget">%1$s の保存済みパスワードを削除</string>
     <string name="login_privacy_verify">%1$s で認証が必要です。自動再ログインをオフにしました。手動でログインしてください。</string>

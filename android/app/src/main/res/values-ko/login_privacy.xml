@@ -2,8 +2,6 @@
     <string name="login_privacy_remember">비밀번호 저장</string>
     <string name="login_privacy_auto">세션 만료 시 자동으로 다시 로그인</string>
     <string name="login_privacy_note">로그인하면 이 기기에 계정을 암호화해 저장합니다. 저장한 비밀번호는 로그아웃 후에도 유지됩니다. 웹 로그인 시 비밀번호는 저장하지 않습니다.</string>
-    <string name="login_privacy_fill">로그인 화면에 시스템 자동 완성 사용</string>
-    <string name="login_privacy_fill_hint">사이트별 비밀번호가 혼동되면 끄세요. HaRu에 저장한 비밀번호에는 시스템 자동 완성을 사용하지 않습니다.</string>
     <string name="login_privacy_saved">저장된 로그인 정보 · %1$s</string>
     <string name="login_privacy_forget">%1$s 비밀번호 삭제</string>
     <string name="login_privacy_verify">%1$s 인증이 필요해 자동 로그인을 껐습니다. 직접 로그인하세요.</string>

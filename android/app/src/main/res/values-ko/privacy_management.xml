@@ -1,6 +1,5 @@
 <resources>
     <string name="privacy_preferences">기록 설정</string>
-    <string name="privacy_credentials">로그인 정보 관리</string>
     <string name="privacy_cleanup">기기 데이터 지우기</string>
     <string name="privacy_login_empty">저장된 로그인 정보 없음</string>
     <string name="privacy_visits">방문 기록</string>

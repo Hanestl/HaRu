@@ -1,0 +1,6 @@
+<resources>
+    <string name="websignin_credentials">R34V 로그인 정보 관리</string>
+    <string name="websignin_hint">Hanime 공식 사이트에서 로그인하세요. HaRu는 비밀번호를 입력하거나 저장하지 않습니다.</string>
+    <string name="websignin_clear_legacy">이전 버전에 저장된 Hanime 로그인 정보 삭제</string>
+    <string name="websignin_clear_note">이전 버전의 HaRu가 이 기기에 저장한 Hanime 이메일 주소와 비밀번호를 모두 영구 삭제할까요? 현재 로그인 상태와 R34V에는 영향을 주지 않습니다.</string>
+</resources>

@@ -1,0 +1,8 @@
+<resources>
+    <string name="card_manage_favorite">管理收藏…</string>
+    <string name="card_manage_saved">管理稍后观看…</string>
+    <string name="card_manage_like">管理点赞…</string>
+    <string name="card_add_favorite">加入收藏</string>
+    <string name="card_add_saved">加入稍后观看</string>
+    <string name="card_unknown_favorite">网站未返回这部视频的收藏状态。</string>
+</resources>

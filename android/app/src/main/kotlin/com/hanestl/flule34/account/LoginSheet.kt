@@ -20,7 +20,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -31,7 +30,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -109,6 +107,7 @@ internal class LoginDraft {
 
 @Composable
 internal fun rememberLoginDraft(site: Site): LoginDraft {
+    require(site == Site.R34)
     val draft = remember(site) { LoginDraft() }
     DisposableEffect(draft) {
         onDispose { draft.clear() }
@@ -119,7 +118,10 @@ internal fun rememberLoginDraft(site: Site): LoginDraft {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun LoginSheet(site: Site, onDismiss: () -> Unit, onLoggedIn: () -> Unit, storage: LoginVault? = null) {
-    val hanime = site == Site.HANIME
+    if (site == Site.HANIME) {
+        OfficialPage(site, "/login", true, onDismiss, onLoggedIn)
+        return
+    }
     val context = LocalContext.current
     val api = accountApi(site)
     val tasks = rememberTasks()
@@ -129,9 +131,8 @@ internal fun LoginSheet(site: Site, onDismiss: () -> Unit, onLoggedIn: () -> Uni
     val gate = loginGates.getValue(site)
     val app = app()
     val vault = storage ?: remember(site, app) { LoginVault(app, site) }
-    val systemFill = remember(site) { app.prefs.getBoolean(SYSTEM_FILL, false) }
     val scope = rememberCoroutineScope()
-    var accounts by remember(vault) { mutableStateOf<List<SavedLogin>?>(null) }
+    var accounts by remember(vault) { mutableStateOf<List<SavedLogin>>(emptyList()) }
     var removal by remember(vault) { mutableStateOf<SavedLogin?>(null) }
     fun choose(item: SavedLogin?) {
         draft.clear()
@@ -182,15 +183,8 @@ internal fun LoginSheet(site: Site, onDismiss: () -> Unit, onLoggedIn: () -> Uni
         val entry = readLogin(gate, vault, first.owner, context) ?: LoginSecret(first.email, "")
         if (!webLogin && !tasks.busy && first.owner == vault.savedOwner) draft.fill(request, entry, vault.automatic)
     }
-    fun openWebLogin() {
-        draft.edited() // Invalidate any outstanding read before handing off the current form.
-        webLogin = true
-    }
     if (webLogin) {
-        val verification = remember(site, draft) { draft.webVerification(site) }
-        OfficialPage(site, if (hanime) "/login" else "/login/", true, {
-            webLogin = false
-        }, { draft.clear(); loggedIn() }, verification)
+        OfficialPage(site, "/login/", true, { webLogin = false }, { draft.clear(); loggedIn() })
         return
     }
 
@@ -210,10 +204,9 @@ internal fun LoginSheet(site: Site, onDismiss: () -> Unit, onLoggedIn: () -> Uni
         dragHandle = null,
     ) {
         LoginForm(site, tasks.busy, tasks.error, clearError = { tasks.error = 0 },
-            draft = draft, allowSystemFill = systemFill && accounts != null,
-            accounts = accounts.orEmpty(), choose = ::choose, remove = { removal = it },
+            draft = draft, accounts = accounts, choose = ::choose, remove = { removal = it },
             modifier = Modifier.imePadding(),
-            onWeb = ::openWebLogin, openWebsite = ::openWebsite,
+            onWeb = { webLogin = true }, openWebsite = ::openWebsite,
         ) { email, password, clearPassword ->
             val save = draft.save
             val automatic = save && draft.automatic
@@ -221,7 +214,7 @@ internal fun LoginSheet(site: Site, onDismiss: () -> Unit, onLoggedIn: () -> Uni
                 if (!api.login(email, password, save, automatic)) {
                     Toast.makeText(context, R.string.login_privacy_save_failed, Toast.LENGTH_LONG).show()
                 }
-            }, onVerification = if (hanime) ::openWebLogin else null) {
+            }) {
                 clearPassword()
                 loggedIn()
             }
@@ -286,15 +279,13 @@ private fun LoginHeading(site: Site) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         BrandMark(site, size = 28)
         Spacer(Modifier.width(10.dp))
-        Text(stringResource(if (site == Site.HANIME) R.string.signin_form_hanime_title else R.string.signin_form_r34_title),
+        Text(stringResource(R.string.signin_form_r34_title),
             style = MaterialTheme.typography.headlineSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
     Spacer(Modifier.height(16.dp))
 }
 
-internal fun Tasks.submitLogin(
-    request: suspend () -> Unit, onVerification: (() -> Unit)? = null, success: () -> Unit,
-) {
+internal fun Tasks.submitLogin(request: suspend () -> Unit, success: () -> Unit) {
     launchTask {
         try {
             request()
@@ -302,8 +293,7 @@ internal fun Tasks.submitLogin(
             throw cancelled
         } catch (failure: Exception) {
             currentCoroutineContext().ensureActive()
-            val label = (failure as? AccountError)?.label ?: failure.loadIssue().messageId
-            if (label == R.string.account_verify && onVerification != null) onVerification() else error = label
+            error = (failure as? AccountError)?.label ?: failure.loadIssue().messageId
             return@launchTask
         }
         // A late result must not close the next sheet after dismissal or a site change.
@@ -318,13 +308,11 @@ internal fun LoginForm(
     site: Site, busy: Boolean, error: Int,
     clearError: () -> Unit, onWeb: () -> Unit, modifier: Modifier = Modifier,
     draft: LoginDraft = rememberLoginDraft(site),
-    allowSystemFill: Boolean = false,
     accounts: List<SavedLogin> = emptyList(), choose: (SavedLogin?) -> Unit = {}, remove: (SavedLogin) -> Unit = {},
     openWebsite: (String) -> Unit, login: (String, String, () -> Unit) -> Unit,
 ) = key(site) {
-    val hanime = site == Site.HANIME
-    val systemFill = allowSystemFill && !draft.save && !draft.loaded
-    LoginAutofillPolicy(systemFill)
+    require(site == Site.R34)
+    LoginAutofillPolicy()
     var visible by remember(draft.maskRevision) { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { visible = false }
     var attempts by remember { mutableIntStateOf(0) }
@@ -340,12 +328,11 @@ internal fun LoginForm(
     val emailFocus = remember { FocusRequester() }
     val passwordFocus = remember { FocusRequester() }
     val verify = !busy && error == R.string.account_verify
-    val webRequired = hanime && verify
     fun openWebLogin() {
         if (busy) return
         draft.edited()
         focus.clearFocus()
-        if (!hanime) draft.password = ""
+        draft.password = ""
         visible = false
         attempts = 0
         clearError()
@@ -361,7 +348,6 @@ internal fun LoginForm(
     fun submit() {
         if (busy) return
         draft.edited()
-        if (webRequired) return openWebLogin()
         if (error != 0) clearError()
         attempts++
         draft.submit({ emailFocus.requestFocus() }, { passwordFocus.requestFocus() }) { email, password ->
@@ -400,7 +386,7 @@ internal fun LoginForm(
                 }, remove = { account -> visible = false; remove(account) }) }
             },
             modifier = Modifier.fillMaxWidth().testTag("signin-email").trackField(emailField)
-                .focusRequester(emailFocus).semantics { if (systemFill) contentType = ContentType.Username },
+                .focusRequester(emailFocus),
             label = { Text(stringResource(R.string.signin_form_email)) },
             singleLine = true, enabled = !busy, isError = missingEmail,
             supportingText = if (missingEmail) { { Text(stringResource(R.string.signin_form_need_email)) } } else null,
@@ -412,7 +398,7 @@ internal fun LoginForm(
             colors = fieldColors,
             value = draft.password, onValueChange = { draft.edited(); draft.password = it; clearError() },
             modifier = Modifier.fillMaxWidth().testTag("signin-password").trackField(passwordField)
-                .focusRequester(passwordFocus).semantics { if (systemFill) contentType = ContentType.Password },
+                .focusRequester(passwordFocus),
             label = { Text(stringResource(R.string.signin_form_password)) },
             singleLine = true, enabled = !busy, isError = missingPassword,
             supportingText = if (missingPassword) { { Text(stringResource(R.string.signin_form_need_password)) } } else null,
@@ -443,10 +429,6 @@ internal fun LoginForm(
         }
         Text(stringResource(R.string.login_privacy_note), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth())
-        if (hanime && draft.email.isNotBlank() && draft.password.isNotEmpty()) {
-            Text(stringResource(R.string.signin_web_fill_note), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
-        }
         val feedback = remember { BringIntoViewRequester() }
         Column(Modifier.fillMaxWidth().bringIntoViewRequester(feedback)) {
             if (!busy && error != 0) {
@@ -463,14 +445,14 @@ internal fun LoginForm(
                         contentDescription = progress
                         liveRegion = LiveRegionMode.Polite
                     }, strokeWidth = 2.dp)
-                } else Text(stringResource(if (webRequired) R.string.signin_form_web else R.string.account_login))
+                } else Text(stringResource(R.string.account_login))
             }
-            if (!webRequired && (hanime || verify)) {
+            if (verify) {
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = ::openWebLogin, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
                     Icon(Icons.Outlined.Language, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(stringResource(if (hanime) R.string.signin_form_web else R.string.account_verify))
+                    Text(stringResource(R.string.account_verify))
                 }
             }
         }
@@ -486,10 +468,10 @@ internal fun LoginForm(
         }
         Spacer(Modifier.height(4.dp))
         FlowRow(horizontalArrangement = Arrangement.Center) {
-            TextButton(onClick = { openAccountLink(if (hanime) "/register" else "/signup/") }, enabled = !busy) {
+            TextButton(onClick = { openAccountLink("/signup/") }, enabled = !busy) {
                 Text(stringResource(R.string.signin_form_register))
             }
-            if (!hanime) TextButton(onClick = { openAccountLink("/reset-password/") }, enabled = !busy) {
+            TextButton(onClick = { openAccountLink("/reset-password/") }, enabled = !busy) {
                 Text(stringResource(R.string.signin_form_forgot))
             }
         }

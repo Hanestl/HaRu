@@ -12,7 +12,6 @@
     </plurals>
     <string name="vdetail_related">関連動画</string>
     <string name="vdetail_uploader">投稿者</string>
-    <string name="vdetail_open_artist">アーティストビデオを開く</string>
     <string name="vdetail_open_collection">%1$s コレクションを開く</string>
     <string name="vdetail_uploader_name">アップローダー: %1$s</string>
     <string name="vdetail_views">%1$s 回視聴</string>

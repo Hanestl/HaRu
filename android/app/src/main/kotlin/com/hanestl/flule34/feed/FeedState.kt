@@ -30,6 +30,7 @@ internal class Timeline(
     var pending by mutableStateOf(false)
     var refresh by mutableStateOf(false)
     private var queuedRefresh = false
+    private var scrollToStart = false
     var needsPrefetchFill by mutableStateOf(false)
         private set
     var issue by mutableStateOf(LoadIssue.GENERIC)
@@ -41,11 +42,13 @@ internal class Timeline(
     private val slot = listing?.let { disk?.homeKey(it) }
     private val created = disk?.generation ?: 0L
     private var loadedAt: Long? = null
+    private var restoredHead = false
 
     init {
         disk?.lookup(slot, LISTING_LIFETIME)?.let { saved ->
             acceptIdlePage(saved.content.videos)
             loadedAt = saved.saved
+            restoredHead = true
         }
     }
 
@@ -53,8 +56,18 @@ internal class Timeline(
     fun expiredAtTop() = loadedAt?.let { clock() - it !in 0L until LISTING_LIFETIME } == true &&
         !grid.canScrollBackward && !pending && !busy
 
+    // A stale disk head is a visual placeholder only. It must not seed the pagination
+    // cursor, satisfy an idle request, or supply metadata to the real page.
+    fun expiredPreview(): PageHead? {
+        if (next != 1 || listing == null || slot == null) return null
+        return disk?.expiredHome(listing, slot, created)
+    }
+
+    fun ownsCurrentSlot() = listing == null || disk == null ||
+        (created == disk.generation && slot == disk.homeKey(listing))
+
     fun saveIdle() {
-        if (next == 2 && videos.isNotEmpty()) disk?.save(slot, PageHead(content =
+        if (next == 2) disk?.save(slot, PageHead(content =
             com.hanestl.flule34.account.Page(videos = videos), end = !more), created)
     }
 
@@ -63,11 +76,12 @@ internal class Timeline(
         val merged = mergePage(videos, page.videos, first)
         if (first) {
             seenRawIds.clear()
+            restoredHead = false
             loadedAt = clock()
         }
         // A page can advance through the source even if every new row was filtered out.
-        more = page.rawIds?.let { seenRawIds.addAll(it) }
-            ?: (page.videos.isNotEmpty() && (first || merged.size > videos.size))
+        more = !page.end && (page.rawIds?.let { seenRawIds.addAll(it) }
+            ?: (page.videos.isNotEmpty() && (first || merged.size > videos.size)))
         videos = merged
         next = number + 1
     }
@@ -75,8 +89,7 @@ internal class Timeline(
     fun acceptIdlePage(first: List<Video>) = acceptIdlePage(FeedPage(first))
 
     fun acceptIdlePage(first: FeedPage) {
-        if (!canPrefetchFirstPage || failed != 0) return
-        if (videos.isNotEmpty() && first.videos.isEmpty() && first.rawIds.isNullOrEmpty()) return
+        if (!canPrefetchFirstPage || failed != 0 || first.directFailure != null) return
         acceptPage(1, first)
         needsPrefetchFill = more && videos.size < 8
     }
@@ -90,16 +103,28 @@ internal class Timeline(
         issue = LoadIssue.GENERIC
     }
 
+    fun retryAfterVerification(): () -> Unit {
+        val page = failed
+        val attempt = retry
+        return {
+            if (page != 0 && failed == page && retry == attempt && listing?.isCurrent != false && ownsCurrentSlot()) {
+                request(false)
+            }
+        }
+    }
+
     fun request(reset: Boolean) {
         if (busy) {
             // Do not change the effect key: the in-flight page must finish first.
             if (reset) {
                 queuedRefresh = true
                 refresh = true
+                scrollToStart = true
             }
             return
         }
-        if (pending && refresh) return
+        if (pending && (refresh || !reset)) return
+        scrollToStart = reset
         refresh = reset || failed == 1
         pending = true
         failed = 0
@@ -113,6 +138,14 @@ internal class Timeline(
 
     suspend fun loadPage(page: Int, fill: Boolean, fetch: suspend (Int) -> FeedPage) {
         if (busy) return
+        // A fresh restore may have expired while the screen was away. Re-enter the
+        // same bounded preview path, but never discard a paged or scrolled range.
+        if (page == 1 && restoredHead && next == 2 && expiredAtTop()) {
+            restoredHead = false
+            loadedAt = null
+            videos = emptyList()
+            next = 1
+        }
         busy = true
         pending = false
         var requested = page
@@ -126,13 +159,14 @@ internal class Timeline(
                     do {
                         val result = fetch(requested)
                         currentCoroutineContext().ensureActive()
+                        if (listing?.isCurrent == false || !ownsCurrentSlot()) return
                         result.directFailure?.let { failure ->
                             if (videos.isEmpty()) videos = result.videos
                             throw failure // Do not advance the cursor or replace a prior successful range.
                         }
                         acceptPage(requested, result)
                         if (requested == 1) saveIdle()
-                        if (requested == 1 && refresh && grid.canScrollBackward) grid.scrollToItem(0)
+                        if (requested == 1 && scrollToStart && grid.canScrollBackward) grid.scrollToItem(0)
                         requested = next
                         attempts++
                     } while (fill && !queuedRefresh && more && attempts < 3 && videos.size < 8)
@@ -148,6 +182,7 @@ internal class Timeline(
             } while (queuedRefresh)
         } finally {
             queuedRefresh = false
+            scrollToStart = false
             busy = false
             refresh = false
         }
@@ -279,6 +314,7 @@ internal class FeedState(
     var verificationRevision by mutableIntStateOf(0)
     var initialized = false
     var seeds by mutableStateOf<Map<String, List<Video>>>(emptyMap())
+    val generations = disk?.generations
     private var generation = disk?.generation
     private val cache = LinkedHashMap<Listing, Timeline>(16, .75f, true)
     private fun checkClear() {
@@ -290,7 +326,8 @@ internal class FeedState(
     fun timeline(listing: Listing): Timeline {
         checkClear()
         if (listing.channel?.following == true) cache.keys.removeAll { !it.isCurrent }
-        val entry = cache.getOrPut(listing.cacheKey()) { Timeline(listing, disk) }
+        val key = listing.cacheKey()
+        val entry = cache[key]?.takeIf { it.ownsCurrentSlot() } ?: Timeline(listing, disk).also { cache[key] = it }
         if (cache.size > 16) cache.remove(cache.keys.first())
         return entry
     }

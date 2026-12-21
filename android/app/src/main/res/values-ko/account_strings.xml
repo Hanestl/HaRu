@@ -26,11 +26,8 @@
     <string name="account_following">구독 목록</string>
     <string name="subscription_search">구독 검색</string>
     <string name="subscription_added">최근 구독순</string>
-    <string name="subscription_name">이름순</string>
-    <string name="subscription_updated">최근 업데이트</string>
     <string name="subscription_partial">일부 구독의 업데이트 시간을 가져오지 못했습니다.</string>
     <string name="account_history">시청 기록</string>
-    <string name="account_latest">최신순</string>
     <string name="account_like">좋아요</string>
     <string name="account_likes">좋아요 표시한 동영상</string>
     <string name="account_lists">재생목록</string>
@@ -40,7 +37,6 @@
     <string name="rule_list_name">이름</string>
     <string name="rule_list_description">설명(선택 사항)</string>
     <string name="rule_list_private">비공개로 설정</string>
-    <string name="account_oldest">오래된순</string>
     <string name="account_popular">인기순</string>
     <string name="account_refresh">새로고침</string>
     <string name="account_remove">삭제</string>

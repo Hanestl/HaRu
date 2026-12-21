@@ -33,21 +33,31 @@ internal data class Page(
     val items: List<CollectionItem> = emptyList(), val videos: List<Video> = emptyList(),
     // Hint for a single response only: append() deliberately drops it from the displayed range.
     val filteredOut: Boolean = false,
+    val end: Boolean = false,
 ) {
     fun append(next: Page) = Page((items + next.items).distinctBy { it.id }, (videos + next.videos).distinctBy { it.id })
     val empty get() = items.isEmpty() && videos.isEmpty()
 }
 
 internal suspend fun hanimeArtistPage(
-    artist: String, number: Int,
-    search: suspend (Site, String, Int, Map<String, String>) -> List<Video>,
+    artist: CollectionItem, number: Int,
+    search: suspend (Site, String, Int, Map<String, String>) -> com.hanestl.flule34.network.FeedPage,
 ): Page {
-    val videos = search(Site.HANIME, artist, number, mapOf("sort" to "最新上傳"))
+    val source = com.hanestl.flule34.network.hanimeArtistLink(artist.path)
+    val name = artist.name.trim()
+    val query = source?.queryParameter("query") ?: name
+    // The official artist link defaults to release order, not upload order.
+    val filters = source?.queryParameterNames.orEmpty().filterNot { it == "query" }
+        .associateWith { source?.queryParameter(it).orEmpty() }
+    val result = search(Site.HANIME, query, number, filters)
+    val videos = result.videos
     // Some result pages omit authors entirely. Decide the fallback before merging pages.
-    if (videos.none { it.author.isNotBlank() }) return Page(videos = videos)
-    val name = artist.trim().lowercase()
-    val matches = videos.filter { it.author.isNotBlank() && it.author.trim().lowercase() == name }
-    return Page(videos = matches, filteredOut = matches.isEmpty())
+    if (videos.none { it.author.isNotBlank() }) return Page(videos = videos, end = result.end)
+    val matches = videos.filter { video ->
+        val author = video.author.trim()
+        author.isNotEmpty() && (author.equals(name, true) || author.equals(query, true))
+    }
+    return Page(videos = matches, filteredOut = matches.isEmpty(), end = result.end)
 }
 
 internal fun pagePath(site: Site, user: String, shelf: Shelf, page: Int, item: CollectionItem?, sort: String): String {
@@ -168,11 +178,9 @@ internal fun OkHttpClient.accountClient(): OkHttpClient = newBuilder()
 internal suspend fun OkHttpClient.accountPage(request: Request): PageResponse {
     coroutineContext.ensureActive()
     val call = newCall(request)
-    // Cancel in-flight sign-in before an explicit logout or forget can proceed. Login bodies
-    // remain single-use. Other mutations, including GET logout, stay synchronous.
-    if (request.method == "POST" && request.url.encodedPath.trimEnd('/') == "/login") return call.readPage()
-    return if (request.method == "GET" && request.url.encodedPath.trimEnd('/') != "/logout") call.readPage()
-    else call.execute().use(::PageResponse)
+    // Explicit sign-out can cancel both the session probe and a sign-in in progress.
+    val login = request.method == "POST" && request.url.encodedPath.trimEnd('/') == "/login"
+    return if (request.method == "GET" || login) call.readPage() else call.execute().use(::PageResponse)
 }
 
 internal class AccountApi(private val app: HaruApp, val site: Site, private val background: Boolean = false) {
@@ -197,8 +205,8 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
     private fun rememberUser(token: AccountSession.Token, id: String?, renew: Boolean = false, web: Boolean = false) {
         if (background) return checkSession(token)
         sessions.publish(token, ::owner, id, renew) {
-            if (id != null && (web || vault.savedOwner != id)) vault.setAutomatic(false)
-            app.prefs.edit { putString(accountKey, id) }
+            if (!hanime && id != null && (web || vault.savedOwner != id)) vault.setAutomatic(false)
+            app.prefs.edit(commit = id == null && renew) { putString(accountKey, id) }
             app.profileSnapshots.accountChanged(site, id)
             if (hanime) hanimeInteractions.session(renew = true) { id } else r34Favorites.session(id, renew = true)
             invalidateShelfCache(site)
@@ -219,7 +227,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
             // A stale background read must not sign out a newer session.
             if (clearUserOnExpiry) {
                 rememberUser(token, null)
-                if (!background && token.owner != null) loginGate.expired.tryEmit(Unit)
+                if (!background && !hanime && token.owner != null) loginGate.expired.tryEmit(Unit)
             }
             requireLogin()
         }
@@ -245,6 +253,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
                 val body = response.body
                 ensureActive()
                 checkSession(token)
+                if (response.code == 429) throw AccountError(R.string.site_rate_limited)
                 if (response.code == 403 || isChallenge(body)) throw AccountError(R.string.account_verify)
                 if (response.isRedirect) {
                     url = url.resolve(response.headers["Location"] ?: rejected()) ?: rejected()
@@ -304,14 +313,12 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         Jsoup.parse(request(path, token = token), site.base)
     }
 
-    private suspend fun authenticate(token: AccountSession.Token, transport: OkHttpClient, secret: LoginSecret,
-                                     submitted: () -> Unit = {}): Profile {
-        if (hanime) return hanimeLogin(transport, secret.email, secret.password, submitted)
+    private suspend fun authenticateRule34(token: AccountSession.Token, transport: OkHttpClient, secret: LoginSecret): Profile {
+        check(site == Site.R34)
         return try {
             val fields = mapOf("username" to secret.email.trim(), "pass" to secret.password,
                 "action" to "login", "email_link" to site.base + "/email/")
             val body = request("/login/", fields, token = token, clearUserOnExpiry = false, transport = transport)
-            submitted()
             AccountParser.profile(site, Jsoup.parse(body, site.base))
         } catch (error: AccountError) {
             if (error.label != R.string.account_failure && error.label != R.string.account_required) throw error
@@ -322,20 +329,18 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
     // A save failure must not turn a successful login into a prompt to submit the password again.
     suspend fun login(email: String, password: String, remember: Boolean = false, automatic: Boolean = false): Boolean =
         withContext(Dispatchers.IO) {
+            check(!background && site == Site.R34)
             if (email.isBlank() || password.isEmpty()) throw AccountError(R.string.signin_form_failed)
             loginGate.manual {
                 sessions.transition(::owner) { token ->
                     val secret = LoginSecret(email.trim(), password)
-                    var submitted = false
-                    val account = authenticate(token, client, secret) { submitted = true }
+                    val account = authenticateRule34(token, client, secret)
                     ensureActive()
                     checkSession(token)
                     val saved = try {
-                        // Do not record form contents if Hanime returned a pre-existing login.
-                        if (submitted) vault.save(account.id, if (remember) secret else LoginSecret(secret.email, ""),
+                        vault.save(account.id, if (remember) secret else LoginSecret(secret.email, ""),
                             automatic = remember && automatic)
-                        else vault.setAutomatic(false)
-                        submitted || !remember
+                        true
                     } catch (_: Exception) {
                         // Even if disk storage is unavailable, do not ask for a second sign-in.
                         runCatching { vault.setAutomatic(false) }
@@ -352,11 +357,11 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
     // Not an interceptor: credentials are never used to retry the operation that saw expiry.
     // The caller owns foreground lifetime and serializes checks with explicit user decisions.
     internal suspend fun checkSavedLogin(): Int? {
-        if (background || !vault.automatic) return null
+        if (background || hanime || !vault.automatic) return null
         val expected = vault.savedOwner ?: return null
         val token = capture()
         if (token.owner != null && token.owner != expected) {
-            vault.setAutomatic(false)
+            loginGate.publish { checkSession(token); vault.setAutomatic(false) }
             return null
         }
         val cookies = RecoveryCookies(client.cookieJar)
@@ -366,7 +371,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
             AccountParser.checkedProfile(site, Jsoup.parse(body, site.base))
         } catch (error: AccountError) {
             if (error.label == R.string.account_verify) {
-                vault.setAutomatic(false)
+                loginGate.publish { checkSession(token); vault.setAutomatic(false) }
                 return R.string.login_privacy_verify
             }
             if (error.label != R.string.account_required) throw error
@@ -381,30 +386,30 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
             return null
         }
         return sessions.transition(::owner, expected = token) { active ->
+            fun expire(disable: Boolean) = loginGate.publish {
+                checkSession(active)
+                if (disable) vault.setAutomatic(false)
+                rememberUser(active, null)
+            }
             val now = System.currentTimeMillis()
             if (!mayRecover(vault.lastAttempt, now)) {
-                rememberUser(active, null)
+                expire(disable = false)
                 return@transition null
             }
             val secret = try { vault.read(expected).also { check(it.password.isNotEmpty()) } } catch (_: Exception) {
-                vault.setAutomatic(false)
-                rememberUser(active, null)
+                expire(disable = true)
                 return@transition R.string.login_privacy_manual
             }
-            coroutineContext.ensureActive()
-            vault.recordAttempt(now)
+            loginGate.publish { vault.recordAttempt(now) }
             val account = try {
-                authenticate(active, isolated, secret)
+                authenticateRule34(active, isolated, secret)
             } catch (failure: AccountError) {
-                coroutineContext.ensureActive()
-                vault.setAutomatic(false)
-                rememberUser(active, null)
+                expire(disable = true)
                 return@transition if (failure.label == R.string.account_verify) R.string.login_privacy_verify
                     else R.string.login_privacy_manual
             }
             if (account.id != expected) {
-                vault.setAutomatic(false)
-                rememberUser(active, null)
+                expire(disable = true)
                 return@transition R.string.login_privacy_manual
             }
             loginGate.publish {
@@ -419,6 +424,8 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
 
     suspend fun profile(webLogin: Boolean = false): Profile? {
         val token = capture()
+        // An old screen starting a read after logout must not turn cookies into a new login.
+        if (!webLogin && token.owner == null) return null
         return withContext(Dispatchers.IO) {
             val doc = document("/", token)
             val profile = AccountParser.checkedProfile(site, doc)
@@ -432,37 +439,16 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
             ensureActive()
             rememberUser(token, profile?.id, renew = webLogin && profile != null, web = webLogin)
             if (webLogin && result != null) app.profileSnapshots.signedIn(site, result)
-            if (!background && !webLogin && token.owner != null && profile == null) loginGate.expired.tryEmit(Unit)
+            if (!background && !hanime && !webLogin && profile == null) loginGate.expired.tryEmit(Unit)
             result
         }
     }
 
-    // A non-null result is a pending choice, not a successful server sign-out.
-    suspend fun logout(expectedOwner: String, pending: AccountSession.Token? = null,
-                       localOnly: Boolean = false): AccountSession.Token? = withContext(Dispatchers.IO) {
-        require(!background && (!localOnly || (hanime && pending != null)))
-        loginGate.manual {
-            fun clear(token: AccountSession.Token) {
-                checkSession(token)
-                clearSiteCookies(origin)
-                rememberUser(token, null, renew = true)
-            }
-            if (hanime) {
-                sessions.hanimeLogout(::owner, expectedOwner, pending, localOnly, { vault.setAutomatic(false) }, { token ->
-                    confirmHanimeLogout { path ->
-                        checkSession(token)
-                        client.accountPage(Request.Builder().url(origin.resolve(path) ?: rejected())
-                            .header("Referer", site.base + "/").header("Cache-Control", "no-cache, no-store").build())
-                    }
-                }, ::clear)
-            } else {
-                sessions.transition(::owner) { token ->
-                    if (token.owner != expectedOwner) rejected()
-                    vault.setAutomatic(false)
-                    logoutSite(site, { path -> request(path, clearUserOnExpiry = false, token = token) }) { clear(token) }
-                }
-                null
-            }
+    suspend fun logout(expectedOwner: String) = withContext(Dispatchers.IO) {
+        check(!background)
+        loginGate.logout(sessions, ::owner, expectedOwner, disableRecovery = { vault.setAutomatic(false) }) { token ->
+            clearSiteCookies(origin)
+            rememberUser(token, null, renew = true)
         }
     }
 
@@ -471,7 +457,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
             val token = capture()
             val uid = token.owner ?: requireLogin()
             if (hanime && item != null && shelf == Shelf.FOLLOWING) {
-                val result = hanimeArtistPage(item.name, number, app.api::feed)
+                val result = hanimeArtistPage(item, number, app.api::feedPage)
                 checkSession(token)
                 return@withContext result
             }
@@ -598,26 +584,17 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         val token = capture()
         val (doc, _) = profileEditPage(id, token)
         if (user != id) requireLogin()
-        revokeSavedLogin(token)
         post("/user/$id", mapOf("_token" to csrf(doc), "_method" to "patch", "type" to "password",
             "password_old" to current, "password_new" to replacement, "password_new_confirm" to replacement),
             source = "/user/$id/edit", session = token)
     }
 
-    private suspend fun revokeSavedLogin(token: AccountSession.Token) = withContext(Dispatchers.IO) {
-        loginGate.manual {
-            checkSession(token)
-            token.owner?.let(vault::forgetPassword)
-        }
-    }
-
     suspend fun saveProfileEdit(id: String, edit: ProfileEdit) {
         if (!edit.valid) rejected()
         val token = capture()
-        val (doc, previous) = profileEditPage(id, token)
+        val (doc, _) = profileEditPage(id, token)
         val fields = edit.fields() + ("_token" to csrf(doc))
         if (user != id) requireLogin()
-        if (previous.email.trim() != edit.email.trim()) revokeSavedLogin(token)
         post("/user/$id", fields, source = "/user/$id/edit", session = token)
     }
 
@@ -681,7 +658,52 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         activityCache.invalidate()
     }
 
+    internal companion object {
+        // Search hits can be fuzzy and old directory snapshots used the display name as id.
+        // Never use the search result, a numeric name, or an empty path as the write target.
+        fun subscribedArtistId(item: CollectionItem, doc: Document, owner: String): String? {
+            fun values(key: String) = doc.select("input[name=$key], input#$key").map { it.attr("value").trim() }.distinct()
+            val artist = values("subscribe-artist-id").singleOrNull() ?: return null
+            if (!artist.matches(Regex("[1-9][0-9]*"))) return null
+            if (item.id.startsWith("artist:") && item.id != "artist:$artist") return null
+            val names = doc.select("#video-artist-name")
+            val name = names.map { it.text().trim() }.distinct().singleOrNull() ?: return null
+            val query = com.hanestl.flule34.network.hanimeArtistLink(item.path)?.queryParameter("query")
+            if (name.isBlank() || (name != item.name.trim() && name != query)) return null
+            if (query != null && names.any { link ->
+                    val actual = com.hanestl.flule34.network.hanimeArtistLink(link.attr("href"))?.queryParameter("query")
+                    actual != null && actual != query
+                }) return null
+            if (values("subscribe-user-id").any { it != owner }) return null
+            val status = values("subscribe-status").singleOrNull() ?: return null
+            if (status != "1" && !status.equals("true", true)) return null
+            return artist
+        }
+    }
+
     suspend fun unfollow(item: CollectionItem) {
+        if (hanime) {
+            val token = capture()
+            val owner = token.owner ?: requireLogin()
+            val session = hanimeSession()
+            // Only after confirmation. Use the same fresh, account-bound document for
+            // identity, current subscription state and CSRF; do not cache or replay it.
+            for (video in page(Shelf.FOLLOWING, 1, item).videos.take(3)) {
+                if (video.site != site) continue
+                val doc = document(video.url, token)
+                val artist = subscribedArtistId(item, doc, owner) ?: continue
+                hanimeInteractions.checkSession(session)
+                post("/subscribe", mapOf("subscribe-user-id" to owner, "subscribe-artist-id" to artist,
+                    "subscribe-status" to "1", "_token" to csrf(doc)), source = video.url,
+                    videoInteraction = true, session = token)
+                hanimeInteractions.follow(session, artist, false)
+                invalidateShelfCache(site, Shelf.FOLLOWING)
+                FollowingUpdates.invalidate(site)
+                activityCache.invalidate()
+                return
+            }
+            throw AccountError(R.string.subscription_identity_unavailable)
+        }
         if (item.path.startsWith("/members/")) {
             val id = item.path.removePrefix("/members/").substringBefore('/')
             follow(null, FollowTarget("user", id, item.name, item.path), false)

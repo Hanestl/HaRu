@@ -28,8 +28,6 @@ Download `HaRu-X.Y.Z.apk` from **Assets** on the [latest release page](https://g
 
 ## Your library
 
-> The new local features and sign-in options below are unreleased. See the [changelog](CHANGELOG.md) for released versions.
-
 **Local** works without an account. Both sites share one library on this device. Switching accounts or signing out leaves it intact.
 
 | View | What you can do |
@@ -54,11 +52,9 @@ Smart preloading can fetch account details for signed-in sites while the app is 
 
 ## Privacy
 
-HaRu remembers the account after successful sign-in through its form. Passwords are encrypted and stored only if you choose **Remember password**. Signing out disables automatic sign-in but retains saved accounts and passwords. On shared devices, remove saved accounts in sign-in settings. Web sign-in never saves a password in HaRu.
+R34V supports multiple saved accounts. HaRu encrypts and stores a password only if you choose **Remember password**. Hanime opens its official sign-in page in the app. HaRu does not fill or read your password and uses the session while it remains valid.
 
-When you continue to the official Hanime sign-in page, HaRu can fill the email and password you just entered into the empty sign-in form. Review, verify and submit it yourself. Google sign-in never receives these fields from HaRu.
-
-If HaRu cannot confirm that Hanime signed you out, you can retry or sign out on this device only. The latter clears the local Hanime session. The server session may remain active.
+Signing out of either site clears its session in HaRu on this device and disables automatic sign-in. Other devices and saved passwords are unaffected. On a shared device, remove saved accounts separately.
 
 On a cold start, HaRu checks whether Hanime requires verification and opens the official page if needed. Complete the check yourself. Verification may fail on Japanese IP addresses. Private browsing skips this startup check.
 

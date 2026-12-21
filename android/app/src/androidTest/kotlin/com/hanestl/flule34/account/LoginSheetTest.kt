@@ -1,13 +1,12 @@
 package com.hanestl.flule34.account
 
-import android.annotation.SuppressLint
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.compose.ui.viewinterop.AndroidView
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
+import android.os.Build
+import android.view.View
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -18,92 +17,81 @@ import org.junit.Test
 
 class LoginSheetTest {
     @get:Rule val ui = createComposeRule()
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private fun label(id: Int) = context.getString(id)
 
-    private fun label(id: Int) = InstrumentationRegistry.getInstrumentation().targetContext.getString(id)
-
-    private fun show(site: Site) {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val empty = LoginVault(context, site, "fixture.login.empty")
-        ui.setContent {
-            MaterialTheme { LoginSheet(site, { error("unexpected dismissal") }, { error("unexpected login") }, empty) }
+    private fun assertAutofillExcluded(view: View) {
+        if (Build.VERSION.SDK_INT < 26) return
+        ui.runOnIdle {
+            check(view.isAttachedToWindow)
+            check(view.rootView.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS)
+            // This Android API accounts for excluded ancestors, unlike the raw child flag.
+            check(!view.isImportantForAutofill) { "${view.javaClass.simpleName} is eligible for autofill" }
         }
-        ui.onNodeWithTag("signin-${site.name}").assertIsDisplayed()
     }
 
     @Test fun ruleFormValidatesBeforeNetworkAndTogglesVisibility() {
-        show(Site.R34)
+        val empty = LoginVault(context, Site.R34, "fixture.login.empty")
+        ui.setContent {
+            MaterialTheme { LoginSheet(Site.R34, { error("unexpected dismissal") }, { error("unexpected login") }, empty) }
+        }
+        ui.onNodeWithTag("signin-R34").assertIsDisplayed()
         ui.onNodeWithText(label(R.string.signin_form_forgot)).assertExists()
-        ui.onNodeWithText(label(R.string.signin_form_web)).assertDoesNotExist()
+        ui.onNodeWithText(label(R.string.account_verify)).assertDoesNotExist()
         ui.onNodeWithContentDescription(label(R.string.signin_form_show)).performClick()
         ui.onNodeWithContentDescription(label(R.string.signin_form_hide)).performClick()
-        ui.onNodeWithText(label(R.string.account_login)).performClick()
-        ui.onNodeWithText(label(R.string.signin_form_need_email)).assertExists()
-        ui.onNodeWithText(label(R.string.signin_form_need_password)).assertExists()
-    }
-
-    @Test fun hanimeShowsNativeFieldsAndValidatesLocallyAlongsideOfficialLogin() {
-        show(Site.HANIME)
-        ui.onNodeWithTag("signin-email").assertIsDisplayed().assertIsEnabled()
-        ui.onNodeWithTag("signin-password").assertIsDisplayed().assertIsEnabled()
         ui.onNodeWithTag("signin-submit").performScrollTo().performClick()
         ui.onNodeWithText(label(R.string.signin_form_need_email)).assertExists()
         ui.onNodeWithText(label(R.string.signin_form_need_password)).assertExists()
-        ui.onNodeWithText(label(R.string.signin_form_web)).assertExists()
-        ui.onNodeWithText(label(R.string.signin_form_register)).assertExists()
-        ui.onNodeWithText(label(R.string.signin_form_forgot)).assertDoesNotExist()
+        val node = ui.onNodeWithTag("signin-password").fetchSemanticsNode()
+        assertAutofillExcluded((node.root as androidx.compose.ui.platform.ViewRootForTest).view)
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    @Test fun verificationPrefillsOnlyTheOfficialFormOnceWithoutSubmitting() {
-        val draft = LoginDraft().apply { email = "offline@example.invalid"; password = "fixture + " }
-        val verification = HanimeVerification(draft)
-        val page = Site.HANIME.base + "/login"
-        val loaded = CountDownLatch(1)
-        lateinit var web: WebView
+    @Test fun hanimeOpensOnlyOfficialPageAndDismissesWithoutAnUnderlyingSheet() {
+        val open = mutableStateOf(true)
+        lateinit var dialog: View
         ui.setContent {
-            AndroidView(factory = { context ->
-                WebView(context).apply {
-                    web = this
-                    settings.blockNetworkLoads = true
-                    settings.javaScriptEnabled = true
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView, url: String) {
-                            if (url == page) loaded.countDown()
-                        }
-                    }
-                    val html = """
-                        <form action="https://example.invalid/login" method="post">
-                          <input name=email><input name=password type=password>
-                        </form>
-                        <form action="/login" method="post" onsubmit="window.sent=true;return false">
-                          <input name=email><input name=password type=password oninput="window.filled=true">
-                        </form>
-                    """
-                    loadDataWithBaseURL(page, html, "text/html", "UTF-8", page)
-                }
-            }, onRelease = { verification.close(); it.destroy() })
-        }
-        check(loaded.await(10, TimeUnit.SECONDS))
-        ui.runOnIdle { verification.prepare(web) { true } }
-        // Same-document hash changes do not reliably trigger WebView history callbacks.
-        val filled = AtomicBoolean()
-        ui.waitUntil(timeoutMillis = 10_000) {
-            if (!filled.get()) {
-                ui.runOnUiThread {
-                    web.evaluateJavascript("window.filled === true") { filled.set(it == "true") }
+            CompositionLocalProvider(LocalLoginWebContent provides { url ->
+                dialog = LocalView.current
+                Text(url)
+            }) {
+                MaterialTheme {
+                    if (open.value) LoginDialog(Site.HANIME, { open.value = false }, { error("unexpected login") })
                 }
             }
-            filled.get()
         }
-        val verified = CountDownLatch(1)
-        ui.runOnIdle {
-            web.evaluateJavascript("""
-                !window.sent && !document.forms[0].password.value && !document.forms[0].email.value &&
-                document.forms[1].email.value === "offline@example.invalid" &&
-                document.forms[1].password.value === "fixture + "
-            """) { if (it == "true") verified.countDown() }
+        ui.onNodeWithTag("signin-HANIME").assertIsDisplayed()
+        ui.onNodeWithText(Site.HANIME.base + "/login").assertIsDisplayed()
+        ui.onNodeWithText(label(R.string.websignin_hint)).assertExists()
+        ui.onNodeWithTag("signin-email").assertDoesNotExist()
+        ui.onNodeWithTag("signin-password").assertDoesNotExist()
+        ui.onNodeWithTag("signin-submit").assertDoesNotExist()
+        ui.onNodeWithText(label(R.string.login_privacy_remember)).assertDoesNotExist()
+        assertAutofillExcluded(dialog)
+        ui.onNodeWithContentDescription(label(R.string.account_close)).performClick()
+        ui.onNodeWithTag("signin-HANIME").assertDoesNotExist()
+        ui.onNodeWithTag("signin-password").assertDoesNotExist()
+        ui.runOnIdle { check(!open.value) }
+    }
+
+    @Test fun legacyCleanupRequiresConfirmationThenDisappears() {
+        val namespace = "fixture.login.legacy.${java.util.UUID.randomUUID()}"
+        val vault = LoginVault(context, Site.HANIME, namespace)
+        val action = label(R.string.websignin_clear_legacy)
+        try {
+            check(vault.prefs.edit().putString("sealed", "unreadable fixture").commit())
+            ui.setContent { MaterialTheme { LegacyLoginCleanup(vault) } }
+            ui.waitUntil(5_000) { ui.onAllNodesWithText(action).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText(action).performClick()
+            ui.onNodeWithText(label(R.string.websignin_clear_note)).assertExists()
+            ui.onNodeWithText(label(android.R.string.cancel)).performClick()
+            check(vault.hasLegacyLogins)
+            ui.onNodeWithText(action).performClick()
+            ui.onNodeWithText(label(R.string.feed_clear_all)).performClick()
+            ui.waitUntil(5_000) { ui.onAllNodesWithText(action).fetchSemanticsNodes().isEmpty() }
+            check(!vault.hasLegacyLogins)
+        } finally {
+            context.deleteSharedPreferences("$namespace.${Site.HANIME.id}")
         }
-        check(verified.await(5, TimeUnit.SECONDS))
-        ui.runOnIdle { verification.prepare(web) { error("A second fill was attempted") } }
     }
 }

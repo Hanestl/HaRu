@@ -1,6 +1,7 @@
 package com.hanestl.flule34.player
 
 import android.media.AudioManager
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.graphics.Brush
@@ -40,7 +41,6 @@ import com.hanestl.flule34.HaruApp
 import com.hanestl.flule34.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 private fun Player.toggle() {
@@ -55,7 +55,8 @@ private fun speedLabel(speed: Float) = "${speed}x"
 @Composable
 internal fun BoxScope.PlayerControls(
     service: PlaybackService, fullscreen: Boolean,
-    title: String = "", onBack: (() -> Unit)? = null, starting: Boolean = false, toggleFullscreen: () -> Unit,
+    title: String = "", onBack: (() -> Unit)? = null, starting: Boolean = false,
+    onRetry: () -> Unit, toggleFullscreen: () -> Unit,
 ) {
     val player: Player = service.player
     val context = LocalContext.current
@@ -81,8 +82,9 @@ internal fun BoxScope.PlayerControls(
         mutableStateOf(mergeBufferedRanges(emptyList(), player.currentPosition, player.bufferedPosition))
     }
     val awake = (playing || (state == Player.STATE_BUFFERING && intent)) && prefs.getBoolean("keepScreenAwake", true)
-    val busy = service.recovering || (state == Player.STATE_BUFFERING && intent)
-    val failed = service.error
+    val busy = service.recovering || state == Player.STATE_BUFFERING
+    val issue = service.issue
+    val failed = issue != null
 
     fun sample() {
         position = player.currentPosition
@@ -139,7 +141,7 @@ internal fun BoxScope.PlayerControls(
             }
         }
     }
-    val readyForTimeout = state == Player.STATE_READY && !busy && menu == null && preview == null && !boost.active
+    val readyForTimeout = state == Player.STATE_READY && !starting && !busy && menu == null && preview == null && !boost.active
     val autoHide = visible && !failed && !dragging && (locked || readyForTimeout)
     LaunchedEffect(autoHide, activity) {
         if (autoHide) {
@@ -186,6 +188,7 @@ internal fun BoxScope.PlayerControls(
                 },
                 onLongPress = {
                     if (!locked && !failed && player.isPlaying && boost.start()) {
+                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                         feedback = null
                         preview = null
                         visible = false
@@ -200,7 +203,7 @@ internal fun BoxScope.PlayerControls(
             if (locked || failed || boost.active) return@pointerInput
             lateinit var drag: PlayerDrag
             var start = 0L
-            var volume = 0f
+            lateinit var volume: VolumeDrag
             val max = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 1
             detectDragGestures(
                 orientationLock = null,
@@ -211,7 +214,7 @@ internal fun BoxScope.PlayerControls(
                     dragging = true
                     feedback = null
                     start = player.currentPosition
-                    volume = (audio?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0).toFloat() / max
+                    volume = VolumeDrag(audio?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0, max)
                 },
                 onDrag = { change, _ ->
                     change.consume()
@@ -222,10 +225,11 @@ internal fun BoxScope.PlayerControls(
                             preview = dragPosition(start, duration, drag.dx, size.width)
                         }
                         Axis.Volume -> {
-                            val level = dragVolume(volume, drag.dy, size.height)
                             try {
-                                audio?.setStreamVolume(AudioManager.STREAM_MUSIC, (level * max).roundToInt(), 0)
-                                feedback = "$volumeLabel ${(level * 100).roundToInt()}%"
+                                val percent = volume.adjust(drag.dy, size.height) { step ->
+                                    audio?.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0)
+                                }
+                                feedback = "$volumeLabel $percent%"
                             } catch (_: SecurityException) {
                                 // Some device policies disable adjustments from an app.
                             }
@@ -249,9 +253,10 @@ internal fun BoxScope.PlayerControls(
     Box(overlay, contentAlignment = Alignment.Center) {
         val hint = preview?.let { clock(it) + " / " + clock(duration) } ?: feedback
         when {
-            failed -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(stringResource(R.string.player_error), color = Color.White)
-                Button(onClick = { service.recover(manual = true) }) { Text(stringResource(R.string.player_retry)) }
+            issue != null -> Column(Modifier.padding(horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(stringResource(issue.playbackMessage(R.string.player_error)), color = Color.White,
+                    style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Button(onClick = onRetry) { Text(stringResource(issue.playbackAction(R.string.player_retry))) }
             }
             boost.active -> Box(Modifier.align(BiasAlignment(0f, -.28f))) { BoostIndicator() }
             hint != null -> Text(hint, color = Color.White, style = MaterialTheme.typography.labelLarge,
@@ -265,6 +270,7 @@ internal fun BoxScope.PlayerControls(
         if (fullscreen && visible && !failed) {
             FilledTonalIconButton(modifier = Modifier.align(Alignment.CenterStart), onClick = {
                 locked = !locked
+                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 activity++
             }) {
                 Icon(if (locked) Icons.Default.Lock else Icons.Default.LockOpen,

@@ -24,7 +24,6 @@
     <string name="libscope_clear_search">검색 지우기</string>
     <string name="libscope_filter_videos">동영상 필터링</string>
     <string name="libscope_filter_playlist">재생목록 필터링</string>
-    <string name="libscope_site_order">웹사이트 순서</string>
     <string name="libscope_no_artists">조건에 맞는 구독이 없습니다.</string>
     <string name="libscope_rule_no_subscriptions">아직 구독한 콘텐츠가 없습니다.</string>
     <string name="libscope_rule_unsubscribe_prompt">“%1$s” 구독을 취소하시겠어요?</string>
@@ -55,7 +54,6 @@
     <string name="libscope_han_directory_empty">아직 재생목록이 없습니다.</string>
     <string name="libscope_han_directory_error">재생목록 로드 실패: %1$s</string>
     <string name="rule_directory_search">재생목록 검색</string>
-    <string name="rule_directory_latest">최근 생성순</string>
     <string name="rule_directory_count">동영상 수</string>
     <string name="rule_directory_empty">이 계정에는 아직 재생목록이 없습니다.</string>
     <string name="rule_directory_created">재생목록을 만들었습니다.</string>

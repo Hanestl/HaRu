@@ -41,6 +41,21 @@ internal class LoginGate {
         }
     }
 
+    // A manual sign-out cancels and drains recovery before retiring outstanding site reads.
+    // No suspending work between disabling recovery and clearing the local session.
+    suspend fun logout(sessions: AccountSession, owner: () -> String?, expectedOwner: String,
+                       disableRecovery: () -> Unit, clearSession: (AccountSession.Token) -> Unit) = manual {
+        sessions.transition(owner) { token ->
+            if (token.owner != expectedOwner) rejected()
+            disableRecovery()
+            // A cookie response cannot slip in between deletion and publishing the new generation.
+            sessions.withCookies(token) {
+                sessions.check(token, owner)
+                clearSession(token)
+            } ?: rejected()
+        }
+    }
+
     suspend fun recover(action: suspend () -> Unit) {
         if (!exclusive.tryLock()) return
         try {

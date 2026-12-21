@@ -2,8 +2,6 @@
     <string name="login_privacy_remember">Remember password</string>
     <string name="login_privacy_auto">Sign in again when the session expires</string>
     <string name="login_privacy_note">HaRu saves the account on this device after sign-in. Saved passwords remain after sign-out. Web sign-in does not save passwords.</string>
-    <string name="login_privacy_fill">System autofill for sign-in</string>
-    <string name="login_privacy_fill_hint">Turn off if your password manager mixes up sites. HaRu skips system autofill for logins saved in the app.</string>
     <string name="login_privacy_saved">Saved login · %1$s</string>
     <string name="login_privacy_forget">Forget %1$s password</string>
     <string name="login_privacy_verify">%1$s requires verification. Automatic sign-in is off. Please sign in manually.</string>

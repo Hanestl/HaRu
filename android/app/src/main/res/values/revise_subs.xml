@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shelf_default_order">Default order</string>
+    <string name="shelf_loaded_order">%1$s · Loaded videos only</string>
+    <string name="shelf_published_desc">Newest published first</string>
+    <string name="shelf_published_asc">Oldest published first</string>
+    <string name="shelf_watched_asc">Earliest viewed first</string>
+    <string name="subs_local_name">Name · Loaded subscriptions</string>
+    <string name="subs_local_updated">Latest video · Loaded subscriptions</string>
+    <string name="shelf_append_failed">Could not load more.</string>
+    <string name="subscription_identity_unavailable">Could not verify this subscription. Refresh the list and try again.</string>
+</resources>

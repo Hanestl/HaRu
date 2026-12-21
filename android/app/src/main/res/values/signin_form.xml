@@ -1,9 +1,6 @@
 <resources>
     <string name="signin_web_title">Hanime Official Website Login</string>
-    <string name="signin_web_hint">Only the Hanime form can be filled once. Review and submit it yourself. Google sign-in stays separate.</string>
-    <string name="signin_web_fill_note">Web sign-in can fill both fields on Hanime only, never on Google. You submit the form.</string>
     <string name="signin_form_r34_title">Login Rule34Video</string>
-    <string name="signin_form_hanime_title">Login Hanime</string>
     <string name="signin_form_email">Registered email address</string>
     <string name="signin_form_password">Password</string>
     <string name="signin_form_need_email">Please enter your registered email address.</string>
@@ -11,11 +8,9 @@
     <string name="signin_form_show">Show password</string>
     <string name="signin_form_busy">Signing in…</string>
     <string name="signin_form_hide">Hide password</string>
-    <string name="signin_form_web">Web / Google Account Sign-in</string>
     <string name="signin_form_register">Register an account</string>
     <string name="signin_form_forgot">Forgot password</string>
     <string name="signin_form_failed">Sign-in failed. Check your email and password.</string>
     <string name="signin_form_verify">Complete verification on the website to sign in.</string>
     <string name="signin_form_open_failed">Could not open the website.</string>
-    <string name="signin_form_token_error">Could not load the sign-in form. Try signing in on the web.</string>
 </resources>

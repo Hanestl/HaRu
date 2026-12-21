@@ -28,6 +28,27 @@ class IdlePreloadTest {
     private val window = MutableStateFlow(active)
     private val loads = MutableStateFlow(ForegroundLoads.State())
 
+    @Test fun foregroundRateLimitPausesOnlyThatSiteAndNeverShortensALongerHold() = runTest {
+        val loader = IdlePreloader { testScheduler.currentTime }
+        val seen = mutableListOf<Site>()
+        loader.rateLimited(Site.HANIME, 180_000L)
+        loader.rateLimited(Site.HANIME, null)
+        val worker = launch {
+            loader.observe(window, loads, {}) {
+                Site.entries.map { site -> IdlePreloader.Task(site, { true }, site) { seen.add(site) } }
+            }
+        }
+        advanceTimeBy(130_000L)
+        loads.value = ForegroundLoads.State(revision = 1)
+        advanceTimeBy(5_000L)
+        assertEquals(listOf(Site.R34, Site.R34), seen)
+        advanceTimeBy(50_000L)
+        loads.value = ForegroundLoads.State(revision = 2)
+        advanceTimeBy(5_000L)
+        assertEquals(Site.HANIME, seen.last())
+        worker.cancelAndJoin()
+    }
+
     @Test fun waitsForQuietWindowAndYieldsToForegroundOrPause() = runTest {
         var started = 0
         var cancelled = 0

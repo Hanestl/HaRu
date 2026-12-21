@@ -1,0 +1,3 @@
+<resources>
+    <string name="local_logout_hint">この端末の HaRu でのみ %1$s からログアウトします。保存済みのパスワード、もう一方のアカウント、ダウンロード、端末のお気に入りは保持されます。</string>
+</resources>

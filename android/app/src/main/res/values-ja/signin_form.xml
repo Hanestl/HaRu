@@ -1,9 +1,6 @@
 <resources>
     <string name="signin_web_title">Hanime 公式サイトログイン</string>
-    <string name="signin_web_hint">Hanime 公式フォームに一度だけ入力します。内容を確認し、手動でログインしてください。Google には入力しません。</string>
-    <string name="signin_web_fill_note">ウェブログインでは入力済みの両項目を Hanime 公式サイトにのみ入力します。Google には入力しません。送信は手動です。</string>
     <string name="signin_form_r34_title">ログインルール34ビデオ</string>
-    <string name="signin_form_hanime_title">ハニメにログイン</string>
     <string name="signin_form_email">登録メールアドレス</string>
     <string name="signin_form_password">パスワード</string>
     <string name="signin_form_need_email">ご登録のメールアドレスを入力してください。</string>
@@ -11,11 +8,9 @@
     <string name="signin_form_show">パスワードを表示</string>
     <string name="signin_form_busy">ログイン中…</string>
     <string name="signin_form_hide">パスワードを隠す</string>
-    <string name="signin_form_web">ウェブ／Google アカウントログイン</string>
     <string name="signin_form_register">アカウントを登録する</string>
     <string name="signin_form_forgot">パスワードを忘れた場合</string>
     <string name="signin_form_failed">ログインできません。メールアドレスとパスワードを確認してください。</string>
     <string name="signin_form_verify">サイトで認証を完了してからログインしてください。</string>
     <string name="signin_form_open_failed">サイトを開けませんでした。</string>
-    <string name="signin_form_token_error">ログインフォームを取得できません。ウェブでログインしてください。</string>
 </resources>

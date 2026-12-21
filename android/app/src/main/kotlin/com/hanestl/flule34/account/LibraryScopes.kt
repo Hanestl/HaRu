@@ -105,6 +105,44 @@ private enum class LocalTab(val title: Int) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+internal fun LibraryTabs(titles: List<String>, selected: Int, select: (Int) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val style = MaterialTheme.typography.labelLarge
+        val cell = maxWidth / titles.size
+        val scroll = cell < maxOf(48.dp, 36.dp * density.fontScale)
+        // A scrollable TabRow computes intrinsic height before applying the individual
+        // tab widths. Measure with the real width so multi-line labels are never clipped.
+        val width = if (!scroll) cell else with(density) {
+            val longest = titles.maxOf { measurer.measure(it, style).size.width }.toDp()
+            (longest + 16.dp).coerceIn(64.dp, maxOf(64.dp, maxWidth / 2))
+        }
+        val height = with(density) {
+            val bounds = Constraints(maxWidth = (width.roundToPx() - 2 * 4.dp.roundToPx() - 1).coerceAtLeast(1))
+            maxOf(48.dp, titles.maxOf { measurer.measure(it, style, constraints = bounds).size.height }.toDp() + 16.dp)
+        }
+        val buttons: @Composable () -> Unit = {
+            titles.forEachIndexed { index, title ->
+                val size = if (scroll) Modifier.width(width) else Modifier
+                Tab(selected = index == selected, modifier = size.height(height),
+                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    onClick = { select(index) }) {
+                    Text(title, Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                        style = style, textAlign = TextAlign.Center)
+                }
+            }
+        }
+        if (scroll) {
+            PrimaryScrollableTabRow(selected, edgePadding = 0.dp, minTabWidth = width,
+                containerColor = MaterialTheme.colorScheme.background, tabs = buttons)
+        } else PrimaryTabRow(selected, containerColor = MaterialTheme.colorScheme.background, tabs = buttons)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun LocalScope(
     opened: () -> Long?, select: (Long?) -> Unit,
     shelf: @Composable (LocalShelf, Boolean) -> Unit,
@@ -118,22 +156,12 @@ private fun LocalScope(
     // Cover the gap between a tab click and the first pager animation frame.
     var switching by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        if (!detail) PrimaryTabRow(pager.currentPage, containerColor = MaterialTheme.colorScheme.background) {
-            pages.forEachIndexed { index, tab ->
-                Tab(selected = pager.currentPage == index,
-                    selectedContentColor = MaterialTheme.colorScheme.primary,
-                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    onClick = {
-                        if (opened() == null && !switching && index != pager.currentPage) {
-                            switching = true
-                            scope.launch {
-                                try { pager.scrollToPage(index) }
-                                finally { switching = false }
-                            }
-                        }
-                    }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(stringResource(tab.title), Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+        if (!detail) LibraryTabs(pages.map { stringResource(it.title) }, pager.currentPage) { index ->
+            if (opened() == null && !switching && index != pager.currentPage) {
+                switching = true
+                scope.launch {
+                    try { pager.scrollToPage(index) }
+                    finally { switching = false }
                 }
             }
         }

@@ -38,6 +38,8 @@ import com.hanestl.flule34.network.LoadIssue
 import com.hanestl.flule34.network.loadIssue
 import com.hanestl.flule34.player.VideoPlayer
 import com.hanestl.flule34.player.PreloadNext
+import com.hanestl.flule34.player.playbackAction
+import com.hanestl.flule34.player.playbackMessage
 import com.hanestl.flule34.storage.storageId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +71,8 @@ internal data class QueueRequest(
     val move: QueueMove = QueueMove.PICK, val fromId: String? = null,
 )
 
+internal data class QueueFailure(val request: QueueRequest, val issue: LoadIssue, val site: Site)
+
 // The library destination owns one live queue. Only the shelf slot is saved in a Bundle;
 // the active detail (including signed streams), cursor and pending selection stay in memory.
 internal class QueueSession(start: Video, val local: LocalQueue? = null, val filteredVideos: List<Video>? = null) {
@@ -76,7 +80,9 @@ internal class QueueSession(start: Video, val local: LocalQueue? = null, val fil
     var current by mutableStateOf(start)
     var detail by mutableStateOf<Detail?>(null)
     var pending: QueueRequest? = null
-    var failure by mutableStateOf<QueueRequest?>(null)
+    var failure by mutableStateOf<QueueFailure?>(null)
+    var appendIssue by mutableStateOf<LoadIssue?>(null)
+    val canAdvance get() = pending == null && failure == null
     val pause = PlaybackPauseHandle()
     val traversal = QueueTraversal()
 }
@@ -132,12 +138,15 @@ internal fun PlaylistDialog(
     val cache = remember { QueueDetails() }
     val detail = session.detail
     var loading by remember(session) { mutableStateOf(session.pending != null || detail == null && session.failure == null) }
-    val failedTarget = session.failure
+    val failure = session.failure
+    val failedTarget = failure?.request
+    val issue = failure?.issue ?: LoadIssue.GENERIC
     val messages = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val lastMessage = stringResource(R.string.queue_last)
     val unavailable = stringResource(R.string.local_queue_unavailable)
-    var verify by remember { mutableStateOf<Site?>(null) }
+    // A failed read never opens a browser. Remember which explicit action requested it.
+    var verify by remember(session) { mutableStateOf<Pair<Site, QueueFailure?>?>(null) }
     val local = session.local
     val fullscreen = rememberSaveable { mutableStateOf(false) }
     // Only unfiltered queues are backed by live shelf pages. Their caller may not
@@ -162,14 +171,14 @@ internal fun PlaylistDialog(
     val pause = session.pause
     // Both producers run on Main. Sharing the result (not merely a lock) also coalesces failures.
     var inFlight by remember(session) { mutableStateOf<CompletableDeferred<Unit>?>(null) }
-    var appendFailed by remember(session) { mutableStateOf(false) }
+
     val latestAppend by rememberUpdatedState(loadMore)
     suspend fun appendPage(expected: Int) {
         if (complete() || entries().size != expected) return
         inFlight?.let { return it.await() }
         val result = CompletableDeferred<Unit>()
         inFlight = result
-        appendFailed = false
+        session.appendIssue = null
         try {
             latestAppend()
             if (queuePages == null) withTimeoutOrNull(10_000) {
@@ -183,14 +192,11 @@ internal fun PlaylistDialog(
         } finally { inFlight = null }
     }
     fun requestPage() {
-        if (inFlight != null || complete()) return
+        if (inFlight != null || complete() || session.appendIssue != null) return
         val expected = entries().size
         scope.launch {
             try { appendPage(expected) } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
-                appendFailed = true
-                if (e.loadIssue() == LoadIssue.VERIFY) verify = video.site
-            }
+            catch (e: Exception) { session.appendIssue = e.loadIssue() }
         }
     }
 
@@ -213,6 +219,11 @@ internal fun PlaylistDialog(
                     when (step) {
                         QueueStep.Append -> {
                             session.pending = request.copy(index = items.size, targetId = null)
+                            val pageIssue = session.appendIssue
+                            if (pageIssue != null) {
+                                session.failure = QueueFailure(checkNotNull(session.pending), pageIssue, video.site)
+                                return
+                            }
                             appendPage(items.size)
                             target = -1
                             continue
@@ -251,8 +262,10 @@ internal fun PlaylistDialog(
                 return
             }
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            session.failure = session.pending ?: request
-            if (e.loadIssue() == LoadIssue.VERIFY) verify = entries().getOrNull(target)?.site ?: video.site
+            currentCoroutineContext().ensureActive()
+            val pending = session.pending ?: request
+            val site = entries().getOrNull(pending.resolve())?.site ?: video.site
+            session.failure = QueueFailure(pending, e.loadIssue(), site)
         } finally {
             if (currentCoroutineContext().isActive) {
                 session.pending = null
@@ -264,21 +277,37 @@ internal fun PlaylistDialog(
     fun select(request: QueueRequest) {
         if (loading) return
         messages.currentSnackbarData?.dismiss()
-        session.failure = null
         if (request.move == QueueMove.PICK && request.resolve() == currentIndex() && session.detail != null) return
+        session.failure = null
         loading = true
         pause.beginQueueSwitch()
         session.pending = request
         scope.launch(Dispatchers.Main) { switch(request) }
     }
-    fun retry(request: QueueRequest) = select(request)
+    fun retry(request: QueueRequest, verified: Boolean = false) {
+        val failed = session.failure?.takeIf { it.request == request } ?: return
+        if (!verified && failed.issue == LoadIssue.VERIFY) {
+            verify = failed.site to failed
+            return
+        }
+        if (request.targetId == null) session.appendIssue = null
+        select(request)
+    }
+    fun appendOrVerify() {
+        if (session.appendIssue == LoadIssue.VERIFY) verify = video.site to null else {
+            session.appendIssue = null
+            requestPage()
+        }
+    }
     fun pick(at: Int) = select(QueueRequest(at, targetId = entries().getOrNull(at)?.storageId))
     fun next(automatic: Boolean) {
+        // The outgoing item can end before the failed selection has even recomposed.
+        if (automatic && (!session.canAdvance || verify != null)) return
         if (automatic && !mode.advances) {
             if (mode == QueueMode.STOP) pause.pause()
             return
         }
-        val failed = session.failure?.targetId?.takeIf { !automatic }
+        val failed = session.failure?.request?.targetId?.takeIf { !automatic }
         select(QueueRequest(-1, notifyEnd = !automatic, move = QueueMove.FORWARD, fromId = failed))
     }
     fun setMode(newMode: QueueMode) {
@@ -330,11 +359,11 @@ internal fun PlaylistDialog(
                                 else Column(Modifier.verticalScroll(rememberScrollState()),
                                     horizontalAlignment = Alignment.CenterHorizontally) {
                                     val exhausted = failedTarget == null
-                                    Text(if (exhausted) unavailable else stringResource(R.string.queue_load_failed),
+                                    Text(if (exhausted) unavailable else stringResource(issue.playbackMessage(R.string.queue_load_failed)),
                                         textAlign = TextAlign.Center)
                                     Spacer(Modifier.height(12.dp))
                                     if (failedTarget != null) OutlinedButton({ retry(failedTarget) }) {
-                                        Text(stringResource(R.string.haru_retry))
+                                        Text(stringResource(issue.playbackAction(R.string.haru_retry)))
                                     }
                                     if (failedTarget?.targetId != null && queue.size > 1) {
                                         TextButton({ next(automatic = false) }) { Text(stringResource(R.string.queue_next)) }
@@ -345,7 +374,7 @@ internal fun PlaylistDialog(
                         }
                         QueueWorkspace(fullscreen.value, player = {
                             VideoPlayer(current, pauseHandle = pause, queueSwitching = loading, fullscreenState = fullscreen,
-                                queueRepeat = repeatCurrent(),
+                                queueRepeat = repeatCurrent(), queueIssue = issue,
                                 retryQueue = failedTarget?.let { target -> { retry(target) } },
                                 onEnded = { if (nav.currentBackStackEntry == page) next(automatic = true) })
                         }) {
@@ -355,7 +384,8 @@ internal fun PlaylistDialog(
                                 onNext = { next(automatic = false) }, onSelect = ::pick,
                                 retry = failedTarget?.let { request -> { retry(request) } },
                                 onAppend = if (complete() || failedTarget?.let { it.targetId == null } == true) null
-                                    else ::requestPage, appendFailed = appendFailed,
+                                    else ::requestPage, onAppendRetry = ::appendOrVerify,
+                                appendIssue = session.appendIssue, retryIssue = issue,
                             ) {
                                 key(video.site, video.id) {
                                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 16.dp)) {
@@ -375,10 +405,15 @@ internal fun PlaylistDialog(
             }
         }
     }
-    verify?.let { site ->
+    verify?.let { (site, requested) ->
         VerificationDialog(site, { verify = null }, {
             verify = null
-            if (failedTarget != null) retry(failedTarget) else if (appendFailed) requestPage()
+            if (requested != null) {
+                if (session.failure === requested) retry(requested.request, verified = true)
+            } else if (session.appendIssue == LoadIssue.VERIFY) {
+                session.appendIssue = null
+                requestPage()
+            }
         })
     }
 }

@@ -233,14 +233,14 @@ internal fun LocalLibraryHeader(
             clearLabel = R.string.feed_clear) { update(filter.copy(query = it)) }
         play?.invoke()
     }
-    if (show) LibraryVideoFiltersSheet(filter, R.string.storage_filter_title, R.string.storage_recent,
+    if (show) LibraryVideoFiltersSheet(filter, R.string.storage_filter_title, stringResource(R.string.storage_recent),
         fullOptions = true, site = site, onSite = onSite, dismiss = { show = false }, update = update)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LibraryVideoFiltersSheet(
-    filter: PlaylistFilter, title: Int, sourceLabel: Int, fullOptions: Boolean, history: Boolean = false,
+    filter: PlaylistFilter, title: Int, sourceLabel: String, fullOptions: Boolean, history: Boolean = false,
     site: Site? = null, onSite: ((Site?) -> Unit)? = null,
     dismiss: () -> Unit, update: (PlaylistFilter) -> Unit,
 ) {
@@ -272,12 +272,14 @@ internal fun LibraryVideoFiltersSheet(
                 add(PlaylistOrder.RATING)
                 add(PlaylistOrder.LONGEST)
             }
-            field(R.string.feed_sort, sorts.associate { it.name to stringResource(
-                when {
-                    it == PlaylistOrder.SOURCE -> sourceLabel
-                    history && it == PlaylistOrder.VIEWS -> R.string.account_popular
-                    else -> it.label
-                }) }, draft.order.name) {
+            field(R.string.feed_sort, sorts.associate { order ->
+                val label = if (order == PlaylistOrder.SOURCE) sourceLabel else stringResource(order.sortLabel(history))
+                // Local folders already own the entire dataset. Account shelves only sort
+                // downloaded rows unless a specific server order is requested.
+                order.name to if (onSite == null && order.sortsLoadedRows(history)) {
+                    stringResource(R.string.shelf_loaded_order, label)
+                } else label
+            }, draft.order.name) {
                 draft = draft.copy(order = PlaylistOrder.valueOf(it))
             }
             val bounds = draft.custom

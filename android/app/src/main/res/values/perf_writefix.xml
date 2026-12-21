@@ -1,0 +1,11 @@
+<resources>
+    <string name="discussion_loading">Loading comments…</string>
+    <string name="discussion_send_unconfirmed">Could not confirm delivery. Your draft is saved. Refresh before sending again.</string>
+    <string name="discussion_sent_refresh_failed">Sent. Could not refresh comments. Retry only refreshes the list.</string>
+    <string name="discussion_vote_refresh_failed">Vote recorded. Could not refresh comments.</string>
+    <string name="detail_change_pending">Waiting for confirmation</string>
+    <string name="detail_change_refresh_failed">Change saved. Could not refresh the status.</string>
+    <string name="device_later_save_retry">Save failed. Retry adding</string>
+    <string name="device_later_remove_retry">Remove failed. Retry removing</string>
+    <string name="device_favorite_check">Open folders to check</string>
+</resources>

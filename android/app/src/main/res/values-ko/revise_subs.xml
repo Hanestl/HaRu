@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shelf_default_order">기본 순서</string>
+    <string name="shelf_loaded_order">%1$s · 불러온 동영상만</string>
+    <string name="shelf_published_desc">게시일 최신순</string>
+    <string name="shelf_published_asc">게시일 오래된순</string>
+    <string name="shelf_watched_asc">시청일 오래된순</string>
+    <string name="subs_local_name">이름순 · 불러온 구독만</string>
+    <string name="subs_local_updated">최신 동영상순 · 불러온 구독만</string>
+    <string name="shelf_append_failed">다음 내용을 불러오지 못했습니다.</string>
+    <string name="subscription_identity_unavailable">구독 대상을 확인할 수 없습니다. 목록을 새로고침하고 다시 시도하세요.</string>
+</resources>

@@ -354,7 +354,7 @@ internal fun SettingsScreen(
                         navigate(PrivacyPage.HISTORY.route)
                     }
                     PreferenceDivider()
-                    PreferenceAction(stringResource(R.string.privacy_credentials), Icons.Outlined.Lock) {
+                    PreferenceAction(stringResource(PrivacyPage.LOGIN.title), Icons.Outlined.Lock) {
                         navigate(PrivacyPage.LOGIN.route)
                     }
                     PreferenceDivider()

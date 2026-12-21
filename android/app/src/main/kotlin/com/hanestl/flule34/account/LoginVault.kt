@@ -55,9 +55,20 @@ internal class LoginVault(
     private val alias = "$namespace.${site.id}"
     val prefs: SharedPreferences = context.getSharedPreferences(alias, Context.MODE_PRIVATE)
     val savedOwner: String? get() = prefs.getString("owner", null)
-    val automatic: Boolean get() = prefs.getBoolean("automatic", false) && savedOwner != null
+    // Old Hanime records can still be removed, but never restored or overwritten by a login.
+    val automatic: Boolean get() = site == Site.R34 && prefs.getBoolean("automatic", false) && savedOwner != null
     val lastAttempt: Long get() = prefs.getLong("attempt", 0L)
     val revision: Long get() = prefs.getLong("revision", 0L)
+
+    // The retired sign-in form must never decrypt, migrate or reuse a Hanime record.
+    val hasLegacyLogins: Boolean get() = site == Site.HANIME && prefs.all.keys.any {
+        it == "owner" || it == "sealed" || it.startsWith("label:") || it.startsWith("password:")
+    }
+
+    fun clearLegacyLogins() {
+        check(site == Site.HANIME)
+        write { it.clear() }
+    }
 
     private fun key(create: Boolean): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -104,6 +115,7 @@ internal class LoginVault(
 
     // All operations on a site are serialized by its LoginGate, across screens and API instances.
     fun accounts(): List<SavedLogin> {
+        check(site == Site.R34)
         migrate()
         return owners().map { owner ->
             val label = prefs.getString("label:$owner", null)
@@ -124,6 +136,7 @@ internal class LoginVault(
     }
 
     fun save(owner: String, secret: LoginSecret, automatic: Boolean) {
+        check(site == Site.R34)
         require(owner.isNotBlank() && secret.email.isNotBlank())
         // If the current form replaces the v1 entry, it never has to decrypt the old password.
         if (savedOwner != owner) migrate()
@@ -138,6 +151,7 @@ internal class LoginVault(
     }
 
     fun read(owner: String): LoginSecret {
+        check(site == Site.R34)
         migrate()
         val label = decode("label:$owner", checkNotNull(prefs.getString("label:$owner", null)))
         val password = prefs.getString("password:$owner", null) ?: return label
@@ -145,6 +159,7 @@ internal class LoginVault(
     }
 
     fun forgetPassword(owner: String) {
+        check(site == Site.R34)
         if (savedOwner != owner && !prefs.contains("password:$owner")) return
         migrate()
         write {
@@ -154,6 +169,7 @@ internal class LoginVault(
     }
 
     fun remove(owner: String) {
+        check(site == Site.R34)
         val remaining = owners() - owner
         write {
             it.putString("order", org.json.JSONArray(remaining).toString())
@@ -165,10 +181,11 @@ internal class LoginVault(
 
     fun setAutomatic(enabled: Boolean) {
         if (enabled) {
+            check(site == Site.R34)
             migrate()
             check(read(checkNotNull(savedOwner)).password.isNotEmpty())
         }
-        if (enabled || automatic) write { it.putBoolean("automatic", enabled) }
+        if (enabled || prefs.getBoolean("automatic", false)) write { it.putBoolean("automatic", enabled) }
     }
 
     fun recordAttempt(now: Long) {

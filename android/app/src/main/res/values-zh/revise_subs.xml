@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shelf_default_order">默认顺序</string>
+    <string name="shelf_loaded_order">%1$s · 仅已加载视频</string>
+    <string name="shelf_published_desc">最新发布</string>
+    <string name="shelf_published_asc">最早发布</string>
+    <string name="shelf_watched_asc">最早观看</string>
+    <string name="subs_local_name">按名字 · 仅已加载订阅</string>
+    <string name="subs_local_updated">最新作品 · 仅已加载订阅</string>
+    <string name="shelf_append_failed">后续内容加载失败。</string>
+    <string name="subscription_identity_unavailable">未能确认订阅对象，请刷新列表后重试。</string>
+</resources>

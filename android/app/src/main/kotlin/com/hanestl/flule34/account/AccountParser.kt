@@ -305,7 +305,18 @@ internal object AccountParser {
     fun subscriptions(site: Site, doc: Element): List<CollectionItem> {
         if (site == Site.HANIME) return doc.select(".subscriptions-nav .subscriptions-artist-card").mapNotNull { card ->
             val name = card.label(".card-mobile-title").ifEmpty { return@mapNotNull null }
-            CollectionItem(name, name, "", card.subscriptionAvatar(hanime = true))
+            val link = (card.select("a[href]").asSequence() + listOfNotNull(card.closest("a[href]")))
+                .mapNotNull { com.hanestl.flule34.network.hanimeArtistLink(it.attr("href")) }.firstOrNull()
+            val path = link?.let { "/search?${it.encodedQuery}" }.orEmpty()
+            // Numeric display names and generic data-id attributes are not write targets.
+            val artistId = card.select("input[name=subscribe-artist-id], input#subscribe-artist-id")
+                .singleOrNull()?.attr("value")?.trim()?.takeIf { it.matches(Regex("[1-9][0-9]*")) }
+            val id = when {
+                artistId != null -> "artist:$artistId"
+                path.isNotEmpty() -> "url:$path"
+                else -> "name:$name"
+            }
+            CollectionItem(id, name, path, card.subscriptionAvatar(hanime = true))
         }.distinctBy { it.id }
         return doc.select("div.item").mapNotNull { card ->
             val category = card.label(".name")

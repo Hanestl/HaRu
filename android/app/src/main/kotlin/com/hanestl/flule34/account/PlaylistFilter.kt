@@ -12,8 +12,25 @@ import java.time.format.DateTimeParseException
 internal enum class PlaylistOrder(val label: Int) {
     SOURCE(R.string.playlist_order), TITLE(R.string.playlist_title),
     VIEWS(R.string.feed_views), LONGEST(R.string.feed_long),
-    NEWEST(R.string.account_latest), OLDEST(R.string.account_oldest),
-    RATING(R.string.feed_rated), VOTES(R.string.playlist_most_votes),
+    NEWEST(R.string.shelf_published_desc), OLDEST(R.string.shelf_published_asc),
+    RATING(R.string.feed_highest_rated), VOTES(R.string.playlist_most_votes);
+
+    // The history endpoint uses these three server orders. Everywhere else VIEWS
+    // and OLDEST use the raw view count and publication date of the loaded videos.
+    val historyParameter: String? get() = when (this) {
+        SOURCE -> "latest"
+        VIEWS -> "popular"
+        OLDEST -> "oldest"
+        else -> null
+    }
+
+    fun sortLabel(history: Boolean): Int = when {
+        history && this == VIEWS -> R.string.account_popular
+        history && this == OLDEST -> R.string.shelf_watched_asc
+        else -> label
+    }
+
+    fun sortsLoadedRows(history: Boolean) = this != SOURCE && (!history || historyParameter == null)
 }
 
 internal enum class PlaylistLength(val label: Int, val range: LongRange? = null) {
@@ -135,16 +152,9 @@ internal data class PlaylistFilter(
 
     // Local sorts share the same pages. Entering or leaving site order starts at page one,
     // even though both modes request "latest".
-    val historyPageOrder: PlaylistOrder? get() = when (order) {
-        PlaylistOrder.SOURCE, PlaylistOrder.VIEWS, PlaylistOrder.OLDEST -> order
-        else -> null
-    }
+    val historyPageOrder: PlaylistOrder? get() = order.takeIf { it.historyParameter != null }
 
-    val historySort: String get() = when (historyPageOrder) {
-        PlaylistOrder.VIEWS -> "popular"
-        PlaylistOrder.OLDEST -> "oldest"
-        else -> "latest"
-    }
+    val historySort: String get() = order.historyParameter ?: "latest"
 
     // History order reflects viewing activity, not publication dates or raw view counts.
     fun historyLocalFilter() = if (historyPageOrder == null) this else copy(order = PlaylistOrder.SOURCE)

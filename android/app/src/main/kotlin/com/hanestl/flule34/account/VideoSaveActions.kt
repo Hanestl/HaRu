@@ -1,6 +1,5 @@
 package com.hanestl.flule34.account
 
-import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -10,7 +9,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -30,16 +28,27 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 internal class DeviceActions(
-    val favorite: Boolean, val later: Boolean?, val failed: Boolean, val busy: Boolean, val toggleLater: () -> Unit,
+    val favorite: Boolean, val later: Boolean?, val failed: Boolean, val busy: Boolean,
+    private val favoriteFailed: Boolean, private val retryTarget: Boolean?, val toggleLater: () -> Unit,
 ) {
-    val favoriteLabel get() = if (favorite) R.string.device_favorited else R.string.device_favorite
+    val favoriteLabel get() = when {
+        favoriteFailed -> R.string.device_favorite_check
+        favorite -> R.string.device_favorited
+        else -> R.string.device_favorite
+    }
     val favoriteIcon get() = if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder
     val laterLabel get() = when {
+        retryTarget == true -> R.string.device_later_save_retry
+        retryTarget == false -> R.string.device_later_remove_retry
         failed -> R.string.device_later_retry
         later == true -> R.string.device_later_added
         else -> R.string.device_later
     }
-    val laterIcon get() = if (later == true) Icons.Default.Bookmark else Icons.Default.BookmarkBorder
+    val laterIcon get() = when {
+        failed -> Icons.Default.Refresh
+        later == true -> Icons.Default.Bookmark
+        else -> Icons.Default.BookmarkBorder
+    }
 }
 
 // Local identities and writes deliberately never depend on a website account or its pending read.
@@ -47,11 +56,12 @@ internal class DeviceActions(
 internal fun rememberDeviceActions(
     video: Video, store: LocalStore = app().store, done: () -> Unit = {},
 ): DeviceActions = key(store, video.storageId) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val folders by store.libraryRevision.collectAsState()
-    val shelves by store.localRevision.collectAsState()
+    val shelves by store.laterMembershipRevision.collectAsState()
     var favorite by remember { mutableStateOf(false) }
+    var favoriteFailed by remember { mutableStateOf(false) }
+    var retryTarget by remember { mutableStateOf<Boolean?>(null) }
     var later by remember { mutableStateOf<Boolean?>(null) }
     var busy by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
@@ -61,32 +71,37 @@ internal fun rememberDeviceActions(
         try {
             store.seedIfNeeded()
             favorite = store.libraryIds(video).isNotEmpty()
+            favoriteFailed = false
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) { Toast.makeText(context, R.string.storage_error, Toast.LENGTH_SHORT).show() }
+        } catch (_: Exception) { favoriteFailed = true }
     }
     LaunchedEffect(shelves, retry) {
         failed = false
         try {
-            later = store.containsLocal(LocalShelf.LATER, video)
+            val saved = store.containsLocal(LocalShelf.LATER, video)
+            later = saved
+            if (saved == retryTarget) retryTarget = null
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) { failed = true }
     }
-    DeviceActions(favorite, later, failed, busy) {
-        if (failed) retry++
+    DeviceActions(favorite, later, failed || retryTarget != null, busy, favoriteFailed, retryTarget) {
+        if (failed && retryTarget == null) retry++
         else if (!busy && later != null) {
-            val add = later != true
+            val add = retryTarget ?: (later != true)
             busy = true
+            retryTarget = null
             scope.launch {
                 try {
                     store.setLocal(LocalShelf.LATER, video, add)
                     later = add
+                    failed = false
                     finish()
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    Toast.makeText(context, R.string.storage_error, Toast.LENGTH_SHORT).show()
+                    retryTarget = add
                 } finally { busy = false }
             }
         }

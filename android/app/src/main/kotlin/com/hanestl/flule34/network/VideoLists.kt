@@ -53,7 +53,31 @@ internal data class FeedPage(
     val videos: List<Video>, val rawIds: Set<String>? = null,
     // Supplementary translated matches can render while the main page still needs a retry.
     val directFailure: java.io.IOException? = null,
+    val end: Boolean = false,
 )
+
+internal fun hanimeFeedPage(root: Element): FeedPage {
+    val search = root.selectFirst(".search-rows-wrapper") ?: return FeedPage(hanimeVideos(root))
+    val pagination = search.select(".search-pagination")
+    val last = pagination.isNotEmpty() && pagination.all { pager ->
+        pager.selectFirst("a[rel=next]") == null && (
+            pager.selectFirst("[aria-disabled=true][aria-label=pagination.next]") != null ||
+                pager.childrenSize() == 0 && pager.text().isBlank())
+    }
+    return FeedPage(hanimeVideos(search), end = last)
+}
+
+// Empty searches can have sponsored cards and a page selector, but no empty message.
+// Reject a changed result layout rather than treating arbitrary unparsed cards as ads.
+private fun Element.onlyHanimeSponsors(): Boolean {
+    val search = selectFirst(".search-rows-wrapper") ?: return false
+    if (search.selectFirst(".search-pagination") == null || search.selectFirst("#skip-page-form") == null ||
+        search.selectFirst("a[href*=watch], [data-video-card-id], a[rel=next]") != null) return false
+    val row = search.select(".horizontal-row").singleOrNull() ?: return false
+    return row.children().isNotEmpty() && row.children().all { child ->
+        child.textOf(".video-item-container .stats-container .stat-item") == "贊助商"
+    }
+}
 
 // Validate whole feeds only. Account fragments, details and recommendations can lack a list shell.
 private val emptyMessage = Regex(
@@ -63,6 +87,7 @@ private val emptyMessage = Regex(
 )
 
 internal fun isEmptyFeed(site: Site, root: Element): Boolean {
+    if (site == Site.HANIME && root.onlyHanimeSponsors()) return true
     val containers = when (site) {
         Site.R34 -> ".thumbs, [id*=list_videos][id$=_items]"
         Site.HANIME -> ".home-rows-videos-wrapper, .search-rows-wrapper, #home-rows-wrapper"

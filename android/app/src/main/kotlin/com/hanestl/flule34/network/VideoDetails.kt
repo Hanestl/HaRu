@@ -161,9 +161,11 @@ private fun hanimeDetail(video: Video, root: Document): Detail {
         when {
             link.id() == "video-artist-name" || "/artist" in href || "/brand" in href -> {
                 artists.add(name)
-                if (url?.encodedPath?.trimEnd('/') == "/search") {
-                    val query = url.queryParameter("query")?.trim().orEmpty()
-                    if (query.isNotEmpty()) artistSearches[name] = HanimeArtistSearch(query, genre)
+                val source = link.closest("a[href]") ?: link.selectFirst("a[href]")
+                val artistHref = source?.attr("href").orEmpty()
+                hanimeArtistLink(root.absolute(artistHref).ifBlank { artistHref })?.let { artist ->
+                    artistSearches[name] = HanimeArtistSearch(artist.queryParameter("query").orEmpty(),
+                        artist.queryParameter("genre").orEmpty(), artist.queryParameter("sort").orEmpty())
                 }
             }
             // A tag link can constrain the genre too. The chip text is only a display label.

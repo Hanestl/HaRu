@@ -2,8 +2,6 @@
     <string name="login_privacy_remember">记住密码</string>
     <string name="login_privacy_auto">登录失效后自动重新登录</string>
     <string name="login_privacy_note">登录成功后，本机会加密保存账号。已记住的密码在退出后保留。网页登录不会保存密码。</string>
-    <string name="login_privacy_fill">登录页使用系统自动填充</string>
-    <string name="login_privacy_fill_hint">若密码保险箱混淆了两个站点，请关闭此项。使用 HaRu 保存的密码时不启用系统自动填充。</string>
     <string name="login_privacy_saved">已保存登录信息 · %1$s</string>
     <string name="login_privacy_forget">忘记 %1$s 密码</string>
     <string name="login_privacy_verify">%1$s 需要验证，已关闭自动重新登录，请手动登录。</string>

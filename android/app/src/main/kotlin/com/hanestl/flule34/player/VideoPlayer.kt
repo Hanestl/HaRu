@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.ActivityInfo
 import android.os.IBinder
+import android.os.SystemClock
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
@@ -15,14 +18,14 @@ import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -46,12 +49,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
-import coil3.compose.AsyncImage
-import coil3.request.CachePolicy
-import coil3.request.ImageRequest
+import com.hanestl.flule34.VideoCoverImage
+import com.hanestl.flule34.account.VerificationDialog
+import com.hanestl.flule34.network.LoadIssue
 import com.hanestl.flule34.PageSnapshots
 import com.hanestl.flule34.Video
-import com.hanestl.flule34.feed.cardThumbnail
 import com.hanestl.flule34.Detail
 import com.hanestl.flule34.HaruApp
 import com.hanestl.flule34.R
@@ -122,6 +124,7 @@ internal fun VideoPlayer(
     queueRepeat: Boolean? = null, onBack: (() -> Unit)? = null, pauseHandle: PlaybackPauseHandle? = null,
     queueSwitching: Boolean = false,
     retryQueue: (() -> Unit)? = null,
+    queueIssue: LoadIssue = LoadIssue.GENERIC,
     fullscreenState: MutableState<Boolean>? = null,
     currentDetail: ((Detail) -> Boolean)? = null,
     onEnded: () -> Unit = {},
@@ -147,21 +150,39 @@ internal fun VideoPlayer(
     val latestDetail by rememberUpdatedState(detail)
     var bound by remember(token) { mutableStateOf<PlaybackService?>(null) }
     var disconnected by remember(token) { mutableStateOf(false) }
-    var firstFrameDrawn by remember(token) { mutableStateOf(false) }
+    var renderedRevision by remember(token) { mutableLongStateOf(-1L) }
+    val entryTime = LocalPlayerStartupTime.current
+    val initialTime = remember(token) { if (attempt == 0) entryTime else null }
+    // Draw a short veil only over the new inline bounds. Never animate layout or the Surface.
+    val returnVeil = remember(token) { Animatable(if (fullscreen) .24f else 0f) }
+    LaunchedEffect(fullscreen, token) {
+        if (fullscreen) returnVeil.snapTo(.24f) else if (returnVeil.value != 0f) {
+            returnVeil.animateTo(0f, tween(180))
+        }
+    }
     val standalone = queueRepeat == null && onBack != null
     val available = bound != null || detail.streams.any { it.url.isNotBlank() }
     if (available) {
         bound?.let { service -> SideEffect { service.updateDetail(token, detail) } }
         DisposableEffect(token) {
             var disposed = false
+            fun markAudioReady(player: Player) {
+                // An audio-only file has no frame, including when rebinding a prepared player.
+                if (!disposed && player.playbackState == Player.STATE_READY &&
+                    !player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
+                    bound?.let { renderedRevision = it.sourceRevision }
+                }
+            }
             val observer = object : Player.Listener {
                 override fun onRenderedFirstFrame() {
-                    if (!disposed) firstFrameDrawn = true
+                    if (!disposed) bound?.let { renderedRevision = it.sourceRevision }
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (playbackState == Player.STATE_ENDED && currentRepeat == false) currentEnded()
                 }
+
+                override fun onEvents(player: Player, events: Player.Events) = markAudioReady(player)
             }
             fun releaseObserver() {
                 bound?.player?.removeListener(observer)
@@ -176,6 +197,7 @@ internal fun VideoPlayer(
                         currentRepeat, pauseHandle?.takeQueueReturn(), queueHandle = pauseHandle)
                     bound = service
                     service.player.addListener(observer)
+                    markAudioReady(service.player)
                     if (currentRepeat != null) {
                         pauseHandle?.selectQueueItem = { item, repeat -> service.selectQueueItem(token, item, repeat) }
                         // An episode may have ended between the two Activity bindings.
@@ -188,7 +210,7 @@ internal fun VideoPlayer(
 
                 override fun onServiceDisconnected(name: ComponentName) {
                     releaseObserver()
-                    firstFrameDrawn = false
+                    renderedRevision = -1L
                     bound = null
                     disconnected = true
                 }
@@ -231,12 +253,24 @@ internal fun VideoPlayer(
         // the new surface has received a decoded frame yet.
         if (available && !disconnected) VideoSurface(service)
         val starting = available && !disconnected && !queueSwitching && service?.error != true &&
-            (service == null || standalone && !firstFrameDrawn)
+            (service == null || renderedRevision != service.sourceRevision)
         if (starting) {
-            if (standalone) StartupCover(video)
-            if (delayedPlayerIndicator(true)) {
+            val initial = renderedRevision < 0L
+            if (standalone || queueRepeat != null) StartupCover(video)
+            if (delayedPlayerIndicator(true, if (initial) initialTime else null)) {
                 CircularProgressIndicator(Modifier.size(32.dp).testTag("player-starting-spinner"), color = Color.White)
             }
+        }
+        if (!fullscreen) Spacer(Modifier.matchParentSize().drawBehind {
+            val veil = returnVeil.value
+            if (veil > 0f) drawRect(Color.Black, alpha = veil)
+        })
+        var verify by remember(service, video.storageId, service?.sourceRevision) { mutableStateOf(false) }
+        if (verify && service?.issue == LoadIssue.VERIFY) {
+            VerificationDialog(video.site, { verify = false }, {
+                verify = false
+                if (bound === service && service.issue == LoadIssue.VERIFY) service.recover(manual = true)
+            })
         }
         when {
             queueSwitching -> {
@@ -250,16 +284,19 @@ internal fun VideoPlayer(
             service == null -> Unit
             // Only the controls reset (visibility, menu and lock), never the video surface.
             else -> key(fullscreen) {
-                PlayerControls(service, fullscreen, video.title, onBack, starting) { fullscreen = !fullscreen }
+                PlayerControls(service, fullscreen, video.title, onBack, starting, onRetry = {
+                    if (service.issue == LoadIssue.VERIFY) verify = true else service.recover(manual = true)
+                }) { fullscreen = !fullscreen }
             }
         }
         if (fullscreen && retryQueue != null && !queueSwitching) {
-            Surface(shape = MaterialTheme.shapes.medium) {
+            val placement = if (service?.error == true) Alignment.BottomCenter else Alignment.Center
+            Surface(Modifier.align(placement).safeDrawingPadding(), shape = MaterialTheme.shapes.medium) {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.queue_load_failed), Modifier.weight(1f, fill = false))
+                    Text(stringResource(queueIssue.playbackMessage(R.string.queue_load_failed)), Modifier.weight(1f, fill = false))
                     TextButton(retryQueue, Modifier.testTag("queue-fullscreen-retry")) {
-                        Text(stringResource(R.string.haru_retry))
+                        Text(stringResource(queueIssue.playbackAction(R.string.haru_retry)))
                     }
                 }
             }
@@ -385,11 +422,17 @@ private fun VideoSurface(service: PlaybackService?) {
     )
 }
 
+internal val LocalPlayerStartupTime = staticCompositionLocalOf<Long?> { null }
+
 @Composable
-internal fun delayedPlayerIndicator(waiting: Boolean): Boolean {
-    var show by remember(waiting) { mutableStateOf(false) }
-    if (waiting) LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(350L)
+internal fun delayedPlayerIndicator(waiting: Boolean, startedAt: Long? = null): Boolean {
+    val remaining = remember(waiting, startedAt) {
+        val elapsed = startedAt?.let { (SystemClock.elapsedRealtime() - it).coerceAtLeast(0L) } ?: 0L
+        (350L - elapsed).coerceAtLeast(0L)
+    }
+    var show by remember(waiting, startedAt) { mutableStateOf(waiting && remaining == 0L) }
+    if (waiting && !show) LaunchedEffect(startedAt) {
+        kotlinx.coroutines.delay(remaining)
         show = true
     }
     return show
@@ -397,19 +440,9 @@ internal fun delayedPlayerIndicator(waiting: Boolean): Boolean {
 
 @Composable
 private fun BoxScope.StartupCover(video: Video) {
-    val app = LocalContext.current.applicationContext as HaruApp
-    val blur = app.prefs.getBoolean("blurThumbnails", false)
-    val url = remember(video) { PageSnapshots.fillMissing(video).thumbnail }
+    val card = remember(video) { PageSnapshots.fillMissing(video) }
     Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.surfaceVariant).testTag("player-starting")) {
-        if (url.isNotBlank() && (!blur || android.os.Build.VERSION.SDK_INT >= 31)) {
-            val preview = remember(video.site, url) { cardThumbnail(video.site, url) }
-            var source by remember(preview, url) { mutableStateOf(preview) }
-            val request = remember(source) {
-                ImageRequest.Builder(app).data(source).networkCachePolicy(CachePolicy.DISABLED).build()
-            }
-            AsyncImage(request, null, Modifier.matchParentSize().then(if (blur) Modifier.blur(24.dp) else Modifier),
-                contentScale = ContentScale.Crop, onError = { source = url })
-        }
+        VideoCoverImage(card, Modifier.matchParentSize(), cacheOnly = true)
         Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .38f)))
     }
 }

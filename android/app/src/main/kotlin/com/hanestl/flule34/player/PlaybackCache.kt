@@ -174,18 +174,18 @@ internal class PlaybackCache(
         val initial = epoch.get()
         val allowed = cacheablePlaybackUrl(site, stream.url) && head?.allowDisk != false && video.id.isNotBlank() &&
             !prefs.getBoolean(PRIVATE_MODE, false) && limit() > 0
+        fun sameOwner() = owner == prefs.getString(site.loginKey(), null)
+        fun validHead() = epoch.get() == initial && sameOwner() && !prefs.getBoolean(PRIVATE_MODE, false)
         if (!allowed) return if (head == null) http else DataSource.Factory {
-            HeadDataSource(http.createDataSource(), stream.url, head)
+            HeadDataSource(http.createDataSource(), stream.url, head, ::validHead)
         }
         val prefix = site.partition(owner) + listOf(video.id, stream.quality,
             stream.headers.toSortedMap().entries.joinToString("\u0000") { "${it.key}=${it.value}" })
             .joinToString("\u0000").digest() + "."
-        fun sameOwner() = owner == prefs.getString(site.loginKey(), null)
-        fun active() = epoch.get() == initial && sameOwner() &&
-            !prefs.getBoolean(PRIVATE_MODE, false) && limit() > 0
+        fun active() = validHead() && limit() > 0
         return DataSource.Factory {
             val raw = http.createDataSource()
-            val input = if (head == null) raw else HeadDataSource(raw, stream.url, head)
+            val input = if (head == null) raw else HeadDataSource(raw, stream.url, head, ::validHead)
             PlaybackDataSource(input, prefix, stream.url, head,
                 { if (active()) open() else null }, ::sameOwner, ::active, { usable() > RESERVE })
         }

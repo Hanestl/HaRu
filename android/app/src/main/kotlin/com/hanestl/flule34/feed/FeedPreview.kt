@@ -2,9 +2,7 @@
 
 package com.hanestl.flule34.feed
 
-import android.os.Build
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -21,6 +19,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.hanestl.flule34.account.Actions
 import com.hanestl.flule34.account.AccountApi
+import com.hanestl.flule34.account.AccountError
+import com.hanestl.flule34.account.R34Buttons
 import com.hanestl.flule34.account.CollectionPicker
 import com.hanestl.flule34.account.LoginDialog
 import com.hanestl.flule34.account.Shelf
@@ -44,10 +44,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ThumbUp
-import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.ThumbUpAlt
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -56,7 +54,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -74,7 +71,6 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
-import coil3.compose.AsyncImage
 import com.hanestl.flule34.*
 import com.hanestl.flule34.R
 import com.hanestl.flule34.network.SiteApi
@@ -106,33 +102,6 @@ internal fun cardThumbnail(site: Site, original: String): String {
     // Replace only the path suffix. Signed query parameters must remain byte-for-byte intact.
     val end = original.substringBefore('#').substringBefore('?').length
     return original.replaceRange(end - match.value.length, end, "/preview.jpg")
-}
-
-@Composable
-private fun CardThumbnail(video: Video, hidden: Boolean, folderGrid: LazyStaggeredGridState?) {
-    val site = video.site
-    val original = video.thumbnail
-    val preferred = remember(site, original) { cardThumbnail(site, original) }
-    var source by remember(site, original) { mutableStateOf<String?>(preferred) }
-    val request = source
-    if (request == null) {
-        if (folderGrid != null) ObserveBrokenCover(video, folderGrid)
-        Icon(Icons.Outlined.BrokenImage, null, Modifier.size(42.dp).testTag("feed-cover-broken"), tint = Color.White)
-        return
-    }
-    key(request) {
-        var loading by remember { mutableStateOf(true) }
-        AsyncImage(request, null, Modifier.fillMaxSize().then(if (hidden) Modifier.blur(18.dp) else Modifier),
-            contentScale = ContentScale.Crop,
-            onSuccess = { loading = false },
-            onError = { source = original.takeUnless { it == request } })
-        if (loading) {
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xff2b2c34), Color(0xff202126)))),
-                contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            }
-        }
-    }
 }
 
 // A lazy grid may precompose off-screen rows. Do nothing until the exact card has
@@ -176,13 +145,9 @@ internal fun FeedTile(
     }
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xff25252d)),
-            contentAlignment = Alignment.Center) {
-            if (video.thumbnail.isBlank()) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f), contentAlignment = Alignment.Center) {
+            VideoCoverImage(video, Modifier.matchParentSize(), hidden = hidden) {
                 if (folderGrid != null && !missing) ObserveBrokenCover(video, folderGrid)
-                Icon(Icons.Outlined.Movie, null, Modifier.size(42.dp), tint = Color.White)
-            } else if (!hidden || Build.VERSION.SDK_INT >= 31) {
-                CardThumbnail(video, hidden, if (missing) null else folderGrid)
             }
             if (hidden) Icon(Icons.Outlined.VisibilityOff, stringResource(R.string.feed_hidden),
                 Modifier.align(Alignment.TopStart).padding(8.dp).background(Color.Black.copy(alpha = .87f), CircleShape)
@@ -261,33 +226,92 @@ private fun MenuAction(label: Int, icon: ImageVector, enabled: Boolean = true, t
         modifier = Modifier.clickable(enabled = enabled, onClick = click))
 }
 
-@Composable
-internal fun CardAccountRows(
-    site: Site, state: Actions, removeLabel: Int, busy: Boolean,
-    like: () -> Unit, favorite: () -> Unit,
+// A shelf hit can establish a favorite without supplying any playlist or rating data.
+private enum class CardToggle(
+    val site: Site, val manage: Int, val add: Int, val remove: Int, val off: ImageVector, val on: ImageVector,
 ) {
-    if (site == Site.HANIME) {
-        if (removeLabel != R.string.card_unlike) MenuAction(
-            if (state.liked) R.string.card_unlike else R.string.libscope_likes,
-            if (state.liked) Icons.Default.ThumbUp else Icons.Outlined.ThumbUp, !busy, click = like)
-        if (removeLabel != R.string.card_unsave) MenuAction(
-            if (state.favorite) R.string.card_unsave else R.string.account_saved,
-            if (state.favorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, !busy, click = favorite)
-    } else if (removeLabel != R.string.card_unfavorite) {
-        MenuAction(if (state.favorite) R.string.card_unfavorite else R.string.account_favorites,
-            if (state.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, !busy, click = favorite)
+    LIKE(Site.HANIME, R.string.card_manage_like, R.string.detail_action_like, R.string.card_unlike,
+        Icons.Outlined.ThumbUp, Icons.Default.ThumbUp),
+    SAVE(Site.HANIME, R.string.card_manage_saved, R.string.card_add_saved, R.string.card_unsave,
+        Icons.Default.BookmarkBorder, Icons.Default.Bookmark),
+    FAVORITE(Site.R34, R.string.card_manage_favorite, R.string.card_add_favorite, R.string.card_unfavorite,
+        Icons.Default.FavoriteBorder, Icons.Default.Favorite);
+
+    fun selected(buttons: R34Buttons): Boolean? = when (this) {
+        LIKE -> buttons.actions?.liked
+        SAVE -> buttons.actions?.favorite
+        // A missing R34 control is not evidence that the video is absent.
+        FAVORITE -> buttons.favorite?.takeIf { it || buttons.actions?.hasFavoriteControl != false }
+    }
+
+    fun label(selected: Boolean?) = when (selected) {
+        null -> manage
+        true -> remove
+        false -> add
     }
 }
 
-private enum class CardPanel { MENU, LOGIN, LIBRARY, PLAYLIST }
+// Keep this request inside the menu. Leaving it cancels the read and drops the pending click.
+@Composable
+internal fun CardDownload(
+    video: Video, current: () -> Boolean, load: suspend (HaruApp, Video) -> Detail,
+    button: @Composable (Detail, @Composable (() -> Unit) -> Unit) -> Unit = { data, trigger ->
+        DownloadButton(data, trigger)
+    },
+) {
+    val app = app()
+    val scope = rememberCoroutineScope()
+    var loading by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var detail by remember { mutableStateOf<Detail?>(null) }
+    var request by remember { mutableIntStateOf(0) }
+    val label = when {
+        loading -> R.string.card_preparing_download
+        failed -> R.string.card_retry_download
+        else -> R.string.downloads_add
+    }
+    MenuAction(label, if (failed) Icons.Default.Refresh else Icons.Outlined.Download, !loading) {
+        if (loading || !current()) return@MenuAction
+        loading = true
+        failed = false
+        detail = null
+        scope.launch {
+            try {
+                val result = load(app, video)
+                ensureActive()
+                if (current()) {
+                    detail = result
+                    request++
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                failed = true
+            } finally {
+                loading = false
+            }
+        }
+    }
+    detail?.let { loaded ->
+        button(loaded) { download ->
+            LaunchedEffect(request) { if (current()) download() }
+        }
+    }
+}
+
+private enum class CardPanel { MENU, LOGIN, PLAYLIST }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun VideoActions(
     video: Video, onVideo: (Video) -> Unit,
-    loadDetail: suspend (HaruApp, Video) -> Detail = { app, item -> app.api.detail(item) },
+    loadDetail: suspend (HaruApp, Video) -> Detail = { app, item ->
+        // A response that raced with cache clearing or a session change is not eligible for download.
+        app.api.detail(item).also { check(app.api.isFreshDetail(it)) }
+    },
     signedIn: Boolean? = null,
     accountPrefs: android.content.SharedPreferences = app().prefs,
+    cached: AccountApi.(Video, String?) -> R34Buttons = AccountApi::cachedButtons,
     fetch: suspend AccountApi.(Video) -> Actions = AccountApi::actions,
     favorite: suspend AccountApi.(Video, Boolean) -> Unit = { item, enabled -> membership(item, enabled) },
     removeFromLibrary: (() -> Unit)? = null,
@@ -308,7 +332,7 @@ internal fun VideoActions(
         }
         InvalidVideoMenu(video, store, removeLabel, localRemoval, close)
     } else {
-        AvailableVideoMenu(video, onVideo, loadDetail, signedIn, accountPrefs, fetch, favorite,
+        AvailableVideoMenu(video, onVideo, loadDetail, signedIn, accountPrefs, cached, fetch, favorite,
             removeFromLibrary, removeLabel, onPlaylistRemoved, localAction, store, close)
     }
 }
@@ -319,6 +343,7 @@ private fun AvailableVideoMenu(
     video: Video, onVideo: (Video) -> Unit,
     loadDetail: suspend (HaruApp, Video) -> Detail, signedIn: Boolean?,
     accountPrefs: android.content.SharedPreferences,
+    cached: AccountApi.(Video, String?) -> R34Buttons,
     fetch: suspend AccountApi.(Video) -> Actions,
     favorite: suspend AccountApi.(Video, Boolean) -> Unit,
     removeFromLibrary: (() -> Unit)?, removeLabel: Int,
@@ -326,43 +351,71 @@ private fun AvailableVideoMenu(
     store: LocalStore, close: () -> Unit,
 ) {
     val context = LocalContext.current
-    val app = context.applicationContext as HaruApp
     val api = accountApi(video.site)
     val accountKey = "account_${video.site.name}_id"
     val slice = remember(accountKey) { SettingsSlice(text = setOf(accountKey)) }
     val owner = rememberPreferenceValues(accountPrefs, slice)[accountKey] as? String
     val online = signedIn ?: !owner.isNullOrBlank()
-    var panel by remember { mutableStateOf(CardPanel.MENU) }
-    var state by remember(owner, online) { mutableStateOf<Actions?>(null) }
+    val initialOwner = remember { owner }
+    val initialOnline = remember { online }
+    var library by remember { mutableStateOf(false) }
+    var panel by remember(owner, online) { mutableStateOf(CardPanel.MENU) }
+    fun current() = owner == accountPrefs.getString(accountKey, null)
+    var buttons by remember(owner, online) {
+        mutableStateOf(if (online && current()) api.cached(video, owner) else R34Buttons())
+    }
+    var confirmation by remember(owner, online) { mutableStateOf<CardToggle?>(null) }
     val tasks = key(owner, online) { rememberTasks() }
-    val refresh = { tasks.launchRead { state = api.fetch(video) } }
-    LaunchedEffect(owner, online) { if (online) refresh() }
     val play = LocalPlayFrom.current
-    val local = rememberDeviceActions(video, store) { if (!tasks.writing && panel == CardPanel.MENU) close() }
+    val local = rememberDeviceActions(video, store) { if (!tasks.writing && !library && panel == CardPanel.MENU) close() }
     val writing by rememberUpdatedState(tasks.writing || local.busy)
     val localBusy by rememberUpdatedState(local.busy)
-    fun accountAction(change: suspend (Actions) -> Unit) {
-        val current = state ?: return
-        tasks.launchTask {
-            if (owner != accountPrefs.getString(accountKey, null)) return@launchTask
-            change(current)
-            if (!localBusy && panel == CardPanel.MENU) close()
+    // Never fetch a watch page on menu entry. A retry may resume the picker or
+    // ask for confirmation, but it must never replay a mutation.
+    fun readActions(ready: (R34Buttons) -> Unit = {}) {
+        tasks.launchRead {
+            if (!online || !current()) return@launchRead
+            val loaded = R34Buttons(api.fetch(video))
+            currentCoroutineContext().ensureActive()
+            if (!current()) return@launchRead
+            buttons = loaded
+            if (!library && panel == CardPanel.MENU) ready(loaded)
         }
     }
-    var detail by remember { mutableStateOf<Detail?>(null) }
-    var failed by remember { mutableStateOf(false) }
-    var attempt by remember { mutableIntStateOf(0) }
-    LaunchedEffect(attempt) {
-        failed = false
-        try { detail = loadDetail(app, video) } catch (e: Exception) { ensureActive(); failed = true }
+    fun change(toggle: CardToggle, selected: Boolean) {
+        tasks.launchTask(R.string.account_failure) {
+            if (!online || !current() || toggle.selected(buttons) != selected) return@launchTask
+            val enabled = !selected
+            try {
+                if (toggle == CardToggle.LIKE) api.rate(video, true, enabled) else api.favorite(video, enabled)
+            } catch (failure: Exception) {
+                // The server may have applied a write even when its reply was lost.
+                if (current()) buttons = R34Buttons()
+                throw failure
+            }
+            currentCoroutineContext().ensureActive()
+            if (!current()) return@launchTask
+            buttons = if (toggle == CardToggle.LIKE) {
+                buttons.copy(actions = buttons.actions?.copy(liked = enabled))
+            } else R34Buttons(buttons.actions?.copy(favorite = enabled), favorite = enabled)
+            if (!localBusy && !library && panel == CardPanel.MENU) close()
+        }
+    }
+    if (library) {
+        LibraryPicker(video, store) {
+            if (writing) library = false else close()
+        }
+        return
     }
     when (panel) {
         CardPanel.LOGIN -> LoginDialog(video.site, close, close)
-        CardPanel.LIBRARY -> LibraryPicker(video, store) {
-            if (writing) panel = CardPanel.MENU else close()
+        CardPanel.PLAYLIST -> key(owner, online) {
+            val loaded = buttons.actions
+            if (online && current() && loaded != null) {
+                CollectionPicker(api, video, Shelf.PLAYLISTS, loaded, onVideo,
+                    onPlaylistRemoved = onPlaylistRemoved, owner = owner, accountPrefs = accountPrefs, close = close)
+            }
         }
-        CardPanel.PLAYLIST -> CollectionPicker(api, video, Shelf.PLAYLISTS, state ?: Actions(),
-            onVideo, onPlaylistRemoved = onPlaylistRemoved, close = close)
         CardPanel.MENU -> ModalBottomSheet(onDismissRequest = { if (!writing) close() },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = {
                 it != SheetValue.Hidden || !writing
@@ -374,7 +427,7 @@ private fun AvailableVideoMenu(
                 }
                 Column(Modifier.fillMaxWidth().testTag("menu-device")) {
                     Box(Modifier.padding(horizontal = 16.dp)) { ActionGroupTitle() }
-                    MenuAction(local.favoriteLabel, local.favoriteIcon) { panel = CardPanel.LIBRARY }
+                    MenuAction(local.favoriteLabel, local.favoriteIcon) { library = true }
                     if (removeLabel != R.string.device_later_remove) {
                         MenuAction(local.laterLabel, local.laterIcon,
                             !local.busy && (local.later != null || local.failed), click = local.toggleLater)
@@ -382,56 +435,76 @@ private fun AvailableVideoMenu(
                     localAction?.let { (label, action) ->
                         MenuAction(label, Icons.Default.CheckCircle, !writing) { close(); action() }
                     }
-                    val loaded = detail
-                    if (loaded != null) {
-                        DownloadButton(loaded) { download ->
-                            MenuAction(R.string.downloads_add, Icons.Outlined.Download, click = download)
-                        }
-                    } else {
-                        MenuAction(if (failed) R.string.downloads_retry else R.string.downloads_add,
-                            if (failed) Icons.Default.Refresh else Icons.Outlined.Download, failed) { attempt++ }
-                    }
+                    key(owner, online) { CardDownload(video, ::current, loadDetail) }
                     MenuAction(R.string.haru_share, Icons.Outlined.Share) {
                         if (!writing) close()
                         context.shareVideo(video)
                     }
                 }
                 HorizontalDivider()
-                Column(Modifier.fillMaxWidth().testTag("menu-site")) {
-                    Box(Modifier.padding(horizontal = 16.dp)) { ActionGroupTitle(video.site) }
-                    val loaded = state
-                    when {
-                        !online -> SiteLoginRow { panel = CardPanel.LOGIN }
-                        loaded == null -> Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp),
-                            contentAlignment = Alignment.Center) {
-                            if (tasks.error != 0) tasks.Status(video.site, refresh)
-                            else LinearProgressIndicator(Modifier.fillMaxWidth().testTag("site-loading"))
-                        }
-                        else -> {
-                            CardAccountRows(video.site, loaded, removeLabel, tasks.busy,
-                                like = { accountAction { api.rate(video, true, !it.liked) } },
-                                favorite = { accountAction {
-                                    api.favorite(video, !it.favorite)
-                                    state = it.copy(favorite = !it.favorite)
-                                } })
-                            MenuAction(R.string.account_lists, Icons.AutoMirrored.Filled.PlaylistAdd, !tasks.busy) {
-                                panel = CardPanel.PLAYLIST
+                key(owner, online) {
+                    Column(Modifier.fillMaxWidth().testTag("menu-site")) {
+                        Box(Modifier.padding(horizontal = 16.dp)) { ActionGroupTitle(video.site) }
+                        if (!online) SiteLoginRow { panel = CardPanel.LOGIN } else {
+                            val history = com.hanestl.flule34.account.LocalRuleHistoryPage.current
+                            if (video.site == Site.R34 && history != null && owner == initialOwner) {
+                                MenuAction(R.string.rule_manage_website_history, Icons.Default.History, !tasks.busy) {
+                                    if (current()) { close(); history() }
+                                }
                             }
-                            tasks.Status(video.site, refresh)
+                            val sameShelf = owner == initialOwner && online == initialOnline && removeFromLibrary != null
+                            val toggles = CardToggle.entries.filter { toggle ->
+                                toggle.site == video.site && !(sameShelf && toggle.remove == removeLabel)
+                            }
+                            for (toggle in toggles) {
+                                val selected = toggle.selected(buttons)
+                                MenuAction(toggle.label(selected), if (selected == true) toggle.on else toggle.off, !tasks.busy) {
+                                    if (selected != null) change(toggle, selected) else readActions { loaded ->
+                                        if (toggle.selected(loaded) == null) {
+                                            throw AccountError(R.string.card_unknown_favorite)
+                                        }
+                                        confirmation = toggle
+                                    }
+                                }
+                            }
+                            MenuAction(R.string.account_lists, Icons.AutoMirrored.Filled.PlaylistAdd, !tasks.busy) {
+                                if (current()) {
+                                    if (buttons.actions == null) readActions { panel = CardPanel.PLAYLIST }
+                                    else panel = CardPanel.PLAYLIST
+                                }
+                            }
+                            if (tasks.busy && !tasks.writing) {
+                                LinearProgressIndicator(Modifier.fillMaxWidth().testTag("site-loading"))
+                            } else tasks.Status(video.site) { readActions() }
                         }
                     }
                 }
-                if (removeFromLibrary != null) {
+                val localRemoval = removeLabel == R.string.storage_remove_from || removeLabel == R.string.device_later_remove
+                if (removeFromLibrary != null && (localRemoval || owner == initialOwner && online == initialOnline)) {
                     HorizontalDivider()
-                    val localRemoval = removeLabel == R.string.storage_remove_from || removeLabel == R.string.device_later_remove
                     MenuAction(removeLabel, Icons.Default.RemoveCircleOutline, !writing,
                         target = if (localRemoval) stringResource(R.string.haru_local_device) else video.site.label) {
                         close()
-                        removeFromLibrary()
+                        if (localRemoval || current()) removeFromLibrary()
                     }
                 }
             }
         }
+    }
+    confirmation?.let { toggle ->
+        val selected = toggle.selected(buttons) ?: return@let
+        AlertDialog(onDismissRequest = { confirmation = null },
+            title = { Text(video.site.label) },
+            text = { Text(video.title, maxLines = 3, overflow = TextOverflow.Ellipsis) },
+            confirmButton = {
+                TextButton(onClick = { confirmation = null; change(toggle, selected) },
+                    modifier = Modifier.testTag("card-confirm-action")) {
+                    Text(stringResource(toggle.label(selected)))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmation = null }) { Text(stringResource(R.string.feed_cancel)) }
+            })
     }
 }
 
@@ -484,7 +557,7 @@ internal fun PreviewDialog(
                 shape = RoundedCornerShape(18.dp), color = Color.Black, shadowElevation = 10.dp) {
                 Box(contentAlignment = Alignment.Center) {
                     if (video.thumbnail.isNotBlank() && !ready) {
-                        AsyncImage(video.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                        VideoCoverImage(video, Modifier.matchParentSize(), cacheOnly = true, contentScale = ContentScale.Fit)
                     }
                     val source = url
                     if (!failed && source != null) {

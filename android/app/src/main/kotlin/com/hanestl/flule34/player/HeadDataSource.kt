@@ -5,13 +5,14 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
-import java.io.IOException
+import androidx.media3.datasource.HttpDataSource
 
 // Serve the first bytes immediately, before waiting for the network. Transfer listeners
 // stay on the upstream source so the bandwidth estimator sees real network traffic only.
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class HeadDataSource(
     private val upstream: DataSource, private val url: String, private val head: MediaHead,
+    private val valid: () -> Boolean = { true },
 ) : DataSource by upstream {
     private var memory: DataSpec? = null
     private var offset = 0
@@ -25,11 +26,14 @@ internal class HeadDataSource(
             (name.equals("Icy-MetaData", true) && value == "1") ||
                 (name.equals("If-Match", true) && head.validator == ("ETag" to value))
         }
-        if (dataSpec.httpMethod != DataSpec.HTTP_METHOD_GET || dataSpec.uri.toString() != url ||
-            dataSpec.position >= head.bytes.size || !compatible) {
+        if (dataSpec.httpMethod != DataSpec.HTTP_METHOD_GET || dataSpec.uri.toString() != url) {
             connected = true
             return upstream.open(dataSpec)
         }
+        if (!valid()) throw ResumeRejected()
+        // MP4 extractors may seek straight to the index, or reopen after a short read.
+        // Even a new DataSource instance must validate against this selection’s prefix.
+        if (dataSpec.position >= head.bytes.size || !compatible) return openTail(dataSpec, compatible)
         memory = dataSpec
         offset = dataSpec.position.toInt()
         val available = head.total - dataSpec.position
@@ -37,7 +41,21 @@ internal class HeadDataSource(
         return if (dataSpec.length == C.LENGTH_UNSET.toLong()) left else dataSpec.length
     }
 
+    private fun openTail(spec: DataSpec, compatible: Boolean): Long {
+        val validator = head.validator ?: throw ResumeRejected()
+        val remaining = head.total - spec.position
+        val count = if (spec.length == C.LENGTH_UNSET.toLong()) remaining else minOf(spec.length, remaining)
+        if (count <= 0L) throw ResumeRejected()
+        val tail = if (compatible) spec.withAdditionalHeaders(mapOf("If-Range" to validator.second)) else spec
+        connected = true
+        val opened = upstream.open(tail)
+        if ((upstream is HttpDataSource && upstream.responseCode != 206) ||
+            !head.validates(upstream.responseHeaders, spec.position, count)) throw ResumeRejected()
+        return opened
+    }
+
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (!valid()) throw ResumeRejected()
         if (length == 0) return 0
         val spec = memory ?: return upstream.read(buffer, offset, length)
         if (left == 0L) return C.RESULT_END_OF_INPUT
@@ -48,12 +66,7 @@ internal class HeadDataSource(
             left -= count
             return count
         }
-        val validator = head.validator ?: throw IOException("Missing media validator")
-        val tail = spec.subrange(this.offset - spec.position, left)
-            .withAdditionalHeaders(mapOf("If-Range" to validator.second))
-        connected = true
-        upstream.open(tail)
-        if (!head.validates(upstream.responseHeaders)) throw IOException("Media changed since preload")
+        openTail(spec.subrange(this.offset - spec.position, left), compatible = true)
         memory = null
         return upstream.read(buffer, offset, length)
     }

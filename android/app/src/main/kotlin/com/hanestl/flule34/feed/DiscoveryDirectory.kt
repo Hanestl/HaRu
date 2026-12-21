@@ -29,7 +29,7 @@ import com.hanestl.flule34.network.loadIssue
 import kotlinx.coroutines.*
 
 @Composable
-internal fun Directory(app: HaruApp, state: FeedState, site: Site, verify: () -> Unit) {
+internal fun Directory(app: HaruApp, state: FeedState, site: Site, verify: (() -> Unit) -> Unit) {
     if (site == Site.HANIME) {
         val lang = language()
         val sections = listOf(Triple(stringResource(R.string.feed_sort), "sort", HanimeOptions.sort), Triple(stringResource(R.string.feed_category), "genre", HanimeOptions.genre.drop(1)),
@@ -190,7 +190,7 @@ internal class DirectoryPage(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun DirectoryResults(app: HaruApp, state: FeedState, section: String, text: String, verify: () -> Unit,
+internal fun DirectoryResults(app: HaruApp, state: FeedState, section: String, text: String, verify: (() -> Unit) -> Unit,
                               fetch: suspend (String, String, Int) -> List<DiscoveryItem> = { kind, query, index ->
                                   if (query.isNotEmpty()) app.api.suggestions(query, kind)
                                   else app.api.directory(kind, index, if (section == "rank") "/top-model/" else "")
@@ -199,12 +199,16 @@ internal fun DirectoryResults(app: HaruApp, state: FeedState, section: String, t
     val query = if (kind == "channel") "" else text.trim()
     val search = query.isNotEmpty()
     val translated = rememberTranslationQuery(query)
-    val aliases = translated.aliases(site = Site.R34, kind = kind).take(2)
+    val aliases = translated.rememberDirectoryAliases(kind)
+    if (aliases == null) {
+        Box(Modifier.fillMaxSize().padding(16.dp)) { SearchResultSkeleton() }
+        return
+    }
     if (search && query.length < 2 && aliases.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(stringResource(R.string.feed_minchars)) }
         return
     }
-    key(section, query, state.verificationRevision, aliases) {
+    key(section, query, state.verificationRevision, aliases, state.generations?.collectAsState()?.value) {
         val data = remember {
             val cache = if (section == "rank") state.artistCache else state.directoryCache
             cache.get(section, query, state.verificationRevision, aliases)
@@ -217,11 +221,16 @@ internal fun DirectoryResults(app: HaruApp, state: FeedState, section: String, t
         var revision by remember { mutableIntStateOf(0) }
         var refreshing by remember { mutableStateOf(false) }
         LaunchedEffect(revision) {
+            // Verification returns to this cursor even if dismissing the dialog changed
+            // the viewport. Subsequent appends still require a visible boundary.
+            var retryPage = if (issue != null && !refreshing) data.page else null
             issue = null
             if (refreshing) data.restart(keepVisible = true)
             if (search && revision == 0) delay(300)
             snapshotFlow { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index to data.page }.collect { (last, index) ->
-                if (issue != null || !data.more || (index > 1 && (last ?: 0) < data.results.size - 3)) return@collect
+                if (issue != null || !data.more ||
+                    (index != retryPage && index > 1 && (last ?: 0) < data.results.size - 3)) return@collect
+                retryPage = null
                 try {
                     val incoming = if (search) translatedSuggestions(query, kind, aliases) { term, group ->
                         latestFetch(group, term, index)
@@ -238,7 +247,8 @@ internal fun DirectoryResults(app: HaruApp, state: FeedState, section: String, t
         }
         val hidden = app.prefs.getBoolean("blurThumbnails", false)
         val failure = issue
-        val retry: () -> Unit = { revision++ }
+        val retry: () -> Unit = { if (issue != null) revision++ }
+        val refreshFailure = failure != null && data.page == 1 && data.results.isNotEmpty()
         if (data.results.isEmpty() && (failure != null || data.page == 1)) {
             Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                 if (failure != null) RetryLine(failure, verify, retry) else CircularProgressIndicator()
@@ -246,8 +256,10 @@ internal fun DirectoryResults(app: HaruApp, state: FeedState, section: String, t
         } else {
             val content: @Composable () -> Unit = {
                 TopLazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 24.dp)) {
-                    items(rows) { item -> DirectoryItem(item, hidden) { state.open(item) } }
-                    item {
+                    items(rows, key = { "entry:" + it.path.ifBlank { it.id } }, contentType = { "directory" }) { item ->
+                        DirectoryItem(item, hidden) { state.open(item) }
+                    }
+                    if (!refreshFailure) item(key = "footer", contentType = "footer") {
                         when {
                             failure != null -> RetryLine(failure, verify, retry)
                             rows.isEmpty() -> Box(Modifier.fillMaxWidth().padding(top = 156.dp), contentAlignment = Alignment.Center) {
@@ -262,21 +274,44 @@ internal fun DirectoryResults(app: HaruApp, state: FeedState, section: String, t
                     }
                 }
             }
-            if (search) content() else androidx.compose.material3.pulltorefresh.PullToRefreshBox(
-                isRefreshing = refreshing, onRefresh = {
-                    if (!refreshing) { refreshing = true; revision++ }
-                }, modifier = Modifier.fillMaxSize(),
-            ) { content() }
+            Column(Modifier.fillMaxSize()) {
+                if (failure != null && refreshFailure) {
+                    val verifyPage: (() -> Unit)? = if (failure == LoadIssue.VERIFY) { { verify(retry) } } else null
+                    RefreshFailure(failure, verifyPage, retry)
+                }
+                if (search) content() else androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+                    isRefreshing = refreshing, onRefresh = {
+                        if (!refreshing) { refreshing = true; revision++ }
+                    }, modifier = Modifier.fillMaxSize(),
+                ) { content() }
+            }
         }
     }
 }
 
 @Composable
-internal fun RetryLine(issue: LoadIssue, verify: () -> Unit, retry: () -> Unit) {
+internal fun RetryLine(issue: LoadIssue, verify: (() -> Unit) -> Unit, retry: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(issue.messageId), Modifier.weight(1f))
         TextButton(onClick = retry) { Text(stringResource(R.string.feed_retry)) }
-        if (issue == LoadIssue.VERIFY) TextButton(onClick = verify) { Text(stringResource(R.string.feed_verify)) }
+        if (issue == LoadIssue.VERIFY) TextButton(onClick = { verify(retry) }) { Text(stringResource(R.string.feed_verify)) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun RefreshFailure(issue: LoadIssue, verify: (() -> Unit)?, retry: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.End) {
+            Column(Modifier.fillMaxWidth()) {
+                Text(stringResource(issue.messageId), color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.feed_previous_content), style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick = retry) { Text(stringResource(R.string.feed_retry)) }
+            if (verify != null) TextButton(onClick = verify) { Text(stringResource(R.string.feed_verify)) }
+        }
     }
 }
 

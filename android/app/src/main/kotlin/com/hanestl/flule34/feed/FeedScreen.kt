@@ -89,6 +89,20 @@ internal fun rememberFeedState(
 }
 
 @Composable
+internal fun rememberFeedVerification(site: Site): (() -> Unit) -> Unit {
+    var resume by remember(site) { mutableStateOf<(() -> Unit)?>(null) }
+    resume?.let { task ->
+        VerificationDialog(site, onDismiss = { resume = null }, onVerified = {
+            if (resume === task) {
+                resume = null
+                task()
+            }
+        })
+    }
+    return { task -> resume = task }
+}
+
+@Composable
 fun FeedScreen(
     homeSite: Site, onVideo: (Video) -> Unit, initialQuery: String = "", initialKind: String = "",
     initialCollection: DiscoveryItem? = null, onExit: (() -> Unit)? = null,
@@ -126,7 +140,7 @@ fun FeedScreen(
             }
         }
         var sheet by remember(state.index) { mutableStateOf(false) }
-        var verify by remember { mutableStateOf(false) }
+        val verify = rememberFeedVerification(site)
         val focus = LocalFocusManager.current
         val scope = rememberCoroutineScope()
         val item = state.collection
@@ -141,7 +155,7 @@ fun FeedScreen(
         }
         val listing = if (item != null) state.collectionListing(site)
             else Listing(site, channel, if (searching) state.query else "", filters, "")
-        val timeline = if (searching) state.searchTimeline else remember(listing) { state.timeline(listing) }
+        val generation = state.generations?.collectAsState()?.value
         fun recordHistory(query: String) {
             val owner = historyOwner ?: return
             if (!shouldSaveHistory(owner, prefs.canSaveSearch(site, owner), query)) return
@@ -173,7 +187,7 @@ fun FeedScreen(
                     hidden = hidden,
                     preview = preview,
                     prefetch = prefetch,
-                    onVerify = { verify = true },
+                    onVerify = { verify(page.retryAfterVerification()) },
                     emptyMessage = when {
                         searching -> R.string.feed_search_empty
                         item?.kind == "channel" -> R.string.feed_collection_empty
@@ -196,7 +210,7 @@ fun FeedScreen(
                     if (request.channel?.following == true && user.isNullOrBlank()) {
                         FollowingSignedOut(site) {}
                     } else {
-                        results(request, remember(request) { state.timeline(request) })
+                        results(request, remember(request, privateMode, generation) { state.timeline(request) })
                     }
                 }
                 return@Column
@@ -206,7 +220,7 @@ fun FeedScreen(
                 app.api.suggestions(it, "category")
             }
             SearchHeader(state, site, filters, back, { sheet = true }, ::submit) { draft ->
-                SearchAutocomplete(app, state, site, draft, ::submit, { verify = true }, onVideo, openTag,
+                SearchAutocomplete(app, state, site, draft, ::submit, verify, onVideo, openTag,
                     openCategory = openCategory)
             }
             if (state.hasCollectionConditions) {
@@ -218,16 +232,17 @@ fun FeedScreen(
             }
             if (searching) SearchScopes(state, site)
             when {
-                discovering -> Directory(app, state, site) { verify = true }
-                searching && !state.hasResults -> SearchLanding(state, site, historyOwner, ::submit, { verify = true },
+                discovering -> Directory(app, state, site, verify)
+                searching && !state.hasResults -> SearchLanding(state, site, historyOwner, ::submit, verify,
                     privateMode = privateMode,
                     loadHistory = app.store::searchHistory, delete = app.store::deleteSearch, clear = app.store::clearSearchHistory,
                     popular = { app.api.directory("tag") })
-                searching && state.scope !in listOf("", "video") -> SearchSuggestions(state, { verify = true }, app.api::suggestions)
+                searching && state.scope !in listOf("", "video") -> SearchSuggestions(state, verify, app.api::suggestions)
                 else -> {
                     if (searching && site == Site.R34 && suggestionReady(state.query) && state.scope.isBlank()) {
-                        SearchSuggestions(state, { verify = true }, app.api::suggestions)
+                        SearchSuggestions(state, verify, app.api::suggestions)
                     }
+                    val timeline = if (searching) state.searchTimeline else remember(listing, generation) { state.timeline(listing) }
                     results(listing, timeline)
                 }
             }
@@ -243,11 +258,6 @@ fun FeedScreen(
                 else -> state.filters = chosen
             }
         }
-        if (verify) VerificationDialog(site, onDismiss = { verify = false }, onVerified = {
-            verify = false
-            timeline.request(true)
-            state.verificationRevision++
-        })
     }
 }
 
@@ -559,17 +569,15 @@ internal fun VideoTimeline(
             listing.channel?.following == true -> FeedPage(followingVideos(app, site, page))
             else -> listing.loadFeedResult(page, { localSearch?.matchingTitles(site, it).orEmpty() },
                 timeline.reverseSearch, { localSearch?.directAliases(site, it).orEmpty() }, { original ->
-                    val kind = when (original) {
-                        in names?.aliases(site, "tag").orEmpty() -> "tag"
-                        in names?.aliases(site, "category").orEmpty() -> "category"
-                        else -> null
-                    }
+                    val kind = names?.directoryKind(site, original)
                     if (kind == null) null else reverseSearchSlots.withPermit {
                         searchResults.lookup(original, kind, app.api::suggestions).firstOrNull {
                             it.kind == kind && normalize(it.title) == normalize(original)
                         }
                     }
-                }, app.api::feedPage)
+                }, onDirect = { videos ->
+                    if (timeline.next == 1 && timeline.videos.isEmpty()) timeline.videos = videos
+                }, fetch = app.api::feedPage)
         }
     }
     val channel = listing.channel
@@ -578,21 +586,33 @@ internal fun VideoTimeline(
     val hanHome = site == Site.HANIME && channel != null && !channel.following && listing.filters.count == 0
     // Cached rows can render immediately; defer all channel network work together.
     val pending = channel != null && (state.channelPending || channels.getOrNull(state.index) != channel)
+    val staleHead = if (!pending && timeline.videos.isEmpty()) timeline.expiredPreview() else null
+    // Recompose at the hard deadline even if the request stalls or the user stays offline.
+    var expired by remember(staleHead?.saved) { mutableStateOf(false) }
+    LaunchedEffect(staleHead?.saved) {
+        if (staleHead != null) {
+            delay((staleHead.saved + HOME_PREVIEW_LIFETIME - System.currentTimeMillis()).coerceAtLeast(0L))
+            expired = true
+        }
+    }
+    val previous = staleHead?.takeUnless { expired }
+    val stale = previous != null
+    val rows = previous?.content?.videos ?: timeline.videos
     LaunchedEffect(hanHome, pending) {
-        if (!pending && hanHome && timeline.next == 1 && state.seeds.isEmpty()) {
+        if (!pending && !stale && hanHome && timeline.next == 1 && state.seeds.isEmpty()) {
             val sections = runCatching { app.api.homeSections() }.getOrNull() ?: return@LaunchedEffect
             ensureActive()
             state.seeds = sections.associate { normalizeSection(it.title) to it.videos }
         }
     }
     LaunchedEffect(state.seeds) {
-        if (hanHome && timeline.next == 1 && timeline.videos.isEmpty()) {
+        if (hanHome && !stale && timeline.next == 1 && timeline.videos.isEmpty()) {
             timeline.videos = state.seeds[channel?.value].orEmpty().distinctBy { it.identity() }
         }
     }
     val threshold = with(LocalDensity.current) { if (prefetch) 800.dp.roundToPx() else 1 }
     val canPage = !pending && target == null && pagingForeground()
-    LaunchedEffect(timeline.retry, pending, threshold, localSearch?.language, canPage) {
+    LaunchedEffect(timeline, timeline.retry, pending, threshold, localSearch?.language, canPage) {
         if (!canPage || timeline.failed != 0) return@LaunchedEffect
         if (timeline.refresh || timeline.next == 1 || timeline.expiredAtTop()) {
             timeline.loadPage(1, prefetch, fetchPage)
@@ -613,18 +633,44 @@ internal fun VideoTimeline(
             }
         }
     }
+    val refreshFailure = timeline.failed == 1 && rows.isNotEmpty()
+    val canVerify = timeline.issue == LoadIssue.VERIFY || site == Site.HANIME && timeline.issue == LoadIssue.GENERIC
+    val retry = { timeline.request(false) }
+    Column(Modifier.fillMaxSize()) {
+        if (refreshFailure) {
+            RefreshFailure(timeline.issue, if (canVerify) onVerify else null, retry)
+        } else if (stale) {
+            Text(stringResource(R.string.feed_previous_content), Modifier.padding(16.dp, 6.dp),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (timeline.busy && !timeline.refresh) LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        if (rows.isEmpty() && timeline.failed == 0 && (timeline.busy || timeline.next == 1 || timeline.pending)) {
+            LoadingVideoGrid(columns, Modifier.fillMaxSize())
+        } else TimelineGrid(timeline, rows, refreshFailure || stale, columns, hidden, preview, emptyMessage, canPage,
+            onVideo, { target = it }, if (canVerify) onVerify else null, retry)
+    }
+    target?.let { video -> PreviewDialog(app, video, { target = null }) { target = null; onVideo(video) } }
+}
+
+@Composable
+private fun TimelineGrid(
+    timeline: Timeline, rows: List<Video>, hideFooter: Boolean, columns: Int, hidden: Boolean, preview: Boolean,
+    emptyMessage: Int, canPage: Boolean, onVideo: (Video) -> Unit, onPreview: (Video) -> Unit,
+    onVerify: (() -> Unit)?, retry: () -> Unit,
+) {
+    val grid = timeline.grid
     PullToRefreshBox(timeline.refresh, { timeline.request(true) }, Modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val viewportHeight = (maxHeight - 8.dp).coerceAtLeast(0.dp)
             LazyVerticalStaggeredGrid(StaggeredGridCells.Fixed(columns), Modifier.fillMaxSize(), state = grid,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = if (columns == 2) 4.dp else 3.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalItemSpacing = 6.dp) {
-                items(timeline.videos.size, key = { "video:" + timeline.videos[it].identity() }) { index ->
-                    val video = timeline.videos[index]
-                    FeedTile(video, hidden, preview, { onVideo(video) }, { target = video }, compact = columns == 2, onVideo = onVideo)
+                items(rows.size, key = { "video:" + rows[it].identity() }, contentType = { "video" }) { index ->
+                    val video = rows[index]
+                    FeedTile(video, hidden, preview, { onVideo(video) }, { onPreview(video) }, compact = columns == 2, onVideo = onVideo)
                 }
-                item(span = StaggeredGridItemSpan.FullLine) {
-                    val empty = timeline.videos.isEmpty()
+                if (!hideFooter) item(key = "footer", contentType = "footer", span = StaggeredGridItemSpan.FullLine) {
+                    val empty = rows.isEmpty()
                     Column(Modifier.fillMaxWidth().then(if (empty) Modifier.heightIn(min = viewportHeight) else Modifier)
                         .padding(vertical = 16.dp), verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally) {
@@ -634,8 +680,8 @@ internal fun VideoTimeline(
                                 Text(stringResource(timeline.issue.messageId), Modifier.padding(horizontal = 16.dp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Row {
-                                    TextButton(onClick = { timeline.request(false) }) { Text(stringResource(R.string.feed_retry)) }
-                                    if (timeline.issue == LoadIssue.VERIFY || site == Site.HANIME && timeline.issue == LoadIssue.GENERIC) {
+                                    TextButton(onClick = retry) { Text(stringResource(R.string.feed_retry)) }
+                                    if (onVerify != null) {
                                         TextButton(onClick = onVerify) { Text(stringResource(R.string.feed_verify)) }
                                     }
                                 }
@@ -659,7 +705,6 @@ internal fun VideoTimeline(
         }
         ScrollToTop(grid.scrollIndicatorState) { grid.animateScrollToItem(0) }
     }
-    target?.let { video -> PreviewDialog(app, video, { target = null }) { target = null; onVideo(video) } }
 }
 
 @Composable

@@ -82,6 +82,21 @@ class ReverseSearchTest {
         assertTrue(listing.copy(query = "3D动画", filters = filters.set("genre", "MMD")).aliasSources(emptyList()).isEmpty())
     }
 
+    @Test fun verifiedLastPageStopsOnlyTheFinishedArtistOrAlias() = runTest {
+        val list = Listing(Site.HANIME, null, "Studio", Filters(), "")
+        val timeline = Timeline()
+        val calls = mutableListOf<String>()
+        timeline.loadPage(1, true) { n ->
+            list.loadFeedResult(n, { emptyList() }, timeline.reverseSearch, { listOf("Alternate") }) { site, q, p, _ ->
+                calls += "$q:$p"
+                FeedPage(listOf(video(site, "$q:$p")), end = q == "Studio" || p == 2)
+            }
+        }
+        assertEquals(listOf("Studio:1", "Alternate:1", "Alternate:2"), calls)
+        assertEquals(calls, timeline.videos.map { it.id })
+        assertFalse(timeline.more)
+    }
+
     @Test fun exactRuleAliasesShareLookupAndKeepIdsAcrossPages() = runTest {
         val context = SearchResults()
         val filters = Filters().toggle(Entity("tag", "11", "Spring"))

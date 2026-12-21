@@ -32,6 +32,20 @@ internal fun Site.resolvePage(path: String): HttpUrl {
 internal fun watchUrl(site: Site, id: String): HttpUrl = site.resolvePage("/watch")
     .newBuilder().addQueryParameter("v", id).build()
 
+// Persist only the artist search inputs, never an arbitrary link, page cursor or fragment.
+internal fun hanimeArtistLink(href: String): HttpUrl? {
+    if (href.isBlank()) return null
+    val source = runCatching { Site.HANIME.resolvePage(href) }.getOrNull() ?: return null
+    if (source.encodedPath.trimEnd('/') != "/search") return null
+    val query = source.queryParameterValues("query").singleOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val url = Site.HANIME.resolvePage("/search").newBuilder().addQueryParameter("query", query)
+    for (key in listOf("genre", "sort")) {
+        val value = source.queryParameterValues(key).singleOrNull()?.trim().orEmpty()
+        if (value.isNotEmpty()) url.addQueryParameter(key, value)
+    }
+    return url.build()
+}
+
 internal fun detailUrl(video: Video): HttpUrl = when (video.site) {
     Site.HANIME -> watchUrl(video.site, video.id)
     Site.R34 -> video.site.resolvePage(video.url.ifBlank { "/video/${video.id}/" }).also {

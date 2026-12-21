@@ -46,7 +46,7 @@ class SiteApi internal constructor(val client: OkHttpClient, private val availab
         val root = Jsoup.parse(body.orEmpty(), url.toString())
         val result = when (site) {
             Site.R34 -> ruleFeedPage(root, filters)
-            Site.HANIME -> FeedPage(hanimeVideos(root))
+            Site.HANIME -> hanimeFeedPage(root)
         }
         // A 404 after the first page or rows hidden by local thresholds are valid empty results.
         if (body != null && result.videos.isEmpty() && result.rawIds.isNullOrEmpty() && !isEmptyFeed(site, root)) {

@@ -289,7 +289,7 @@ private fun EntitySearch(
         val text = query.trim()
         val label = kindLabel(kind)
         val translated = rememberTranslationQuery(if (kind == "tag" || kind == "category") text else "")
-        val aliases = remember(translated, kind) { translated.filterTerms(kind) }
+        val aliases = translated.rememberDirectoryAliases(kind, filter = true)
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -306,7 +306,8 @@ private fun EntitySearch(
                 }
                 LaunchedEffect(Unit) { requester.requestFocus() }
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (text.length < 2 && aliases.isEmpty()) Text(stringResource(R.string.feed_minchars))
+                    if (aliases == null) SearchResultSkeleton()
+                    else if (text.length < 2 && aliases.isEmpty()) Text(stringResource(R.string.feed_minchars))
                     else key(text, kind, aliases) {
                         var results by remember { mutableStateOf<List<DiscoveryItem>?>(null) }
                         var failed by remember { mutableStateOf(false) }
@@ -329,10 +330,10 @@ private fun EntitySearch(
                                 Text(stringResource(R.string.feed_failed))
                                 TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.feed_retry)) }
                             }
-                            rows == null -> CircularProgressIndicator()
+                            rows == null -> SearchResultSkeleton()
                             rows.isEmpty() -> Text(stringResource(R.string.feed_no_kind, label))
                             else -> LazyColumn(Modifier.fillMaxSize()) {
-                                items(rows) { item ->
+                                items(rows, key = { it.id }, contentType = { "filter" }) { item ->
                                     ListItem(headlineContent = { Text(item.title) },
                                         supportingContent = { Text(stringResource(R.string.feed_result_total, item.total)) },
                                         modifier = Modifier.clickable { choose(item) })

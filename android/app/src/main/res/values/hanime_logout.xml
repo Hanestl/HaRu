@@ -1,5 +1,0 @@
-<resources>
-    <string name="hanime_logout_unconfirmed">Could not confirm sign-out on Hanime</string>
-    <string name="hanime_logout_explanation">Automatic sign-in is off. Try again or sign out only on this device. The website session may remain active. Saved accounts and passwords will be kept.</string>
-    <string name="hanime_logout_device">Sign out on this device only</string>
-</resources>

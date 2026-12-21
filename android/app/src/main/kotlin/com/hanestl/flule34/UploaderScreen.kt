@@ -58,31 +58,41 @@ private fun VerifiedMark() {
 internal fun UploaderScreen(uploader: Uploader, open: (Video) -> Unit, back: () -> Unit,
     loadProfile: (suspend () -> Profile)? = null, loadVideos: (suspend (Int) -> List<Video>)? = null,
     sessionActive: (() -> Boolean)? = null,
+    loadFollowing: (suspend (Int) -> List<CollectionItem>)? = null,
 ) {
     val app = app()
     val api = accountApi(Site.R34)
     val state: FeedState = viewModel(key = "uploader:${uploader.id}")
+    val values = rememberPreferenceValues(app.prefs, UiSettings.feed)
+    val owner = values["account_R34_id"] as? String
+    val signedIn = sessionActive?.invoke() ?: !owner.isNullOrBlank()
+    val generation = state.generations?.collectAsState()?.value
     val path = "/members/${uploader.id}/"
     val listing = remember(path) { Listing(Site.R34, null, "", Filters(), path) }
-    val timeline = remember(listing) { state.timeline(listing) }
-    val tasks = rememberTasks()
-    val subscriptions = key(path) { rememberTasks() }
-    val lookup = remember(path) { SubscriptionLookup(setOf(path)) }
+    val timeline = remember(listing, generation) { state.timeline(listing) }
+    val tasks = key(path) { rememberTasks() }
+    // Do not reuse a completed lookup, queued retry or in-flight write across sign-ins.
+    val subscriptions = key(path, owner, signedIn, generation) { rememberTasks() }
+    val lookup = remember(subscriptions) { SubscriptionLookup(setOf(path)) }
     var profile by remember(uploader) { mutableStateOf<Profile?>(null) }
-    var subscribed by remember(uploader) { mutableStateOf<Boolean?>(null) }
-    var login by remember { mutableStateOf(false) }
-    var verify by remember { mutableStateOf(false) }
-    fun signedIn() = sessionActive?.invoke() ?: !app.prefs.getString("account_R34_id", null).isNullOrBlank()
+    var subscribed by remember(subscriptions) { mutableStateOf<Boolean?>(null) }
+    var login by remember(path) { mutableStateOf(false) }
+    val verify = key(timeline) { rememberFeedVerification(Site.R34) }
+    fun currentOwner() = signedIn && (sessionActive?.invoke() != false) &&
+        owner == app.prefs.getString("account_R34_id", null) && generation == state.generations?.value
     fun refresh() = tasks.launchRead { profile = loadProfile?.invoke() ?: app.api.uploaderProfile(uploader.id) }
     val active by rememberUpdatedState(pagingResumed())
     fun subscription() {
-        if (!signedIn()) return
+        if (!currentOwner()) return
         subscriptions.launchRead {
-            subscribed = lookup.resolve({ active && signedIn() }) { page -> api.page(Shelf.FOLLOWING, page).items }[path]
+            val result = lookup.resolve({ active && currentOwner() }) { page ->
+                loadFollowing?.invoke(page) ?: api.page(Shelf.FOLLOWING, page).items
+            }
+            if (currentOwner()) subscribed = result[path]
         }
     }
     LaunchedEffect(uploader) { refresh() }
-    LaunchedEffect(uploader, active) {
+    LaunchedEffect(subscriptions, active) {
         if (active && subscribed == null && subscriptions.error == 0) subscription()
     }
     Column(Modifier.fillMaxSize()) {
@@ -108,26 +118,31 @@ internal fun UploaderScreen(uploader: Uploader, open: (Video) -> Unit, back: () 
                     Spacer(Modifier.width(8.dp))
                     val toggle: () -> Unit = {
                         when {
-                            !signedIn() -> login = true
+                            !signedIn -> login = true
                             subscribed == null -> subscription()
                             else -> subscriptions.launchTask {
+                                if (!currentOwner()) return@launchTask
                                 val next = subscribed != true
                                 subscribed = null
                                 lookup.restart()
                                 api.follow(null, FollowTarget("user", uploader.id, uploader.name, path), next)
-                                subscribed = next
+                                if (currentOwner()) subscribed = next
                             }
                         }
                     }
                     if (subscriptions.busy) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
-                    else if (subscribed == true) OutlinedButton(toggle) { Text(stringResource(R.string.uploader_subscribed)) }
-                    else if (signedIn() && subscribed == null) {
+                    else if (subscribed == true) {
+                        DetailSubscriptionButton(uploader.name, ArtistSubscription(true, false, subscriptions, toggle = toggle))
+                    }
+                    else if (signedIn && subscribed == null) {
                         if (subscriptions.error == 0) TextButton(toggle) {
-                    Text(stringResource(R.string.account_retry))
+                            Text(stringResource(R.string.account_retry))
                         }
                     } else Button(toggle) { Text(stringResource(R.string.account_follow)) }
                 }
-                if (subscriptions.error != 0) subscriptions.Status(Site.R34, ::subscription)
+                key(subscriptions) {
+                    if (subscriptions.error != 0) subscriptions.Status(Site.R34, ::subscription)
+                }
                 if (value.stats.isNotEmpty()) FlowRow(Modifier.padding(top = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     value.stats.take(6).forEach { stat ->
@@ -141,12 +156,11 @@ internal fun UploaderScreen(uploader: Uploader, open: (Video) -> Unit, back: () 
         HorizontalDivider()
         Box(Modifier.weight(1f)) {
             VideoTimeline(app, state, Site.R34, emptyList(), listing, timeline, open,
-                columns = LayoutColumns.VIDEO.read(app.prefs),
-                hidden = app.prefs.getBoolean("blurThumbnails", false), preview = app.prefs.getBoolean("preview", true),
-                prefetch = false, onVerify = { verify = true }, emptyMessage = R.string.uploader_empty,
+                columns = LayoutColumns.VIDEO.resolve(values[LayoutColumns.VIDEO.key]),
+                hidden = values["blurThumbnails"] == true, preview = values["preview"] != false,
+                prefetch = false, onVerify = { verify(timeline.retryAfterVerification()) }, emptyMessage = R.string.uploader_empty,
                 fetch = loadVideos ?: { page -> app.api.uploaderVideos(uploader.id, page) })
         }
     }
-    if (login) LoginDialog(Site.R34, { login = false }) { login = false; subscription() }
-    if (verify) VerificationDialog(Site.R34, { verify = false }) { verify = false; timeline.request(true) }
+    if (login) LoginDialog(Site.R34, { login = false }) { login = false }
 }

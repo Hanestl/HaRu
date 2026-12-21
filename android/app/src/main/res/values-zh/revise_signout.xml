@@ -1,0 +1,3 @@
+<resources>
+    <string name="local_logout_hint">仅在这台设备的 HaRu 中退出 %1$s。已记住的密码、另一站账号、下载和本机收藏都会保留。</string>
+</resources>

@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,9 +61,22 @@ internal class Tasks(private val scope: CoroutineScope) {
     var refreshing by mutableStateOf(false)
         private set
 
+    var failureMessage by mutableIntStateOf(0)
+        private set
+
     fun launchRead(block: suspend () -> Unit) = start(true, block)
+    fun launchRead(message: Int, block: suspend () -> Unit) = start(true, block, message)
     fun launchTask(block: suspend () -> Unit) = start(false, block)
+    fun launchTask(message: Int, block: suspend () -> Unit) = start(false, block, message)
     fun retryOr(refresh: () -> Unit) = (retryRead ?: refresh)()
+
+    // Transition only after the mutation has returned successfully. A retry can
+    // retain this new read, never the closure which performed the mutation.
+    fun readAfterWrite(message: Int, read: suspend () -> Unit) {
+        check(writing)
+        pendingRefresh = read
+        failureMessage = message
+    }
 
     fun launchRefresh(block: suspend () -> Unit) {
         // Never replace a mutation or its error with a queued read.
@@ -71,8 +85,9 @@ internal class Tasks(private val scope: CoroutineScope) {
         if (busy) pendingRefresh = block else launchRead(block)
     }
 
-    private fun start(retryable: Boolean, block: suspend () -> Unit) {
+    private fun start(retryable: Boolean, block: suspend () -> Unit, message: Int = 0) {
         if (busy) return
+        failureMessage = message
         retryRead = null
         busy = true
         writing = !retryable
@@ -86,14 +101,17 @@ internal class Tasks(private val scope: CoroutineScope) {
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
+                        if (writing) pendingRefresh = null
                         if (pendingRefresh == null) {
                             val failed = current
-                            if (retryable) retryRead = { launchRead(failed) }
+                            val label = failureMessage
+                            if (!writing) retryRead = { launchRead(label, failed) }
                             error = (e as? AccountError)?.label ?: R.string.account_failure
                         }
                     }
                     current = pendingRefresh ?: break
                     pendingRefresh = null
+                    writing = false
                 }
             } finally {
                 pendingRefresh = null
@@ -116,7 +134,12 @@ internal fun Tasks.Status(site: Site, refresh: () -> Unit) {
     var prompt by remember { mutableIntStateOf(0) }
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (error != 0) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(error), Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+        val explanation = when {
+            failureMessage == 0 -> stringResource(error)
+            error == R.string.account_failure -> stringResource(failureMessage)
+            else -> stringResource(failureMessage) + "\n" + stringResource(error)
+        }
+        Text(explanation, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
         TextButton(onClick = {
             when (error) {
                 R.string.account_required, R.string.account_verify -> prompt = error
@@ -125,7 +148,7 @@ internal fun Tasks.Status(site: Site, refresh: () -> Unit) {
         }) { Text(stringResource(when (error) {
             R.string.account_required -> R.string.account_login
             R.string.account_verify -> R.string.account_verify
-            else -> R.string.account_retry
+            else -> if (failureMessage != 0 && !canRetryRead) R.string.account_refresh else R.string.account_retry
         })) }
     }
     val close = { prompt = 0 }
@@ -265,7 +288,7 @@ internal fun OfficialPageHeader(
             .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Outlined.Info, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-            Text(stringResource(R.string.signin_web_hint), Modifier.weight(1f),
+            Text(stringResource(R.string.websignin_hint), Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
         }
     } else if (site == Site.HANIME) {
@@ -275,21 +298,15 @@ internal fun OfficialPageHeader(
     }
 }
 
-// Only the resumed, top-level official login page can receive the current draft.
+// Watch for a completed sign-in without inspecting or changing any input fields.
 @Composable
-internal fun ObserveLoginForm(web: WebView?, checks: WebLoginChecks, verification: HanimeVerification?, busy: () -> Boolean) {
+private fun ObserveLoginForm(web: WebView?, checks: WebLoginChecks, busy: () -> Boolean) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle, checks.form, web, checks.closed, verification) {
+    LaunchedEffect(lifecycle, checks.form, web, checks.closed) {
         val form = checks.form ?: return@LaunchedEffect
         val view = web ?: return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            // Some pages mount the form after onPageFinished, including after manual verification.
             while (isActive && !checks.closed && checks.form === form) {
-                if (!busy() && checks.canInspectForm(form, view.url)) {
-                    verification?.prepare(view) {
-                        isActive && !busy() && !checks.closed && checks.form === form && view.url == form.url
-                    }
-                }
                 delay(1_000)
                 if (checks.closed || checks.form !== form) break
                 if (!checks.canInspectForm(form, view.url) || busy()) continue
@@ -301,11 +318,13 @@ internal fun ObserveLoginForm(web: WebView?, checks: WebLoginChecks, verificatio
     }
 }
 
+// Offline UI fixtures replace only the browser, not the login route or dialog.
+internal val LocalLoginWebContent = staticCompositionLocalOf<(@Composable (String) -> Unit)?> { null }
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal fun OfficialPage(
     site: Site, path: String, login: Boolean, dismiss: () -> Unit, done: () -> Unit,
-    verification: HanimeVerification? = null,
     startup: Boolean = false,
 ) = key(site, path, login) {
     if (!startup) SideEffect { startupGate.dismiss() }
@@ -318,9 +337,9 @@ internal fun OfficialPage(
     var progress by remember { mutableIntStateOf(0) }
     val currentDone by rememberUpdatedState(done)
     val currentDismiss by rememberUpdatedState(dismiss)
-    fun finish() = checks.close { verification?.close(); currentDone() }
-    fun cancel() = checks.close { verification?.close(); currentDismiss() }
-    ObserveLoginForm(web, checks, verification) { tasks.busy }
+    fun finish() = checks.close(currentDone)
+    fun cancel() = checks.close(currentDismiss)
+    ObserveLoginForm(web, checks) { tasks.busy }
     LaunchedEffect(checks.pending, tasks.busy, checks.closed) {
         if (checks.closed) return@LaunchedEffect
         val landing = checks.takeIfIdle(tasks.busy) ?: return@LaunchedEffect
@@ -338,9 +357,13 @@ internal fun OfficialPage(
         }
     }
     Dialog(onDismissRequest = ::cancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        LoginAutofillPolicy()
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.safeDrawingPadding().imePadding()) {
+            val tag = if (login) Modifier.testTag("signin-${site.name}") else Modifier
+            Column(tag.safeDrawingPadding().imePadding()) {
+                val content = if (login) LocalLoginWebContent.current else null
                 OfficialPageHeader(site, login, host, tasks.busy || checks.closed, progress, ::cancel, { web?.reload() }) {
+                    if (content != null) return@OfficialPageHeader
                     tasks.launchTask {
                         withContext(Dispatchers.IO) { CookieManager.getInstance().flush() }
                         if (login && api.profile(webLogin = true) == null) requireLogin()
@@ -348,8 +371,13 @@ internal fun OfficialPage(
                     }
                 }
                 if (tasks.error != 0) Text(stringResource(tasks.error), Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error)
+                if (content != null) {
+                    content(site.base + path)
+                    return@Column
+                }
                 AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(), factory = { context ->
                     WebView(context).apply {
+                        excludeFromLoginAutofill()
                         web = this
                         settings.apply {
                             javaScriptEnabled = true
@@ -372,7 +400,6 @@ internal fun OfficialPage(
                             }
                             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                                 if (view !== web || checks.closed) return
-                                verification?.onNavigation(url)
                                 checks.reset()
                                 tasks.error = 0
                                 progress = 0
@@ -387,7 +414,6 @@ internal fun OfficialPage(
                         loadUrl(site.base + path)
                     }
                 }, onRelease = { view ->
-                    verification?.close()
                     checks.close()
                     web = null
                     view.stopLoading()

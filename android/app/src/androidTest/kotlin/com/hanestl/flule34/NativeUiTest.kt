@@ -152,6 +152,14 @@ class NativeUiTest {
         check(appearance() == original)
     }
 
+    private fun checkIsolatedPackage() {
+        check(app.packageName in setOf(
+            "com.hanestl.flule34.nativedebug",
+            "com.hanestl.flule34.regression.nativedebug",
+            "com.hanestl.flule34.perf.regression.nativedebug",
+        ))
+    }
+
     private fun awaitNode(matcher: SemanticsMatcher) {
         ui.waitUntil(10_000) { ui.onAllNodes(matcher).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
     }
@@ -199,13 +207,13 @@ class NativeUiTest {
     private fun captureOfflineReview(name: String) {
         val args = InstrumentationRegistry.getArguments()
         if (args.getString("haruCaptureOffline") != "true") return
-        check(app.packageName in setOf("com.hanestl.flule34.nativedebug", "com.hanestl.flule34.regression.nativedebug"))
+        checkIsolatedPackage()
         saveOfflineImage(name, captureRoot())
     }
 
     private fun capturePlaylistOverlay(name: String, window: SemanticsMatcher) {
         if (InstrumentationRegistry.getArguments().getString("haruCaptureOffline") != "true") return
-        check(app.packageName in setOf("com.hanestl.flule34.nativedebug", "com.hanestl.flule34.regression.nativedebug"))
+        checkIsolatedPackage()
         if (android.os.Build.VERSION.SDK_INT < 29) return
         ui.onNode(window).assertIsDisplayed()
         val image = ui.runOnIdle {
@@ -234,9 +242,49 @@ class NativeUiTest {
         saveOfflineImage(name, image)
     }
 
+    // Keep the real dialog, header and back handling, but never load a live login page.
+    private fun setLoginContent(content: @androidx.compose.runtime.Composable () -> Unit) {
+        val page: @androidx.compose.runtime.Composable (String) -> Unit = { url ->
+            Text(url, Modifier.testTag("offline-login-page"))
+        }
+        ui.setContent {
+            CompositionLocalProvider(com.hanestl.flule34.account.LocalLoginWebContent provides page, content = content)
+        }
+    }
+
+    private fun assertLoginClosed() {
+        ui.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        for (site in Site.entries) ui.onNodeWithTag("signin-${site.name}").assertDoesNotExist()
+        ui.onNodeWithTag("offline-login-page").assertDoesNotExist()
+    }
+
+    private fun assertLoginSurface(site: Site) {
+        val sheet = hasTestTag("signin-${site.name}")
+        awaitNode(sheet)
+        ui.onNode(sheet).assertIsDisplayed()
+        val other = Site.entries.single { it != site }
+        ui.onNodeWithTag("signin-${other.name}").assertDoesNotExist()
+        val fields = if (site == Site.R34) 2 else 0
+        ui.onAllNodes(hasSetTextAction() and hasAnyAncestor(sheet)).assertCountEquals(fields)
+        val title = if (site == Site.R34) R.string.signin_form_r34_title else R.string.signin_web_title
+        ui.onNode(hasText(app.getString(title)) and hasAnyAncestor(sheet)).assertIsDisplayed()
+        if (site == Site.HANIME) {
+            ui.onNodeWithTag("offline-login-page").assertIsDisplayed().assertTextEquals(site.base + "/login")
+            ui.onNodeWithText(app.getString(R.string.websignin_hint)).assertIsDisplayed()
+            ui.onNodeWithTag("signin-email").assertDoesNotExist()
+            ui.onNodeWithTag("signin-password").assertDoesNotExist()
+            ui.onNodeWithTag("signin-submit").assertDoesNotExist()
+        } else {
+            ui.onNodeWithTag("offline-login-page").assertDoesNotExist()
+            ui.onNodeWithTag("signin-email").assertExists()
+            ui.onNodeWithTag("signin-password").assertExists()
+            ui.onNodeWithTag("signin-submit").assertExists()
+        }
+    }
+
     private fun captureEmptyLoginSheet(name: String) {
         if (InstrumentationRegistry.getArguments().getString("haruCaptureOffline") != "true") return
-        check(app.packageName in setOf("com.hanestl.flule34.nativedebug", "com.hanestl.flule34.regression.nativedebug"))
+        checkIsolatedPackage()
         if (android.os.Build.VERSION.SDK_INT < 29) return
         val fields = ui.onAllNodes(hasSetTextAction()).fetchSemanticsNodes()
         check(fields.size == 2 && fields.all { it.config[SemanticsProperties.EditableText].isEmpty() })
@@ -800,6 +848,27 @@ class NativeUiTest {
         ui.onNodeWithText(sample.uploader).assertHasNoClickAction()
     }
 
+    @Test fun uploaderUnsubscribeIsIconOnlyAndCancellingKeepsTheSubscription() {
+        val uploader = Uploader("765", "Sky", "", false)
+        ui.setContent {
+            MaterialTheme {
+                UploaderScreen(uploader, {}, {}, loadProfile = { com.hanestl.flule34.account.Profile("765", "Sky") },
+                    loadVideos = { emptyList() }, sessionActive = { true }, loadFollowing = {
+                        listOf(com.hanestl.flule34.account.CollectionItem("765", "Sky", "/members/765/"))
+                    })
+            }
+        }
+        val label = app.getString(R.string.account_unfollow)
+        val bell = hasContentDescription("$label，Sky")
+        awaitNode(bell)
+        ui.onNodeWithText(label).assertDoesNotExist()
+        ui.onNode(bell).performClick()
+        ui.onNodeWithText(label).assertIsDisplayed()
+        ui.onNodeWithText(app.getString(R.string.feed_cancel)).performClick()
+        ui.onNode(bell).assertIsDisplayed()
+        ui.onNodeWithText(label).assertDoesNotExist()
+    }
+
     @Test fun publicUploaderWorksWithoutLoginAndOffersNativeSignIn() {
         check(app.packageName.endsWith(".nativedebug"))
         val target = Uploader("765", "Sky", "", false)
@@ -882,7 +951,7 @@ class NativeUiTest {
         ui.onNode(expand).assertDoesNotExist()
     }
 
-    @Test fun signedOutArtistMenuRequestsLoginWithoutUsingAnOldSubscription() {
+    @Test fun signedOutArtistRequestsLoginWithoutUsingAnOldSubscription() {
         val data = Detail(Video(Site.HANIME, "42", "Sample", ""), emptyList(), artists = listOf("Nova", "Blue"))
         val stale = com.hanestl.flule34.account.ArtistSubscription(true, true) { error("Unexpected write") }
         var requests = 0
@@ -891,27 +960,31 @@ class NativeUiTest {
             OfflineReviewTheme {
                 Column {
                     val action = com.hanestl.flule34.account.artistMenuAction(data, signedIn.value, stale) { requests++ }
-                    VideoMetadata(data, action) { _, _ -> error("Unexpected search") }
+                    VideoArtists(data, action) { _, _ -> error("Unexpected search") }
                 }
             }
         }
-        val browse = hasText(app.getString(R.string.vdetail_open_artist))
-        val follow = hasText(app.getString(R.string.account_follow))
-        val unfollow = hasText(app.getString(R.string.account_unfollow))
-        ui.onNodeWithText("Blue").performClick()
-        awaitNode(browse)
-        ui.onNode(unfollow).assertDoesNotExist()
-        ui.onNode(follow).assertIsEnabled().performClick()
+        val follow = hasText(app.getString(R.string.account_follow)) and hasClickAction()
+        ui.onNodeWithText("Blue").assertIsDisplayed()
+        ui.onNode(unsubscribe("Blue")).assertDoesNotExist()
+        ui.onNode(unsubscribe("Nova")).assertDoesNotExist()
+        ui.onAllNodes(follow).assertCountEquals(2)[1].assertIsEnabled().performClick()
         ui.runOnIdle { check(requests == 1); signedIn.value = true }
-        ui.onNode(browse).assertDoesNotExist()
-        ui.onNodeWithText("Nova").performClick()
-        awaitNode(browse)
         ui.onNode(follow).assertDoesNotExist()
-        ui.onNode(unfollow).assertDoesNotExist()
+        ui.onNode(unsubscribe("Nova")).assertDoesNotExist()
+        ui.onNode(unsubscribe("Blue")).assertDoesNotExist()
         ui.runOnIdle { check(requests == 1) }
     }
 
-    @Test fun hanimeArtistSheetSeparatesBrowsingFromSubscription() {
+    private fun detailUnsubscribeConfirmation(name: String): SemanticsNodeInteraction {
+        val action = hasText(app.getString(R.string.libscope_rule_confirm)) and hasClickAction() and hasAnyAncestor(isDialog())
+        awaitNode(action)
+        val prompt = app.getString(R.string.libscope_rule_unsubscribe_prompt, name)
+        ui.onNode(hasText(prompt) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        return ui.onNode(action).assertIsDisplayed()
+    }
+
+    @Test fun hanimeArtistRowSeparatesBrowsingFromSubscriptionAndRequiresConfirmation() {
         val data = Detail(Video(Site.HANIME, "42", "Sample", ""), emptyList(), artists = listOf("Nova"))
         val subscribed = androidx.compose.runtime.mutableStateOf(false)
         val available = androidx.compose.runtime.mutableStateOf(true)
@@ -923,32 +996,73 @@ class NativeUiTest {
                     val action = if (!available.value) null else com.hanestl.flule34.account.ArtistSubscription(
                         subscribed.value, false,
                     ) { changes++; subscribed.value = !subscribed.value }
-                    VideoMetadata(data, action) { kind, name -> opened = "$kind:$name" }
+                    VideoArtists(data, action) { kind, name -> opened = "$kind:$name" }
                 }
             }
         }
-        val browse = hasText(app.getString(R.string.vdetail_open_artist))
-        val follow = hasText(app.getString(R.string.account_follow))
-        val unfollow = hasText(app.getString(R.string.account_unfollow))
-        fun show() {
-            ui.onNodeWithText("Nova").performClick()
-            awaitNode(browse)
-        }
-        show()
+        val follow = hasText(app.getString(R.string.account_follow)) and hasClickAction()
+        val bell = ui.onNode(unsubscribe("Nova"))
         ui.onNode(follow).assertIsDisplayed()
-        ui.onNode(browse).performClick()
+        ui.onNodeWithText("Nova").performClick()
+        ui.onNode(isDialog()).assertDoesNotExist()
         ui.runOnIdle { check(opened == "model:Nova" && changes == 0); opened = "" }
-        show()
         ui.onNode(follow).performClick()
         ui.runOnIdle { check(opened.isEmpty() && changes == 1) }
-        show()
-        ui.onNode(unfollow).performClick()
-        ui.runOnIdle { check(opened.isEmpty() && changes == 2); available.value = false }
-        show()
         ui.onNode(follow).assertDoesNotExist()
-        ui.onNode(unfollow).assertDoesNotExist()
-        ui.onNode(browse).performClick()
+        ui.onNodeWithText(app.getString(R.string.account_unfollow)).assertDoesNotExist()
+        bell.assertIsDisplayed().assertHasClickAction().performClick()
+        detailUnsubscribeConfirmation("Nova")
+        ui.runOnIdle { check(changes == 1) }
+        pressDialogBack(isDialog())
+        ui.waitUntil(5000) { ui.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+        ui.runOnIdle { check(changes == 1) }
+        bell.performClick()
+        detailUnsubscribeConfirmation("Nova").performClick()
+        ui.runOnIdle { check(opened.isEmpty() && changes == 2); available.value = false }
+        ui.waitUntil(5000) { ui.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+        ui.onNode(follow).assertDoesNotExist()
+        bell.assertDoesNotExist()
+        ui.onNodeWithText("Nova").performClick()
         ui.runOnIdle { check(opened == "model:Nova" && changes == 2) }
+    }
+
+    @Test fun detailArtistsFoldOnlyRuleRowsAndResetExpansionWithoutDuplicatingMetadata() {
+        val data = androidx.compose.runtime.mutableStateOf(Detail(Video(Site.HANIME, "42", "Offline", ""),
+            emptyList(), artists = listOf("Nova", "Blue", "Green", "Amber"), tags = listOf("North")))
+        val opened = mutableListOf<String>()
+        ui.setContent {
+            OfflineReviewTheme {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    VideoArtists(data.value) { kind, name -> check(kind == "model"); opened.add(name) }
+                    VideoMetadata(data.value) { _, _ -> error("Unexpected metadata click") }
+                }
+            }
+        }
+        val expand = ui.onNodeWithTag("detail-artists-expand")
+        for (site in listOf(Site.HANIME, Site.R34)) {
+            ui.runOnIdle { data.value = data.value.copy(video = data.value.video.copy(site = site, id = "42")) }
+            val section = hasTestTag("detail-artists")
+            ui.onAllNodes(section).assertCountEquals(1)
+            for (name in listOf("Nova", "Blue", "Green")) {
+                ui.onAllNodesWithText(name).assertCountEquals(1)
+                ui.onNode(hasText(name) and hasAnyAncestor(section)).assertHasClickAction().assertIsDisplayed()
+            }
+            if (site == Site.R34) {
+                ui.onNodeWithText("Amber").assertDoesNotExist()
+                expand.assertIsDisplayed().performClick()
+            } else expand.assertDoesNotExist()
+            ui.onAllNodesWithText("Amber").assertCountEquals(1)
+            ui.onNode(hasText("Amber") and hasAnyAncestor(section)).performScrollTo().performClick()
+            ui.runOnIdle { check(opened == listOf("Amber")); opened.clear() }
+            if (site == Site.HANIME) continue
+            expand.performScrollTo().performClick()
+            ui.onNodeWithText("Amber").assertDoesNotExist()
+            expand.performClick()
+            ui.onNodeWithText("Amber").assertExists()
+            ui.runOnIdle { data.value = data.value.copy(video = data.value.video.copy(id = "43")) }
+            ui.onNodeWithText("Amber").assertDoesNotExist()
+            expand.assertExists()
+        }
     }
 
     @Test fun detailBellFollowsOnlyTheMatchingCollection() {
@@ -959,19 +1073,39 @@ class NativeUiTest {
             artists = listOf(artist.title), collections = listOf(category, artist))
         val marks = com.hanestl.flule34.account.CollectionMarks()
         marks.confirm(artist.path, true)
+        var opened: com.hanestl.flule34.network.DiscoveryItem? = null
+        var writes = 0
         ui.setContent {
-            OfflineReviewTheme { Column { VideoMetadata(data, marks = marks) { _, _ -> error("Unexpected search") } } }
+            OfflineReviewTheme {
+                Column {
+                    VideoArtists(data, openCollection = { opened = it }, collectionSubscription = { item ->
+                        check(item == artist)
+                        com.hanestl.flule34.account.ArtistSubscription(marks.subscribed(item.path), false) {
+                            writes++
+                            marks.confirm(item.path, false)
+                        }
+                    }) { _, _ -> error("Unexpected search") }
+                    VideoMetadata(data, marks = marks) { _, _ -> error("Unexpected search") }
+                }
+            }
         }
-        val bell = hasContentDescription(app.getString(R.string.uploader_subscribed))
-        ui.onNode(hasText("Nova") and bell).assertIsDisplayed()
-        ui.onNode(hasText("Blue") and bell).assertDoesNotExist()
+        val bell = unsubscribe(artist.title)
+        ui.onNode(bell).assertIsDisplayed().assertHasClickAction()
+        ui.onNode(unsubscribe(category.title)).assertDoesNotExist()
+        ui.onNodeWithText(artist.title).performClick()
+        ui.runOnIdle { check(opened == artist && writes == 0) }
+        ui.onNode(isDialog()).assertDoesNotExist()
         val avatar = ui.onNodeWithTag("metadata-avatar-model", useUnmergedTree = true)
-        avatar.assertIsDisplayed().assertHeightIsEqualTo(20.dp)
+        avatar.assertIsDisplayed().assertHeightIsEqualTo(36.dp)
         ui.onNodeWithTag("metadata-avatar-category", useUnmergedTree = true).assertDoesNotExist()
         captureOfflineReview("detail-subscribed")
-        ui.runOnIdle { marks.confirm(artist.path, false) }
+        ui.onNode(bell).performClick()
+        val confirm = detailUnsubscribeConfirmation(artist.title)
+        ui.runOnIdle { check(writes == 0) }
+        confirm.performClick()
+        ui.runOnIdle { check(writes == 1 && !marks.subscribed(artist.path)) }
         ui.onNode(bell).assertDoesNotExist()
-        avatar.assertIsDisplayed().assertHeightIsEqualTo(18.dp)
+        avatar.assertIsDisplayed().assertHeightIsEqualTo(36.dp)
     }
 
     @Test fun followPickerDoesNotOfferSubscribeForAnUnseenPage() {
@@ -988,16 +1122,19 @@ class NativeUiTest {
         }
         val again = hasText(app.getString(R.string.account_retry))
         val subscribe = hasText(app.getString(R.string.account_follow))
-        val unsubscribe = hasText(app.getString(R.string.account_unfollow))
+        val firstBell = unsubscribe(first.name)
         awaitNode(again)
         ui.onNode(subscribe).assertDoesNotExist()
-        ui.onNode(unsubscribe).assertIsDisplayed()
+        ui.onNode(firstBell).assertIsDisplayed()
+        ui.onNode(unsubscribe(second.name)).assertDoesNotExist()
         ui.runOnIdle { check(writes == 0); retry = true }
         ui.onNode(again).performClick()
         awaitNode(subscribe)
         ui.onNode(subscribe).performClick()
         ui.runOnIdle { check(writes == 1) }
-        ui.onAllNodes(unsubscribe).assertCountEquals(2)
+        ui.onNode(firstBell).assertIsDisplayed()
+        ui.onNode(unsubscribe(second.name)).assertIsDisplayed()
+        ui.onNodeWithText(app.getString(R.string.account_unfollow)).assertDoesNotExist()
     }
 
     @Test fun ruleCollectionRetriesLookupBeforeOfferingUnfollow() {
@@ -1020,9 +1157,13 @@ class NativeUiTest {
         ui.onNodeWithText(app.getString(R.string.account_follow)).assertDoesNotExist()
         ui.runOnIdle { check(intended == null); retry = true }
         ui.onNode(retryLabel).performClick()
-        val unfollow = hasText(app.getString(R.string.account_unfollow))
+        val unfollow = unsubscribe(target.name)
         awaitNode(unfollow)
-        ui.onNode(unfollow).performClick()
+        ui.onNodeWithText(app.getString(R.string.account_unfollow)).assertDoesNotExist()
+        ui.onNode(unfollow).assertHasClickAction().performClick()
+        val confirm = detailUnsubscribeConfirmation(target.name)
+        ui.runOnIdle { check(intended == null) }
+        confirm.performClick()
         ui.runOnIdle { check(intended == false) }
     }
 
@@ -1082,6 +1223,9 @@ class NativeUiTest {
                 DetailOverview(androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState(),
                     emptyList(), 2, false, false, {}, {}) {
                     item(span = androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan.FullLine) {
+                        VideoArtists(detail) { _, _ -> }
+                    }
+                    item(span = androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan.FullLine) {
                         VideoMetadata(detail) { _, _ -> }
                     }
                 }
@@ -1091,7 +1235,7 @@ class NativeUiTest {
         val category = bounds("Category sample")
         val wrapped = bounds(tag)
         val artist = bounds("Artist sample")
-        check(category.bottom < wrapped.top && wrapped.bottom < artist.top)
+        check(artist.bottom < category.top && category.bottom < wrapped.top)
         check(wrapped.bottom - wrapped.top > category.bottom - category.top)
     }
 
@@ -1103,7 +1247,10 @@ class NativeUiTest {
         var query = ""
         ui.setContent {
             OfflineReviewTheme {
-                Column { VideoMetadata(current.value) { _, name -> query = name } }
+                Column {
+                    VideoArtists(current.value) { _, name -> query = name }
+                    VideoMetadata(current.value) { _, name -> query = name }
+                }
             }
         }
         ui.onNodeWithText("Nova · ↑12 ↓0").assertIsDisplayed()
@@ -1128,7 +1275,8 @@ class NativeUiTest {
         val queries = mutableListOf<Pair<String, String>>()
         ui.setContent {
             OfflineReviewTheme {
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                Column(Modifier.wrapContentWidth().width(320.dp).verticalScroll(rememberScrollState())) {
+                    VideoArtists(current.value) { kind, name -> queries.add(kind to name) }
                     VideoMetadata(current.value) { kind, name -> queries.add(kind to name) }
                 }
             }
@@ -1137,18 +1285,19 @@ class NativeUiTest {
         ui.onNodeWithText("T6").assertDoesNotExist()
         val moreCategories = hasText(app.resources.getQuantityString(R.plurals.vdetail_more, 1, 1))
         val moreTags = hasText(app.resources.getQuantityString(R.plurals.vdetail_more, 2, 2))
-        ui.onNode(moreCategories).assertIsDisplayed()
-        ui.onNode(moreTags).assertIsDisplayed()
-        val artist = ui.onNodeWithText(longName).getUnclippedBoundsInRoot()
+        ui.onNode(moreCategories).performScrollTo().assertIsDisplayed()
+        ui.onNode(moreTags).performScrollTo().assertIsDisplayed()
+        val artist = ui.onNodeWithText(longName).performScrollTo().getUnclippedBoundsInRoot()
+        assertFullLabel(longName, "detail-artist-320dp")
         val root = ui.onRoot().getUnclippedBoundsInRoot()
         check(artist.right <= root.right - 15.dp && artist.right - artist.left <= 561.dp)
         captureOfflineReview("detail-metadata")
-        ui.onNode(moreCategories).performClick()
-        ui.onNodeWithText("C6").assertIsDisplayed().performClick()
+        ui.onNode(moreCategories).performScrollTo().performClick()
+        ui.onNodeWithText("C6").performScrollTo().assertIsDisplayed().performClick()
         ui.onNodeWithText("T6").assertDoesNotExist()
-        ui.onNodeWithText(app.getString(R.string.vdetail_collapse)).performClick()
+        ui.onNodeWithText(app.getString(R.string.vdetail_collapse)).performScrollTo().performClick()
         ui.onNodeWithText("C6").assertDoesNotExist()
-        ui.onNode(moreTags).performClick()
+        ui.onNode(moreTags).performScrollTo().performClick()
         ui.onNodeWithText("T7").performScrollTo().performClick()
         ui.onNodeWithText("Nova").performScrollTo().performClick()
         ui.runOnIdle {
@@ -1238,7 +1387,7 @@ class NativeUiTest {
         awaitNode(hasText("Match #1"))
         ui.runOnIdle { check(calls.take(4) == (1..4).toList()) }
         ui.onNodeWithContentDescription(app.getString(R.string.feed_filter)).performClick()
-        awaitNode(hasText(app.getString(R.string.libscope_site_order)))
+        awaitNode(hasText(app.getString(R.string.shelf_default_order)))
         ui.onNodeWithContentDescription(app.getString(R.string.feed_votes)).assertDoesNotExist()
     }
 
@@ -1475,14 +1624,16 @@ class NativeUiTest {
             val sheet = hasText(app.getString(R.string.libscope_filter_videos))
             awaitNode(sheet)
             ui.onNodeWithContentDescription(app.getString(R.string.feed_sort)).performScrollTo().performClick()
-            ui.onNodeWithText(app.getString(label)).performClick()
+            val title = if (label == R.string.libscope_recent_history) app.getString(label)
+                else app.getString(R.string.shelf_loaded_order, app.getString(label))
+            ui.onNodeWithText(title).performClick()
             ui.onNodeWithText(app.getString(R.string.feed_apply)).performScrollTo().performClick()
             ui.waitUntil(5000) { ui.onAllNodes(sheet).fetchSemanticsNodes().isEmpty() }
         }
         awaitNode(hasText("Sample 1"))
         applyOrder(R.string.playlist_title)
         awaitNode(hasText("Sample 2"))
-        applyOrder(R.string.feed_rated)
+        applyOrder(R.string.feed_highest_rated)
         ui.runOnIdle { check(firstPages == 2) }
         ui.onNodeWithText("Sample 2").assertIsDisplayed()
         applyOrder(R.string.libscope_recent_history)
@@ -1678,9 +1829,12 @@ class NativeUiTest {
                 }
             }
         }
-        awaitNode(hasText(retry))
-        ui.onNodeWithText(first.name).assertIsDisplayed()
-        ui.onNodeWithText(retry).performClick()
+        val footer = hasTestTag("shelf-append-error")
+        awaitNode(footer)
+        ui.onNodeWithText(app.getString(R.string.shelf_append_failed)).assertIsDisplayed()
+        val firstBounds = ui.onNodeWithText(first.name).assertIsDisplayed().getUnclippedBoundsInRoot()
+        check(ui.onNode(footer).getUnclippedBoundsInRoot().top >= firstBounds.bottom)
+        ui.onNode(hasText(retry) and hasAnyAncestor(footer)).assertIsDisplayed().performClick()
         awaitNode(hasText(second.name))
         ui.onNodeWithText(first.name).assertIsDisplayed()
         ui.waitUntil(5000) { calls.size == 4 }
@@ -1711,8 +1865,9 @@ class NativeUiTest {
             OfflineReviewTheme {
                 AccountShelf(accountApi(Site.HANIME), Shelf.FOLLOWING, { opened = it }) { item, page, _ ->
                     if (item == null) Page(items = listOf(artist))
-                    else com.hanestl.flule34.account.hanimeArtistPage(item.name, page) { _, _, n, _ ->
-                        if (n == 1) listOf(other, selected) else emptyList()
+                    else com.hanestl.flule34.account.hanimeArtistPage(item, page) { site, query, n, _ ->
+                        check(site == Site.HANIME && query == artist.name && n == 1)
+                        com.hanestl.flule34.network.FeedPage(listOf(other, selected), end = true)
                     }
                 }
             }
@@ -1724,6 +1879,36 @@ class NativeUiTest {
         captureOfflineReview("hanime-artist-detail")
         ui.onNodeWithText(selected.title).performClick()
         ui.runOnIdle { check(opened == selected) }
+    }
+
+    @Test fun hanimeArtistUsesOfficialQueryAndSkipsAnUnrelatedPageBeforeStopping() {
+        val artist = CollectionItem("artist:7", "Nova", "/search?query=Nova+Studio&genre=3&page=9")
+        val other = Video(Site.HANIME, "1", "Not a match", "", author = "Nova Plus")
+        val match = other.copy(id = "2", title = "Official match", author = "Nova Studio")
+        val requests = mutableListOf<Int>()
+        ui.setContent {
+            OfflineReviewTheme {
+                AccountShelf(accountApi(Site.HANIME), Shelf.FOLLOWING, { error("Unexpected navigation") }) { item, page, _ ->
+                    if (item == null) Page(items = listOf(artist), end = true)
+                    else com.hanestl.flule34.account.hanimeArtistPage(item, page) { site, query, number, filters ->
+                        requests.add(number)
+                        check(site == Site.HANIME && query == "Nova Studio" && filters == mapOf("genre" to "3"))
+                        com.hanestl.flule34.network.FeedPage(if (number == 1) listOf(other) else listOf(match),
+                            end = number == 2)
+                    }
+                }
+            }
+        }
+        awaitNode(hasText(artist.name))
+        ui.onNodeWithText(artist.name).performClick()
+        awaitNode(hasText(match.title))
+        ui.onNodeWithText(match.title).assertIsDisplayed()
+        ui.onNodeWithText(other.title).assertDoesNotExist()
+        ui.onNodeWithText(app.getString(R.string.libscope_empty_subscription)).assertDoesNotExist()
+        ui.onNodeWithContentDescription(app.getString(R.string.feed_filter)).performClick()
+        val language = app.resources.configuration.locales[0].language
+        awaitNode(hasText(com.hanestl.flule34.feed.HanimeOptions.sort.first().label(language)))
+        ui.runOnIdle { check(requests == listOf(1, 2)) { requests.toString() } }
     }
 
     @Test fun inactiveShelfLeavesBackToParentAndKeepsItsChild() {
@@ -1824,7 +2009,7 @@ class NativeUiTest {
         awaitNode(hasText("Zeta"))
         ui.onNode(hasSetTextAction()).performTextReplacement("a")
         ui.onNodeWithContentDescription(app.getString(R.string.feed_sort)).performClick()
-        ui.onNodeWithText(app.getString(R.string.libscope_name)).performClick()
+        ui.onNodeWithText(app.getString(R.string.subs_local_name)).performClick()
         ui.onNodeWithText("Stone").assertDoesNotExist()
         val amber = ui.onNodeWithText("Amber")
         val before = amber.getUnclippedBoundsInRoot()
@@ -1835,11 +2020,17 @@ class NativeUiTest {
         amber.assertIsDisplayed()
         ui.onNodeWithTag("shelf-loading").assertDoesNotExist()
         refresh.complete(Unit)
-        ui.waitForIdle()
-        ui.onNode(failure).assertDoesNotExist()
-        ui.onNode(hasSetTextAction()).assertTextContains("a")
+        awaitNode(failure)
+        val status = ui.onNode(failure).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val search = ui.onNode(hasSetTextAction()).assertTextContains("a").getUnclippedBoundsInRoot()
+        check(status.bottom <= search.top)
+        ui.onNodeWithTag("shelf-append-error").assertDoesNotExist()
+        ui.onNodeWithText(app.getString(R.string.account_retry)).assertIsDisplayed()
         ui.onNodeWithText("Stone").assertDoesNotExist()
-        check(amber.assertIsDisplayed().getUnclippedBoundsInRoot() == before)
+        val after = amber.assertIsDisplayed().getUnclippedBoundsInRoot()
+        val next = ui.onNodeWithText("Zeta").assertIsDisplayed().getUnclippedBoundsInRoot()
+        check(after.left == before.left && after.right == before.right)
+        check(next.top - after.top == zeta.top - before.top && next.left == zeta.left)
         ui.runOnIdle { check(calls == listOf(1, 1, 1)) }
     }
 
@@ -1868,9 +2059,9 @@ class NativeUiTest {
         ui.onNodeWithText("Zulu").assertDoesNotExist()
         ui.onNode(hasSetTextAction()).performTextReplacement("  ")
         ui.onNodeWithContentDescription(app.getString(R.string.feed_sort)).performClick()
-        ui.onNodeWithText(app.getString(R.string.libscope_site_order)).assertIsDisplayed()
-        ui.onNodeWithText(app.getString(R.string.subscription_updated)).assertDoesNotExist()
-        ui.onNodeWithText(app.getString(R.string.libscope_name)).performClick()
+        ui.onNodeWithText(app.getString(R.string.shelf_default_order)).assertIsDisplayed()
+        ui.onNodeWithText(app.getString(R.string.subs_local_updated)).assertDoesNotExist()
+        ui.onNodeWithText(app.getString(R.string.subs_local_name)).performClick()
         ui.onNode(hasSetTextAction()).assertIsNotFocused()
         before("Amber", "Zulu")
         captureOfflineReview("hanime-artists")
@@ -1934,7 +2125,7 @@ class NativeUiTest {
         awaitNode(hasText("Offline 99"))
         ui.onNode(hasSetTextAction()).performTextReplacement("Off")
         ui.onNodeWithContentDescription(app.getString(R.string.feed_sort)).performClick()
-        ui.onNodeWithText(app.getString(R.string.subscription_name)).performClick()
+        ui.onNodeWithText(app.getString(R.string.subs_local_name)).performClick()
         awaitNode(hasText("Offline 40"))
         ui.waitUntil(5000) { calls.size >= 2 }
         ui.onNode(hasSetTextAction()).assertIsNotFocused()
@@ -2309,14 +2500,14 @@ class NativeUiTest {
             ui.onNodeWithText(app.getString(label)).performClick()
         }
         fun top(item: CollectionItem) = ui.onNodeWithText(item.name).fetchSemanticsNode().boundsInRoot.top
-        sort(R.string.subscription_name)
+        sort(R.string.subs_local_name)
         ui.waitForIdle()
         check(top(second) < top(first) && calls.isEmpty())
-        sort(R.string.subscription_updated)
+        sort(R.string.subs_local_updated)
         ui.waitForIdle()
         check(top(first) < top(second))
         sort(R.string.subscription_added)
-        sort(R.string.subscription_updated)
+        sort(R.string.subs_local_updated)
         ui.runOnIdle { check(calls.sorted() == listOf("1", "2")) }
     }
 
@@ -2348,7 +2539,7 @@ class NativeUiTest {
         awaitNode(hasText("Older"))
         check(!newestFirst())
         ui.onNodeWithContentDescription(app.getString(R.string.feed_sort)).performClick()
-        ui.onNodeWithText(app.getString(R.string.subscription_updated)).performClick()
+        ui.onNodeWithText(app.getString(R.string.subs_local_updated)).performClick()
         ui.waitUntil(10_000) { newestFirst() }
         newer.performClick()
         ui.onNodeWithText("Offline detail").assertIsDisplayed()
@@ -2385,7 +2576,7 @@ class NativeUiTest {
         val partial = hasText(app.getString(R.string.subscription_partial))
         awaitNode(hasText("Source 1"))
         ui.onNodeWithContentDescription(app.getString(R.string.feed_sort)).performClick()
-        ui.onNodeWithText(app.getString(R.string.subscription_updated)).performClick()
+        ui.onNodeWithText(app.getString(R.string.subs_local_updated)).performClick()
         awaitNode(progress(0))
         firstBatch.complete(Unit)
         awaitNode(progress(4))
@@ -2451,7 +2642,7 @@ class NativeUiTest {
             fun top(item: CollectionItem) = ui.onNodeWithText(item.name).fetchSemanticsNode().boundsInRoot.top
             check(top(older) < top(newer))
             ui.onNodeWithContentDescription(app.getString(R.string.feed_sort)).performClick()
-            ui.onNodeWithText(app.getString(R.string.subscription_updated)).performClick()
+            ui.onNodeWithText(app.getString(R.string.subs_local_updated)).performClick()
             ui.waitUntil(10_000) { top(newer) < top(older) }
             ui.runOnIdle { check(requests == 0) }
             if (phase == "restore") report("Cache restore: writer=$writer reader=$process requests=$requests")
@@ -2478,6 +2669,55 @@ class NativeUiTest {
         ui.runOnIdle { check(calls == (1..8).toList()) { calls.toString() } }
     }
 
+    private fun unsubscribe(name: String) = hasContentDescription(app.getString(R.string.account_unfollow) + "，" + name)
+
+    @Test fun hanimeUnsubscribeCancelsKeepsFailedRowsAndOnlyRemovesTheConfirmedArtist() {
+        val first = CollectionItem("artist:1", "Nova 100%", "")
+        val second = CollectionItem("artist:2", "Nova Plus", "")
+        val requests = mutableListOf<CollectionItem>()
+        ui.setContent {
+            OfflineReviewTheme {
+                AccountShelf(accountApi(Site.HANIME), Shelf.FOLLOWING, { error("Unexpected video") },
+                    unfollow = { item ->
+                        requests.add(item)
+                        if (requests.size == 1) throw java.io.IOException("Offline")
+                    }) { item, page, _ ->
+                    check(item == null && page == 1)
+                    Page(items = listOf(first, second), end = true)
+                }
+            }
+        }
+        fun prompt(item: CollectionItem) {
+            val bell = unsubscribe(item.name) and isEnabled()
+            awaitNode(bell)
+            ui.onNodeWithText(app.getString(R.string.account_unfollow)).assertDoesNotExist()
+            ui.onNode(bell).assertIsDisplayed().assertHasClickAction().performClick()
+            val message = app.getString(R.string.libscope_rule_unsubscribe_prompt, item.name)
+            awaitNode(hasText(message) and hasAnyAncestor(isDialog()))
+            ui.onNodeWithText(message).assertIsDisplayed()
+        }
+        fun dismiss(action: Int) {
+            ui.onNode(hasText(app.getString(action)) and hasAnyAncestor(isDialog())).performClick()
+            ui.waitUntil(5000) { ui.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+        }
+        prompt(first)
+        dismiss(R.string.feed_cancel)
+        ui.runOnIdle { check(requests.isEmpty()) }
+        prompt(second)
+        dismiss(R.string.libscope_rule_confirm)
+        awaitNode(hasText(app.getString(R.string.account_failure)))
+        ui.onNodeWithText(first.name).assertIsDisplayed()
+        ui.onNodeWithText(second.name).assertIsDisplayed()
+        ui.runOnIdle { check(requests == listOf(second)) }
+        prompt(second)
+        dismiss(R.string.libscope_rule_confirm)
+        ui.waitUntil(5000) { ui.onAllNodesWithText(second.name).fetchSemanticsNodes().isEmpty() }
+        awaitNode(unsubscribe(first.name) and isEnabled())
+        ui.onNodeWithText(first.name).assertIsDisplayed()
+        ui.onNode(unsubscribe(second.name)).assertDoesNotExist()
+        ui.runOnIdle { check(requests == listOf(second, second)) }
+    }
+
     @Test fun ruleUnsubscribeNamesTheSelectionAndRequiresExplicitConfirmation() {
         val selection = androidx.compose.runtime.mutableStateOf<CollectionItem?>(null)
         val entries = listOf(CollectionItem("one", "Sample 100%", "/members/1/"),
@@ -2496,8 +2736,9 @@ class NativeUiTest {
         }
         fun prompt(index: Int) {
             val card = hasText(entries[index].name) and hasClickAction()
-            ui.onNode(hasContentDescription(app.getString(R.string.libscope_more_actions)) and hasAnyAncestor(card)).performClick()
-            ui.onNode(hasText(app.getString(R.string.account_unfollow)) and hasAnyAncestor(isPopup())).performClick()
+            ui.onNodeWithText(app.getString(R.string.account_unfollow)).assertDoesNotExist()
+            ui.onNode(unsubscribe(entries[index].name) and hasAnyAncestor(card))
+                .assertIsDisplayed().assertHasClickAction().performClick()
             val prompt = app.getString(R.string.libscope_rule_unsubscribe_prompt, entries[index].name)
             awaitNode(hasText(prompt) and hasAnyAncestor(isDialog()))
             ui.waitUntil(5000) { ui.onAllNodes(isPopup()).fetchSemanticsNodes().isEmpty() }
@@ -2534,18 +2775,15 @@ class NativeUiTest {
         check(bounds("More").top >= bounds("Beta").bottom)
         ui.onNodeWithText(app.getString(R.string.translate_user)).assertIsDisplayed()
         ui.onNodeWithText(app.getString(R.string.feed_channel)).assertIsDisplayed()
-        val more = ui.onNodeWithContentDescription(app.getString(R.string.libscope_more_actions))
-        val action = hasText(app.getString(R.string.account_unfollow)) and hasAnyAncestor(isPopup())
+        val bell = ui.onNode(unsubscribe("Alpha")).assertIsDisplayed().assertHasClickAction()
+        ui.onNode(unsubscribe("Beta")).assertDoesNotExist()
+        ui.onNodeWithContentDescription(app.getString(R.string.libscope_more_actions)).assertDoesNotExist()
+        ui.onNodeWithText(app.getString(R.string.account_unfollow)).assertDoesNotExist()
         captureOfflineReview("rule-subscriptions-double")
         ui.onNodeWithText("Beta").performClick()
-        more.performClick()
-        ui.onNode(action).assertIsDisplayed()
         ui.runOnIdle { check(opened == entries[1] && removed == null) }
-        pressPopupBack()
-        ui.waitUntil(5000) { ui.onAllNodes(isPopup()).fetchSemanticsNodes().isEmpty() }
-        ui.runOnIdle { check(removed == null) }
-        more.performClick()
-        ui.onNode(action).performClick()
+        bell.performClick()
+        ui.onNode(isPopup()).assertDoesNotExist()
         ui.runOnIdle {
             check(opened == entries[1] && removed == entries[0])
             columns.intValue = 1
@@ -2641,7 +2879,7 @@ class NativeUiTest {
             val title = hasText(app.getString(R.string.hub_logout_title, site.fullName))
             awaitNode(title)
             ui.onNode(title).assertIsDisplayed()
-            ui.onNodeWithText(app.getString(R.string.hub_logout_hint, site.fullName)).assertIsDisplayed()
+            ui.onNodeWithText(app.getString(R.string.local_logout_hint, site.fullName)).assertIsDisplayed()
             ui.onNodeWithText(app.getString(R.string.hub_logout_action)).assertHasClickAction()
             ui.onNodeWithText(app.getString(android.R.string.cancel)).performClick()
             ui.runOnIdle { check(selected.value == null) }
@@ -2727,7 +2965,7 @@ class NativeUiTest {
     }
 
     @Test fun accountSummariesRetainKnownNamesAndResetOnlyTheChangedSite() {
-        check(app.packageName in setOf("com.hanestl.flule34.nativedebug", "com.hanestl.flule34.regression.nativedebug"))
+        checkIsolatedPackage()
         val reads = mutableListOf<Site>()
         val destinations = mutableListOf<String>()
         val owner = androidx.compose.runtime.mutableStateOf("42")
@@ -3586,28 +3824,41 @@ class NativeUiTest {
     @Test fun cardAccountRowsRetryReadsWithoutChangingMembership() {
         val site = androidx.compose.runtime.mutableStateOf(Site.R34)
         var reads = 0
+        var writes = 0
         ui.setContent {
             OfflineReviewTheme {
                 VideoActions(Video(site.value, "offline", "Offline sample", ""), {}, signedIn = true,
                     loadDetail = { _, item -> Detail(item, emptyList()) },
+                    cached = { _, _ -> com.hanestl.flule34.account.R34Buttons() },
                     fetch = {
                         if (++reads % 2 == 1) error("Offline")
                         com.hanestl.flule34.account.Actions(favorite = true, liked = true)
-                    }, favorite = { _, _ -> error("Unexpected save") }) { error("Unexpected dismissal") }
+                    }, favorite = { _, _ -> writes++ }) { error("Unexpected dismissal") }
             }
         }
-        for (target in listOf(Site.R34, Site.HANIME)) {
+        for ((index, target) in listOf(Site.R34, Site.HANIME).withIndex()) {
             ui.runOnIdle { site.value = target }
+            val manage = if (target == Site.R34) R.string.card_manage_favorite else R.string.card_manage_saved
+            val button = ui.onNodeWithText(app.getString(manage)).performScrollTo().assertIsDisplayed()
+            ui.runOnIdle { check(reads == 2 * index) }
+            button.performClick()
             val retry = hasText(app.getString(R.string.account_retry))
             awaitNode(retry)
-            ui.onNodeWithTag("menu-device").assertIsDisplayed()
+            ui.onNodeWithTag("menu-device").performScrollTo().assertIsDisplayed()
+            ui.runOnIdle { check(reads == 2 * index + 1) }
             ui.onNode(retry).performScrollTo().performClick()
+            val cancel = hasText(app.getString(R.string.feed_cancel)) and hasAnyAncestor(isDialog())
+            awaitNode(cancel)
             val action = if (target == Site.R34) R.string.card_unfavorite else R.string.card_unsave
+            ui.onNodeWithTag("card-confirm-action").assertTextContains(app.getString(action)).assertIsEnabled()
+            ui.runOnIdle { check(writes == 0) }
+            ui.onNode(cancel).performClick()
+            ui.waitUntil(5000) { ui.onAllNodes(cancel).fetchSemanticsNodes().isEmpty() }
             awaitNode(hasText(app.getString(action)))
             ui.onNodeWithText(app.getString(action)).assertHasClickAction()
             if (target == Site.HANIME) ui.onNodeWithText(app.getString(R.string.card_unlike)).assertHasClickAction()
         }
-        ui.runOnIdle { check(reads == 4) }
+        ui.runOnIdle { check(reads == 4 && writes == 0) }
     }
 
     @Test fun videoShareChooserContainsOnlyPublicTextAndTitle() {
@@ -3638,7 +3889,7 @@ class NativeUiTest {
         check(app.packageName.endsWith(".nativedebug"))
         val sample = Video(site, "offline-${UUID.randomUUID()}", "Offline sample", "")
         val visible = androidx.compose.runtime.mutableStateOf(true)
-        ui.setContent {
+        setLoginContent {
             MaterialTheme {
                 if (visible.value) VideoActions(sample, { error("Unexpected navigation") },
                     loadDetail = { _, item -> Detail(item, emptyList()) }, signedIn = false) { visible.value = false }
@@ -3654,7 +3905,6 @@ class NativeUiTest {
         val absent = if (site == Site.HANIME) R.string.account_lists else R.string.account_saved
         ui.onNodeWithText(app.getString(absent)).assertDoesNotExist()
         val sheet = hasTestTag("signin-${site.name}")
-        val other = Site.entries.single { it != site }
         val shelf = com.hanestl.flule34.storage.LocalShelf.LATER
         try {
             ui.onNodeWithText(app.getString(R.string.device_favorite)).performClick()
@@ -3681,10 +3931,7 @@ class NativeUiTest {
         val action = hasText(app.getString(R.string.account_login))
         awaitNode(action)
         ui.onNode(action).performScrollTo().performClick()
-        awaitNode(sheet)
-        ui.onNode(sheet).assertIsDisplayed()
-        ui.onAllNodes(hasSetTextAction() and hasAnyAncestor(sheet)).assertCountEquals(2)
-        ui.onNodeWithTag("signin-${other.name}").assertDoesNotExist()
+        assertLoginSurface(site)
         ui.onNodeWithText(app.getString(R.string.haru_share)).assertDoesNotExist()
         pressDialogBack(sheet)
         ui.waitUntil(5000) { !visible.value }
@@ -3872,7 +4119,7 @@ class NativeUiTest {
         val site = androidx.compose.runtime.mutableStateOf(Site.R34)
         val owner = androidx.compose.runtime.mutableStateOf<String?>(null)
         lateinit var current: FeedState
-        ui.setContent {
+        setLoginContent {
             OfflineReviewTheme {
                 val target = site.value
                 val owners = Site.entries.associateWith { if (it == target) owner.value else null }
@@ -3901,12 +4148,12 @@ class NativeUiTest {
             val guest = ui.runOnIdle { current }
             captureOfflineReview("home-following-${target.name.lowercase()}")
             ui.onNodeWithText(app.getString(R.string.account_login)).performClick()
-            awaitNode(hasTestTag("signin-${target.name}"))
-            ui.onAllNodes(hasSetTextAction()).assertCountEquals(2)
+            assertLoginSurface(target)
+            ui.onAllNodes(hasSetTextAction()).assertCountEquals(if (target == Site.R34) 2 else 0)
             ui.runOnIdle { owner.value = target.searchOwner("42") }
             ui.onNodeWithText("Offline subscriptions").assertIsDisplayed()
             following.assertIsSelected()
-            ui.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+            assertLoginClosed()
             val account = ui.runOnIdle {
                 check(current !== guest && current.channelScroll === guest.channelScroll)
                 current.input = "Private draft"
@@ -3921,7 +4168,7 @@ class NativeUiTest {
             }
             following.assertIsSelected()
             ui.onNodeWithText(app.getString(R.string.account_login)).assertIsDisplayed()
-            ui.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+            assertLoginClosed()
         }
     }
 
@@ -3996,7 +4243,7 @@ class NativeUiTest {
             check(color == expected) { "$name card: ${color.toUInt().toString(16)}" }
             val args = InstrumentationRegistry.getArguments()
             if (args.getString("haruCaptureOffline") == "true") {
-                check(app.packageName in setOf("com.hanestl.flule34.nativedebug", "com.hanestl.flule34.regression.nativedebug"))
+                checkIsolatedPackage()
                 saveOfflineImage(name, image)
             }
         }
@@ -5350,7 +5597,7 @@ class NativeUiTest {
         }
         for ((tag, localized) in resources) {
             ui.runOnIdle { current.value = localized; site.value = Site.HANIME; login.value = true }
-            val hint = localized.getString(R.string.signin_web_hint)
+            val hint = localized.getString(R.string.websignin_hint)
             val title = localized.getString(R.string.signin_web_title)
             val header = ui.onNodeWithTag("compact-web-login").assertWidthIsEqualTo(320.dp).getUnclippedBoundsInRoot()
             assertFullLabel(title, tag)
@@ -5398,21 +5645,24 @@ class NativeUiTest {
         ui.onNodeWithText(Site.HANIME.label).assertIsDisplayed()
     }
 
-    @Test fun webReturnKeepsOnlyTheCurrentHanimeDraftAndMasksIt() {
-        val site = androidx.compose.runtime.mutableStateOf(Site.HANIME)
+    @Test fun verificationReturnClearsRulePasswordAndDisposalClearsTheDraft() {
+        val errorId = mutableIntStateOf(0)
         val inWeb = androidx.compose.runtime.mutableStateOf(false)
         val shown = androidx.compose.runtime.mutableStateOf(true)
+        val generation = mutableIntStateOf(0)
         lateinit var draft: com.hanestl.flule34.account.LoginDraft
         ui.setContent {
             OfflineReviewTheme {
                 if (shown.value) {
-                    val current = com.hanestl.flule34.account.rememberLoginDraft(site.value)
+                    val current = androidx.compose.runtime.key(generation.intValue) {
+                        com.hanestl.flule34.account.rememberLoginDraft(Site.R34)
+                    }
                     draft = current
                     if (inWeb.value) {
                         androidx.compose.material3.TextButton(onClick = { inWeb.value = false }) { Text("Return to form") }
                     } else {
-                        com.hanestl.flule34.account.LoginForm(site.value, false, 0,
-                            clearError = {}, onWeb = { inWeb.value = true }, draft = current,
+                        com.hanestl.flule34.account.LoginForm(Site.R34, false, errorId.intValue,
+                            clearError = { errorId.intValue = 0 }, onWeb = { inWeb.value = true }, draft = current,
                             openWebsite = { error("Unexpected link") },
                         ) { _, _, _ -> error("Unexpected submission") }
                     }
@@ -5425,14 +5675,15 @@ class NativeUiTest {
         password.performTextInput("fixture")
         val show = ui.onNodeWithContentDescription(app.getString(R.string.signin_form_show))
         show.performScrollTo().performClick()
-        ui.onNodeWithText(app.getString(R.string.signin_form_web)).performScrollTo().performClick()
+        ui.runOnIdle { errorId.intValue = R.string.account_verify }
+        ui.onNodeWithText(app.getString(R.string.account_verify)).performScrollTo().performClick()
         password.assertDoesNotExist()
         ui.onNodeWithText("Return to form").performClick()
         show.assertExists()
         email.assertTextContains("offline@example.invalid")
         val previous = ui.runOnIdle {
-            check(draft.password == "fixture")
-            site.value = Site.R34
+            check(draft.password.isEmpty() && errorId.intValue == 0)
+            generation.intValue++
             draft
         }
         ui.runOnIdle {
@@ -5444,8 +5695,7 @@ class NativeUiTest {
         ui.runOnIdle { check(draft.password.isEmpty() && draft.email.isEmpty()) }
     }
 
-    @Test fun loginPauseMasksBothSiteDraftsWithoutSubmitting() {
-        val site = androidx.compose.runtime.mutableStateOf(Site.R34)
+    @Test fun loginPauseMasksRuleDraftWithoutSubmitting() {
         val owner = object : androidx.lifecycle.LifecycleOwner {
             override val lifecycle = androidx.lifecycle.LifecycleRegistry(this)
         }
@@ -5453,7 +5703,7 @@ class NativeUiTest {
         ui.setContent {
             OfflineReviewTheme {
                 CompositionLocalProvider(androidx.lifecycle.compose.LocalLifecycleOwner provides owner) {
-                    com.hanestl.flule34.account.LoginForm(site.value, false, 0, {},
+                    com.hanestl.flule34.account.LoginForm(Site.R34, false, 0, {},
                         onWeb = { error("Unexpected web login") },
                         openWebsite = { error("Unexpected link") },
                     ) { _, _, _ -> error("Unexpected submission") }
@@ -5463,31 +5713,27 @@ class NativeUiTest {
         val show = ui.onNodeWithContentDescription(app.getString(R.string.signin_form_show))
         val hide = ui.onNodeWithContentDescription(app.getString(R.string.signin_form_hide))
         val password = ui.onNodeWithTag("signin-password")
-        for (target in Site.entries) {
-            ui.runOnIdle { site.value = target }
-            password.performTextReplacement("fixture")
-            show.performClick()
-            hide.assertIsDisplayed()
-            password.assertTextContains("fixture")
-            ui.runOnIdle {
-                owner.lifecycle.currentState = androidx.lifecycle.Lifecycle.State.CREATED
-                owner.lifecycle.currentState = androidx.lifecycle.Lifecycle.State.RESUMED
-            }
-            hide.assertDoesNotExist()
-            show.assertIsDisplayed().performClick()
-            password.assertTextContains("fixture")
-            hide.performClick()
+        password.performTextReplacement("fixture")
+        show.performClick()
+        hide.assertIsDisplayed()
+        password.assertTextContains("fixture")
+        ui.runOnIdle {
+            owner.lifecycle.currentState = androidx.lifecycle.Lifecycle.State.CREATED
+            owner.lifecycle.currentState = androidx.lifecycle.Lifecycle.State.RESUMED
         }
+        hide.assertDoesNotExist()
+        show.assertIsDisplayed().performClick()
+        password.assertTextContains("fixture")
+        hide.performClick()
         ui.runOnIdle { owner.lifecycle.currentState = androidx.lifecycle.Lifecycle.State.DESTROYED }
     }
 
-    @Test fun loginExternalLinksMaskTheFieldAndClearStaleFeedbackForBothSites() {
-        val site = androidx.compose.runtime.mutableStateOf(Site.R34)
+    @Test fun ruleLoginExternalLinksMaskTheFieldAndClearStaleFeedback() {
         val errorId = mutableIntStateOf(0)
         val destinations = mutableListOf<String>()
         ui.setContent {
             OfflineReviewTheme {
-                com.hanestl.flule34.account.LoginForm(site.value, false, errorId.intValue,
+                com.hanestl.flule34.account.LoginForm(Site.R34, false, errorId.intValue,
                     clearError = { errorId.intValue = 0 }, onWeb = { error("Unexpected web login") },
                     openWebsite = { destinations.add(it); errorId.intValue = R.string.signin_form_open_failed },
                 ) { _, _, _ -> error("An empty form must never submit") }
@@ -5496,28 +5742,22 @@ class NativeUiTest {
         val show = app.getString(R.string.signin_form_show)
         val hide = app.getString(R.string.signin_form_hide)
         val failed = app.getString(R.string.signin_form_open_failed)
-        for (target in Site.entries) {
-            ui.runOnIdle { site.value = target; errorId.intValue = 0 }
-            val links = if (target == Site.R34) listOf(R.string.signin_form_register, R.string.signin_form_forgot)
-                else listOf(R.string.signin_form_register)
-            for (label in links) {
-                ui.onNodeWithContentDescription(show).performScrollTo().performClick()
-                ui.onNodeWithContentDescription(hide).assertExists()
-                ui.onNodeWithText(app.getString(label)).performScrollTo().performClick()
-                ui.onNodeWithContentDescription(show).assertExists()
-                ui.onNodeWithContentDescription(hide).assertDoesNotExist()
-                ui.onNodeWithText(failed).assertIsDisplayed()
-                ui.onNodeWithTag("signin-submit").performScrollTo().performClick()
-                ui.onNodeWithText(failed).assertDoesNotExist()
-                ui.onNodeWithTag("signin-email").assertIsFocused()
-                ui.onNodeWithText(app.getString(R.string.signin_form_need_email), useUnmergedTree = true).assertIsDisplayed()
-            }
+        for (label in listOf(R.string.signin_form_register, R.string.signin_form_forgot)) {
+            ui.onNodeWithContentDescription(show).performScrollTo().performClick()
+            ui.onNodeWithContentDescription(hide).assertExists()
+            ui.onNodeWithText(app.getString(label)).performScrollTo().performClick()
+            ui.onNodeWithContentDescription(show).assertExists()
+            ui.onNodeWithContentDescription(hide).assertDoesNotExist()
+            ui.onNodeWithText(failed).assertIsDisplayed()
+            ui.onNodeWithTag("signin-submit").performScrollTo().performClick()
+            ui.onNodeWithText(failed).assertDoesNotExist()
+            ui.onNodeWithTag("signin-email").assertIsFocused()
+            ui.onNodeWithText(app.getString(R.string.signin_form_need_email), useUnmergedTree = true).assertIsDisplayed()
         }
-        ui.runOnIdle { check(destinations == listOf("/signup/", "/reset-password/", "/register")) }
+        ui.runOnIdle { check(destinations == listOf("/signup/", "/reset-password/")) }
     }
 
-    @Test fun loginRetryHidesStaleVerificationAndDisablesActionsForBothSites() {
-        val site = androidx.compose.runtime.mutableStateOf(Site.R34)
+    @Test fun ruleLoginRetryHidesStaleVerificationAndDisablesActions() {
         val busy = androidx.compose.runtime.mutableStateOf(false)
         val errorId = mutableIntStateOf(R.string.account_verify)
         var webRequests = 0
@@ -5525,7 +5765,7 @@ class NativeUiTest {
         ui.setContent {
             OfflineReviewTheme {
                 Column(Modifier.fillMaxSize()) {
-                    com.hanestl.flule34.account.LoginForm(site.value, busy.value, errorId.intValue,
+                    com.hanestl.flule34.account.LoginForm(Site.R34, busy.value, errorId.intValue,
                         clearError = { errorId.intValue = 0 }, onWeb = { webRequests++ },
                         openWebsite = { destinations.add(it) },
                     ) { _, _, _ -> error("Unexpected login request") }
@@ -5535,38 +5775,32 @@ class NativeUiTest {
         val verify = hasText(app.getString(R.string.signin_form_verify))
         val register = hasText(app.getString(R.string.signin_form_register))
         val forgot = hasText(app.getString(R.string.signin_form_forgot))
-        val web = hasText(app.getString(R.string.signin_form_web))
         val challenge = hasText(app.getString(R.string.account_verify)) and hasClickAction()
-        for (target in Site.entries) {
-            ui.runOnIdle { site.value = target; errorId.intValue = R.string.account_verify; busy.value = false }
-            ui.onNode(verify).assertIsDisplayed()
-            ui.onNode(if (target == Site.HANIME) web else challenge).performClick()
-            ui.runOnIdle { check(errorId.intValue == 0); errorId.intValue = R.string.account_verify; busy.value = true }
-            ui.onNode(verify).assertDoesNotExist()
-            ui.onNode(challenge).assertDoesNotExist()
-            ui.onNodeWithTag("signin-submit").assertIsNotEnabled()
-            val progress = ui.onNodeWithContentDescription(app.getString(R.string.signin_form_busy))
-            progress.assertIsDisplayed()
-            ui.onNodeWithTag("signin-email").assertIsNotEnabled()
-            ui.onNodeWithTag("signin-password").assertIsNotEnabled()
-            ui.onNode(register).assertIsNotEnabled()
-            ui.onNode(if (target == Site.HANIME) web else forgot).assertIsNotEnabled()
-            ui.runOnIdle { busy.value = false; errorId.intValue = 0 }
-            progress.assertDoesNotExist()
-            ui.onNodeWithTag("signin-submit").assertIsEnabled()
-            ui.onNode(register).performClick()
-            if (target == Site.R34) ui.onNode(forgot).performClick()
-            else ui.onNode(forgot).assertDoesNotExist()
-        }
+        ui.onNode(verify).assertIsDisplayed()
+        ui.onNode(challenge).performClick()
+        ui.runOnIdle { check(errorId.intValue == 0); errorId.intValue = R.string.account_verify; busy.value = true }
+        ui.onNode(verify).assertDoesNotExist()
+        ui.onNode(challenge).assertDoesNotExist()
+        ui.onNodeWithTag("signin-submit").assertIsNotEnabled()
+        val progress = ui.onNodeWithContentDescription(app.getString(R.string.signin_form_busy))
+        progress.assertIsDisplayed()
+        ui.onNodeWithTag("signin-email").assertIsNotEnabled()
+        ui.onNodeWithTag("signin-password").assertIsNotEnabled()
+        ui.onNode(register).assertIsNotEnabled()
+        ui.onNode(forgot).assertIsNotEnabled()
+        ui.runOnIdle { busy.value = false; errorId.intValue = 0 }
+        progress.assertDoesNotExist()
+        ui.onNodeWithTag("signin-submit").assertIsEnabled()
+        ui.onNode(register).performClick()
+        ui.onNode(forgot).performClick()
         ui.runOnIdle {
-            check(webRequests == 2)
-            check(destinations == listOf("/signup/", "/reset-password/", "/register"))
+            check(webRequests == 1)
+            check(destinations == listOf("/signup/", "/reset-password/"))
         }
     }
 
     @Test fun offlineLoginImeFailureAndButtonRetryKeepFeedbackInView() {
-        check(app.packageName in setOf("com.hanestl.flule34.nativedebug", "com.hanestl.flule34.regression.nativedebug"))
-        val site = androidx.compose.runtime.mutableStateOf(Site.R34)
+        checkIsolatedPackage()
         val busy = androidx.compose.runtime.mutableStateOf(false)
         val errorId = mutableIntStateOf(0)
         val height = mutableIntStateOf(240)
@@ -5575,7 +5809,7 @@ class NativeUiTest {
             OfflineReviewTheme {
                 Column(Modifier.fillMaxSize()) {
                     androidx.compose.foundation.layout.Box(Modifier.height(height.intValue.dp)) {
-                        com.hanestl.flule34.account.LoginForm(site.value, busy.value, errorId.intValue,
+                        com.hanestl.flule34.account.LoginForm(Site.R34, busy.value, errorId.intValue,
                             clearError = { errorId.intValue = 0 },
                             onWeb = { error("Unexpected web login") },
                             openWebsite = { error("Unexpected external link") },
@@ -5592,77 +5826,65 @@ class NativeUiTest {
         val password = ui.onNodeWithTag("signin-password")
         val submit = ui.onNodeWithTag("signin-submit")
         val failure = ui.onNodeWithText(app.getString(R.string.signin_form_failed))
-        for (target in Site.entries) {
-            ui.runOnIdle {
-                site.value = target
-                busy.value = false
-                submissions = 0
-            }
-            fun fullyVisible(node: SemanticsNodeInteraction) {
-                val viewport = ui.onNodeWithTag("signin-${target.name}").getUnclippedBoundsInRoot()
-                val bounds = node.assertIsDisplayed().getUnclippedBoundsInRoot()
-                check(bounds.top >= viewport.top - 1.dp && bounds.bottom <= viewport.bottom + 1.dp)
-            }
-            email.performScrollTo().performClick().performTextInput("offline@example.invalid")
-            email.performImeAction()
-            password.assertIsFocused().performTextInput("fixture")
-            password.performImeAction()
-            fullyVisible(submit.assertIsNotEnabled())
-            ui.runOnIdle {
-                check(submissions == 1)
-                height.intValue = 520
-                busy.value = false
-                errorId.intValue = R.string.signin_form_failed
-            }
-            fullyVisible(failure)
-            ui.runOnIdle { height.intValue = 240 }
-            fullyVisible(failure)
-            fullyVisible(submit.assertIsEnabled())
-            email.performScrollTo().performTextReplacement("retry@example.invalid")
-            failure.assertDoesNotExist()
-            password.assertTextContains("").performScrollTo().performTextInput("fixture")
-            submit.performScrollTo().performClick()
-            fullyVisible(submit.assertIsNotEnabled())
-            ui.runOnIdle { check(submissions == 2) }
+        fun fullyVisible(node: SemanticsNodeInteraction) {
+            val viewport = ui.onNodeWithTag("signin-R34").getUnclippedBoundsInRoot()
+            val bounds = node.assertIsDisplayed().getUnclippedBoundsInRoot()
+            check(bounds.top >= viewport.top - 1.dp && bounds.bottom <= viewport.bottom + 1.dp)
         }
+        email.performScrollTo().performClick().performTextInput("offline@example.invalid")
+        email.performImeAction()
+        password.assertIsFocused().performTextInput("fixture")
+        password.performImeAction()
+        fullyVisible(submit.assertIsNotEnabled())
+        ui.runOnIdle {
+            check(submissions == 1)
+            height.intValue = 520
+            busy.value = false
+            errorId.intValue = R.string.signin_form_failed
+        }
+        fullyVisible(failure)
+        ui.runOnIdle { height.intValue = 240 }
+        fullyVisible(failure)
+        fullyVisible(submit.assertIsEnabled())
+        email.performScrollTo().performTextReplacement("retry@example.invalid")
+        failure.assertDoesNotExist()
+        password.assertTextContains("").performScrollTo().performTextInput("fixture")
+        submit.performScrollTo().performClick()
+        fullyVisible(submit.assertIsNotEnabled())
+        ui.runOnIdle { check(submissions == 2) }
     }
 
-    @Test fun bothLoginFormsKeepEditingFieldVisibleWhenKeyboardShrinksFailedForm() {
-        val site = androidx.compose.runtime.mutableStateOf(Site.R34)
+    @Test fun ruleLoginKeepsEditingFieldVisibleWhenKeyboardShrinksFailedForm() {
         val height = androidx.compose.runtime.mutableStateOf(420.dp)
         ui.setContent {
             OfflineReviewTheme {
-                com.hanestl.flule34.account.LoginForm(site.value, false, R.string.signin_form_failed,
+                com.hanestl.flule34.account.LoginForm(Site.R34, false, R.string.signin_form_failed,
                     clearError = {}, onWeb = { error("Unexpected web login") },
                     modifier = Modifier.height(height.value), openWebsite = { error("Unexpected website") },
                     login = { _, _, _ -> error("Unexpected submission") })
             }
         }
-        for (current in listOf(Site.R34, Site.HANIME)) {
-            ui.runOnIdle { site.value = current; height.value = 420.dp }
-            val email = ui.onNodeWithTag("signin-email")
-            val password = ui.onNodeWithTag("signin-password")
-            email.performScrollTo().performClick().assertIsFocused()
-            ui.runOnIdle { height.value = 112.dp }
-            ui.waitForIdle()
-            email.assertIsFocused().assertIsDisplayed()
-            email.performImeAction()
-            ui.waitForIdle()
-            password.assertIsFocused().assertIsDisplayed()
-            ui.runOnIdle { height.value = 96.dp }
-            ui.waitForIdle()
-            password.assertIsFocused().assertIsDisplayed()
-        }
+        val email = ui.onNodeWithTag("signin-email")
+        val password = ui.onNodeWithTag("signin-password")
+        email.performScrollTo().performClick().assertIsFocused()
+        ui.runOnIdle { height.value = 112.dp }
+        ui.waitForIdle()
+        email.assertIsFocused().assertIsDisplayed()
+        email.performImeAction()
+        ui.waitForIdle()
+        password.assertIsFocused().assertIsDisplayed()
+        ui.runOnIdle { height.value = 96.dp }
+        ui.waitForIdle()
+        password.assertIsFocused().assertIsDisplayed()
     }
 
     @Test fun compactLoginRevealsVerificationAndWebActionWithoutManualScrolling() {
-        val site = androidx.compose.runtime.mutableStateOf(Site.R34)
         val errorId = mutableIntStateOf(0)
         ui.setContent {
             OfflineReviewTheme {
                 Column(Modifier.fillMaxSize()) {
                     androidx.compose.foundation.layout.Box(Modifier.height(240.dp)) {
-                        com.hanestl.flule34.account.LoginForm(site.value, false, errorId.intValue, {},
+                        com.hanestl.flule34.account.LoginForm(Site.R34, false, errorId.intValue, {},
                             onWeb = { error("Unexpected web navigation") },
                             openWebsite = { error("Unexpected external navigation") },
                         ) { _, _, _ -> error("Unexpected login request") }
@@ -5670,28 +5892,23 @@ class NativeUiTest {
                 }
             }
         }
-        for (target in Site.entries) {
-            ui.runOnIdle { site.value = target; errorId.intValue = 0 }
-            ui.onNodeWithTag("signin-email").assertIsDisplayed()
-            ui.runOnIdle { errorId.intValue = R.string.account_verify }
-            val hint = ui.onNodeWithText(app.getString(R.string.signin_form_verify)).assertIsDisplayed()
-            val action = if (target == Site.HANIME) R.string.signin_form_web else R.string.account_verify
-            val button = ui.onNodeWithText(app.getString(action)).assertIsDisplayed()
-            val viewport = ui.onNodeWithTag("signin-${target.name}").getUnclippedBoundsInRoot()
-            check(hint.getUnclippedBoundsInRoot().top >= viewport.top - 1.dp)
-            check(button.getUnclippedBoundsInRoot().bottom <= viewport.bottom + 1.dp)
-            captureOfflineReview("signin-${target.name.lowercase()}-verification")
-        }
+        ui.onNodeWithTag("signin-email").assertIsDisplayed()
+        ui.runOnIdle { errorId.intValue = R.string.account_verify }
+        val hint = ui.onNodeWithText(app.getString(R.string.signin_form_verify)).assertIsDisplayed()
+        val button = ui.onNodeWithText(app.getString(R.string.account_verify)).assertIsDisplayed()
+        val viewport = ui.onNodeWithTag("signin-R34").getUnclippedBoundsInRoot()
+        check(hint.getUnclippedBoundsInRoot().top >= viewport.top - 1.dp)
+        check(button.getUnclippedBoundsInRoot().bottom <= viewport.bottom + 1.dp)
+        captureOfflineReview("signin-r34-verification")
     }
 
-    @Test fun compactLoginFormsValidateEmptyFieldsAndKeepSiteActionsReachable() {
-        val site = androidx.compose.runtime.mutableStateOf(Site.R34)
+    @Test fun compactRuleLoginValidatesEmptyFieldsAndKeepsActionsReachable() {
         val compact = androidx.compose.runtime.mutableStateOf(false)
         ui.setContent {
             OfflineReviewTheme {
                 Column(Modifier.fillMaxSize()) {
                     androidx.compose.foundation.layout.Box(if (compact.value) Modifier.height(240.dp) else Modifier) {
-                        com.hanestl.flule34.account.LoginForm(site.value, false, 0, {},
+                        com.hanestl.flule34.account.LoginForm(Site.R34, false, 0, {},
                             onWeb = { error("Unexpected web navigation") },
                             openWebsite = { error("Unexpected external navigation") },
                         ) { _, _, _ -> error("An empty form must never submit") }
@@ -5699,56 +5916,50 @@ class NativeUiTest {
                 }
             }
         }
-        for (target in Site.entries) {
-            ui.runOnIdle { site.value = target; compact.value = false }
-            val email = ui.onNodeWithTag("signin-email")
-            val password = ui.onNodeWithTag("signin-password")
-            val next = ui.onNodeWithText(app.getString(R.string.account_login))
-            val register = ui.onNodeWithText(app.getString(R.string.signin_form_register))
-            val web = ui.onNodeWithText(app.getString(R.string.signin_form_web))
-            val forgot = ui.onNodeWithText(app.getString(R.string.signin_form_forgot))
-            ui.onNodeWithText(app.getString(R.string.signin_form_need_email)).assertDoesNotExist()
-            ui.onNodeWithContentDescription(app.getString(R.string.signin_form_show)).assertIsDisplayed()
-            if (target == Site.HANIME) { web.assertIsDisplayed(); forgot.assertDoesNotExist() }
-            else { forgot.assertIsDisplayed(); web.assertDoesNotExist() }
-            captureOfflineReview("signin-${target.name.lowercase()}-empty")
-            val show = app.getString(R.string.signin_form_show)
-            val hide = app.getString(R.string.signin_form_hide)
-            ui.onNodeWithContentDescription(show).performTouchInput { longClick() }
-            ui.onNodeWithText(show).assertIsDisplayed()
-            ui.onNodeWithContentDescription(hide).assertDoesNotExist()
-            ui.mainClock.advanceTimeBy(2000)
-            ui.onNodeWithContentDescription(show).performClick()
-            ui.onNodeWithContentDescription(hide).performTouchInput { longClick() }
-            ui.onNodeWithText(hide).assertIsDisplayed()
-            ui.mainClock.advanceTimeBy(2000)
-            ui.onNodeWithContentDescription(hide).performClick()
-            ui.runOnIdle { compact.value = true }
-            fun checkErrorInView(message: Int) {
-                val viewport = ui.onNodeWithTag("signin-${target.name}").getUnclippedBoundsInRoot()
-                val hint = ui.onNodeWithText(app.getString(message), useUnmergedTree = true)
-                    .assertIsDisplayed().getUnclippedBoundsInRoot()
-                check(hint.top >= viewport.top && hint.bottom <= viewport.bottom)
-            }
-            next.performScrollTo().assertIsDisplayed().performClick()
-            email.assertIsFocused()
-            checkErrorInView(R.string.signin_form_need_email)
-            email.performImeAction()
-            password.assertIsFocused()
-            checkErrorInView(R.string.signin_form_need_password)
-            password.performImeAction()
-            email.assertIsFocused()
-            checkErrorInView(R.string.signin_form_need_email)
-            register.performScrollTo().assertIsDisplayed()
-            if (target == Site.HANIME) web.performScrollTo().assertIsDisplayed()
-            else forgot.performScrollTo().assertIsDisplayed()
+        val email = ui.onNodeWithTag("signin-email")
+        val password = ui.onNodeWithTag("signin-password")
+        val next = ui.onNodeWithText(app.getString(R.string.account_login))
+        val register = ui.onNodeWithText(app.getString(R.string.signin_form_register))
+        val forgot = ui.onNodeWithText(app.getString(R.string.signin_form_forgot))
+        ui.onNodeWithText(app.getString(R.string.signin_form_need_email)).assertDoesNotExist()
+        ui.onNodeWithContentDescription(app.getString(R.string.signin_form_show)).assertIsDisplayed()
+        forgot.assertIsDisplayed()
+        captureOfflineReview("signin-r34-empty")
+        val show = app.getString(R.string.signin_form_show)
+        val hide = app.getString(R.string.signin_form_hide)
+        ui.onNodeWithContentDescription(show).performTouchInput { longClick() }
+        ui.onNodeWithText(show).assertIsDisplayed()
+        ui.onNodeWithContentDescription(hide).assertDoesNotExist()
+        ui.mainClock.advanceTimeBy(2000)
+        ui.onNodeWithContentDescription(show).performClick()
+        ui.onNodeWithContentDescription(hide).performTouchInput { longClick() }
+        ui.onNodeWithText(hide).assertIsDisplayed()
+        ui.mainClock.advanceTimeBy(2000)
+        ui.onNodeWithContentDescription(hide).performClick()
+        ui.runOnIdle { compact.value = true }
+        fun checkErrorInView(message: Int) {
+            val viewport = ui.onNodeWithTag("signin-R34").getUnclippedBoundsInRoot()
+            val hint = ui.onNodeWithText(app.getString(message), useUnmergedTree = true)
+                .assertIsDisplayed().getUnclippedBoundsInRoot()
+            check(hint.top >= viewport.top && hint.bottom <= viewport.bottom)
         }
+        next.performScrollTo().assertIsDisplayed().performClick()
+        email.assertIsFocused()
+        checkErrorInView(R.string.signin_form_need_email)
+        email.performImeAction()
+        password.assertIsFocused()
+        checkErrorInView(R.string.signin_form_need_password)
+        password.performImeAction()
+        email.assertIsFocused()
+        checkErrorInView(R.string.signin_form_need_email)
+        register.performScrollTo().assertIsDisplayed()
+        forgot.performScrollTo().assertIsDisplayed()
     }
 
     @Test fun profileSimultaneousTapsKeepOnlyTheFirstLoginSheet() {
         check(app.packageName.endsWith(".nativedebug"))
         val accounts = androidx.compose.runtime.mutableStateOf(emptyMap<String, String>())
-        ui.setContent {
+        setLoginContent {
             OfflineReviewTheme {
                 val nav = rememberNavController()
                 NavHost(nav, "profile", Modifier.fillMaxSize()) {
@@ -5775,26 +5986,25 @@ class NativeUiTest {
             val downloads = tile(R.string.downloads_settings)
             ui.runOnIdle { firstTap(); settings(); downloads(); otherTap(); firstTap() }
             val sheet = hasTestTag("signin-${first.name}")
-            awaitNode(sheet)
-            ui.onNodeWithTag("signin-${other.name}").assertDoesNotExist()
-            ui.onAllNodes(hasSetTextAction()).assertCountEquals(2)
+            assertLoginSurface(first)
+            ui.onAllNodes(hasSetTextAction()).assertCountEquals(if (first == Site.R34) 2 else 0)
             ui.runOnIdle { accounts.value = mapOf("account_${first.name}_id" to "42") }
             ui.waitUntil(5000) { ui.onAllNodes(sheet).fetchSemanticsNodes().isEmpty() }
             // The signed-out card was disposed. Replaying its detached Clickable is not a user tap.
             ui.onNodeWithTag("profile-${first.name}").assertIsDisplayed()
-            ui.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+            assertLoginClosed()
             ui.runOnIdle { accounts.value = emptyMap() }
             ui.onNodeWithTag("profile-${first.name}").assertTextContains(app.getString(R.string.hub_signed_out))
-            ui.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+            assertLoginClosed()
             val openSettings = tile(R.string.hub_appearance)
             val lateLogin = click(first)
             val lateDownload = tile(R.string.downloads_settings)
             ui.runOnIdle { openSettings(); lateLogin(); lateDownload(); openSettings() }
             ui.onNodeWithText("Offline settings").assertIsDisplayed()
-            ui.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+            assertLoginClosed()
             ui.onNodeWithContentDescription(app.getString(R.string.haru_go_back)).performClick()
             ui.onNodeWithTag("profile-${first.name}").assertIsDisplayed()
-            ui.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+            assertLoginClosed()
         }
     }
 
@@ -5802,7 +6012,7 @@ class NativeUiTest {
         check(app.packageName.endsWith(".nativedebug"))
         val values = androidx.compose.runtime.mutableStateOf(emptyMap<String, String>())
         val routes = mutableListOf<String>()
-        ui.setContent {
+        setLoginContent {
             OfflineReviewTheme {
                 ProfileHub(values.value, loadProfile = { null }) { routes.add(it) }
             }
@@ -5812,13 +6022,13 @@ class NativeUiTest {
             val card = ui.onNodeWithTag("profile-${site.name}")
             val sheet = hasTestTag("signin-${site.name}")
             card.performScrollTo().performClick()
-            awaitNode(sheet)
+            assertLoginSurface(site)
             ui.runOnIdle { values.value = mapOf("account_${other.name}_id" to "73") }
             ui.onNode(sheet).assertIsDisplayed()
             ui.onNodeWithTag("signin-${other.name}").assertDoesNotExist()
             ui.runOnIdle { values.value = values.value + ("account_${site.name}_id" to "42") }
             ui.waitUntil(5000) { ui.onAllNodes(sheet).fetchSemanticsNodes().isEmpty() }
-            ui.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+            assertLoginClosed()
             card.assertTextContains(app.getString(R.string.hub_user_id, "42")).performClick()
             ui.onNodeWithTag("profile-${other.name}").assertTextContains(app.getString(R.string.hub_user_id, "73"))
             ui.runOnIdle {
@@ -5831,10 +6041,10 @@ class NativeUiTest {
         }
     }
 
-    @Test fun profileCardsOpenOnlyTheSelectedNativeForm() {
-        check(app.packageName in setOf("com.hanestl.flule34.nativedebug", "com.hanestl.flule34.regression.nativedebug"))
+    @Test fun profileCardsOpenOnlyTheSelectedLoginSurface() {
+        checkIsolatedPackage()
         val dark = androidx.compose.runtime.mutableStateOf(false)
-        ui.setContent {
+        setLoginContent {
             OfflineReviewTheme(dark.value) {
                 Column(Modifier.fillMaxSize()) {
                     androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
@@ -5850,17 +6060,15 @@ class NativeUiTest {
                 val card = hasTestTag("profile-${site.name}")
                 ui.onNode(card).performScrollTo().performClick()
                 val sheet = hasTestTag("signin-${site.name}")
-                awaitNode(sheet)
-                ui.onNode(sheet).assertIsDisplayed()
-                ui.onAllNodes(hasSetTextAction() and hasAnyAncestor(sheet)).assertCountEquals(2)
-                val title = if (site == Site.HANIME) R.string.signin_form_hanime_title else R.string.signin_form_r34_title
-                ui.onNode(hasText(app.getString(title)) and hasAnyAncestor(sheet)).assertIsDisplayed()
-                ui.onNodeWithTag("signin-${Site.entries.first { it != site }.name}").assertDoesNotExist()
+                assertLoginSurface(site)
                 val mode = if (night) "dark" else "light"
-                captureEmptyLoginSheet("signin-${site.name.lowercase()}-sheet-$mode")
-                pressDialogBack(sheet)
+                val name = "signin-${site.name.lowercase()}-sheet-$mode"
+                if (site == Site.R34) captureEmptyLoginSheet(name) else capturePlaylistOverlay(name, sheet)
+                if (site == Site.HANIME && night) {
+                    ui.onNodeWithContentDescription(app.getString(R.string.account_close)).performClick()
+                } else pressDialogBack(sheet)
                 ui.waitUntil(5000) { ui.onAllNodes(sheet).fetchSemanticsNodes().isEmpty() }
-                ui.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+                assertLoginClosed()
                 for (target in Site.entries) ui.onNodeWithTag("profile-${target.name}").assertExists()
                 ui.onNode(card).assertIsDisplayed()
             }
@@ -5900,22 +6108,34 @@ class NativeUiTest {
             OfflineReviewTheme {
                 CompositionLocalProvider(androidx.compose.ui.platform.LocalResources provides current.value) {
                     Column(Modifier.wrapContentWidth().width(320.dp).testTag("compact-login")) {
-                        com.hanestl.flule34.account.LoginForm(site.value, false, 0, {},
-                            onWeb = { error("Unexpected web navigation") },
-                            openWebsite = { error("Unexpected external navigation") },
-                        ) { _, _, _ -> error("Unexpected submission") }
+                        if (site.value == Site.HANIME) {
+                            com.hanestl.flule34.account.OfficialPageHeader(Site.HANIME, true, "example.org",
+                                false, 100, {}, {}, {})
+                        } else {
+                            com.hanestl.flule34.account.LoginForm(Site.R34, false, 0, {},
+                                onWeb = { error("Unexpected web navigation") },
+                                openWebsite = { error("Unexpected external navigation") },
+                            ) { _, _, _ -> error("Unexpected submission") }
+                        }
                     }
                 }
             }
         }
         for ((tag, localized) in resources) {
             val r34 = localized.getString(R.string.signin_form_r34_title)
-            val hanime = localized.getString(R.string.signin_form_hanime_title)
+            val hanime = localized.getString(R.string.signin_web_title)
             for (target in Site.entries) {
                 ui.runOnIdle { current.value = localized; site.value = target }
                 ui.onNodeWithTag("compact-login").assertWidthIsEqualTo(320.dp)
                 assertFullLabel(if (target == Site.R34) r34 else hanime, tag)
                 ui.onNodeWithText(if (target == Site.R34) hanime else r34).assertDoesNotExist()
+                if (target == Site.HANIME) {
+                    ui.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+                    assertFullLabel(localized.getString(R.string.websignin_hint), tag)
+                    assertFullLabel(localized.getString(R.string.account_done), tag)
+                    captureOfflineReview("signin-hanime-compact-$tag")
+                    continue
+                }
                 val form = ui.onNodeWithTag("signin-${target.name}").getUnclippedBoundsInRoot()
                 val email = ui.onNodeWithTag("signin-email").assertIsDisplayed().getUnclippedBoundsInRoot()
                 val password = ui.onNodeWithTag("signin-password").assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -5925,9 +6145,50 @@ class NativeUiTest {
                 check(kotlin.math.abs((password.top - email.bottom - 12.dp).value) < 1f)
                 assertFullLabel(localized.getString(R.string.account_login), tag)
                 assertFullLabel(localized.getString(R.string.signin_form_register), tag)
-                val alternate = if (target == Site.HANIME) R.string.signin_form_web else R.string.signin_form_forgot
-                assertFullLabel(localized.getString(alternate), tag)
+                assertFullLabel(localized.getString(R.string.signin_form_forgot), tag)
                 captureOfflineReview("signin-${target.name.lowercase()}-compact-$tag")
+            }
+        }
+    }
+
+    @Test fun largeLibraryTabsAndArtistBellStayReachableInAllLanguages() {
+        val locales = reviewLocales()
+        val current = androidx.compose.runtime.mutableStateOf(locales.first().second)
+        val site = androidx.compose.runtime.mutableStateOf(Site.HANIME)
+        val title = "Independent Artist Studio"
+        ui.setContent {
+            val density = androidx.compose.ui.platform.LocalDensity.current.density
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalResources provides current.value,
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density, 1.85f)) {
+                MaterialTheme {
+                    androidx.compose.runtime.key(site.value, current.value) {
+                        Column(Modifier.width(320.dp)) {
+                            val item = Detail(Video(site.value, "7", "Sample", ""), emptyList(), artists = listOf(title))
+                            val action = com.hanestl.flule34.account.ArtistSubscription(true, false) { error("write") }
+                            VideoArtists(item, subscription = action, collectionSubscription = { action }) { _, _ -> }
+                            com.hanestl.flule34.account.AccountLibraryContent(site.value, "42") { _, _ -> }
+                        }
+                    }
+                }
+            }
+        }
+        for ((tag, strings) in locales) for (source in Site.entries) {
+            ui.runOnIdle { current.value = strings; site.value = source }
+            assertFullLabel(title, tag)
+            if (source == Site.HANIME) {
+                val bell = "${strings.getString(R.string.account_unfollow)}，$title"
+                ui.onNodeWithContentDescription(bell).assertIsDisplayed().assertHasClickAction()
+                    .assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+            }
+            val tabs = listOf(R.string.libscope_history, R.string.account_lists, R.string.libscope_following) +
+                if (source == Site.HANIME) listOf(R.string.libscope_likes, R.string.account_saved)
+                else listOf(R.string.account_favorites)
+            for (id in tabs) {
+                val label = strings.getString(id)
+                val tab = ui.onNodeWithText(label).assertHasClickAction()
+                if (source == Site.HANIME) tab.performScrollTo()
+                tab.assertIsDisplayed()
+                assertFullLabel(label, tag)
             }
         }
     }
@@ -5941,7 +6202,11 @@ class NativeUiTest {
                     Column(Modifier.wrapContentWidth().width(320.dp).testTag("compact-library")) {
                         com.hanestl.flule34.account.LibraryScopes(emptyMap<String, Any>(), {}, {},
                             shelf = { _, _ -> Text("Offline history") },
-                            account = { Text("offline:${it.name}") }) { _, _ -> Text("Offline library") }
+                            account = { site ->
+                                com.hanestl.flule34.account.AccountLibraryContent(site, "42") { _, active ->
+                                    if (active) Text("offline:${site.name}")
+                                }
+                            }) { _, _ -> Text("Offline library") }
                     }
                 }
             }
@@ -5964,13 +6229,36 @@ class NativeUiTest {
                 }
             }
             ui.onNodeWithText(local).assertIsSelected()
-            for (id in listOf(R.string.libscope_history, R.string.storage_libraries, R.string.local_shelf_later, R.string.libscope_downloads)) {
-                assertFullLabel(localized.getString(id), tag)
+            fun checkTabs(ids: List<Int>) {
+                val host = ui.onNodeWithTag("compact-library").getUnclippedBoundsInRoot()
+                val labels = ids.map { localized.getString(it) }
+                val buttons = labels.map { ui.onNodeWithText(it).assertHasClickAction().getUnclippedBoundsInRoot() }
+                val width = buttons.first().right - buttons.first().left
+                val cell = (host.right - host.left) / ids.size
+                val scroll = width > cell + 1.dp
+                if (scroll) check(36.dp * localized.configuration.fontScale > cell)
+                else check(kotlin.math.abs((cell - width).value) < 1.1f)
+                buttons.forEachIndexed { index, tab ->
+                    check(kotlin.math.abs((tab.right - tab.left - width).value) < 1.1f &&
+                        (index == 0 || kotlin.math.abs((tab.left - buttons[index - 1].right).value) < 1.1f) &&
+                        tab.top == buttons.first().top && tab.bottom == buttons.first().bottom) {
+                        "$tag: expected equal-width adjacent tabs, got $buttons"
+                    }
+                    val button = ui.onNodeWithText(labels[index])
+                    if (scroll) button.performScrollTo()
+                    button.assertIsDisplayed()
+                    assertFullLabel(labels[index], tag)
+                }
             }
+            checkTabs(listOf(R.string.libscope_history, R.string.storage_libraries,
+                R.string.local_shelf_later, R.string.libscope_downloads))
             ui.onNodeWithText(localized.getString(R.string.storage_libraries)).performClick().assertIsSelected()
             for (site in Site.entries) {
                 ui.onNodeWithText(site.label).performClick().assertIsSelected()
                 ui.onNodeWithText("offline:${site.name}").assertIsDisplayed()
+                val common = listOf(R.string.libscope_history, R.string.account_lists, R.string.libscope_following)
+                checkTabs(common + if (site == Site.HANIME) listOf(R.string.libscope_likes, R.string.account_saved)
+                    else listOf(R.string.account_favorites))
             }
             ui.onNodeWithText(local).performClick().assertIsSelected()
             ui.onNodeWithText("Offline library").assertIsDisplayed()
@@ -5999,10 +6287,10 @@ class NativeUiTest {
             val hanime = target == Site.HANIME
             val last = if (hanime) Shelf.LIKES else Shelf.FAVORITES
             val title = if (hanime) R.string.libscope_likes else R.string.account_favorites
-            ui.onNodeWithText(app.getString(title)).performScrollTo().performClick()
+            ui.onNodeWithText(app.getString(title)).assertIsDisplayed().performClick()
             ui.onNodeWithText("Offline ${last.name}").assertIsDisplayed()
             ui.runOnIdle { check(opened == listOf(Shelf.HISTORY, last)) { "Unexpected shelves: $opened" } }
-            ui.onNodeWithText(app.getString(R.string.libscope_history)).performScrollTo().performClick()
+            ui.onNodeWithText(app.getString(R.string.libscope_history)).assertIsDisplayed().performClick()
             ui.onNodeWithText("Offline HISTORY").assertIsDisplayed()
             ui.runOnIdle { check(opened.all { it == Shelf.HISTORY || it == last }) }
         }
@@ -6034,7 +6322,7 @@ class NativeUiTest {
         val tab = ui.onNodeWithText(app.getString(R.string.libscope_following))
         val fresh = ui.onNodeWithText("Fresh directory")
         val saved = ui.onNodeWithText("Saved child")
-        tab.performScrollTo().performClick()
+        tab.assertIsDisplayed().performClick()
         awaitNode(hasText("Fresh directory"))
         fresh.performClick()
         saved.assertIsDisplayed()
@@ -6093,7 +6381,7 @@ class NativeUiTest {
         for ((site, title) in choices) {
             scope(site).performClick().assertIsSelected()
             val tab = ui.onNodeWithText(app.getString(title))
-            tab.performScrollTo().performClick().assertIsSelected()
+            tab.assertIsDisplayed().performClick().assertIsSelected()
             ui.onNodeWithText(app.getString(R.string.libscope_login, site.label)).assertIsDisplayed()
             ui.onNodeWithText(app.getString(R.string.account_login)).assertIsDisplayed()
             val area = ui.onNodeWithTag("library-signed-out-area").getUnclippedBoundsInRoot()
@@ -6137,7 +6425,7 @@ class NativeUiTest {
 
     @Test fun libraryKeepsEachTabWhenClosingLoginAndSwitchingSites() {
         check(app.packageName.endsWith(".nativedebug"))
-        ui.setContent {
+        setLoginContent {
             MaterialTheme {
                 com.hanestl.flule34.account.LibraryScopes(emptyMap<String, Any>(), { error("Unexpected video") },
                     { error("Unexpected settings") }, account = { site ->
@@ -6156,13 +6444,12 @@ class NativeUiTest {
         for ((site, title) in choices) {
             ui.onNodeWithText(site.label).performClick()
             val tab = hasText(app.getString(title)) and hasClickAction()
-            ui.onNode(tab).performScrollTo().performClick()
+            ui.onNode(tab).assertIsDisplayed().performClick()
             ui.onNode(tab).assertIsSelected()
             ui.onNodeWithText(app.getString(R.string.account_login)).performClick()
             val sheet = hasTestTag("signin-${site.name}")
-            awaitNode(sheet)
-            ui.onNode(sheet).assertIsDisplayed()
-            ui.onAllNodes(hasSetTextAction()).assertCountEquals(2)
+            assertLoginSurface(site)
+            ui.onAllNodes(hasSetTextAction()).assertCountEquals(if (site == Site.R34) 2 else 0)
             pressDialogBack(sheet)
             ui.waitUntil(5000) { ui.onAllNodes(sheet).fetchSemanticsNodes().isEmpty() }
             ui.onNode(tab).assertIsSelected()
@@ -6881,7 +7168,7 @@ class NativeUiTest {
                 replies = if (i == 0) 1 else 0, likes = if (i == 0) 12 else 0)
         }
         val loads = mutableListOf<String?>()
-        ui.setContent {
+        setLoginContent {
             MaterialTheme {
                 com.hanestl.flule34.account.Comments(accountApi(site), sample,
                     if (site == Site.HANIME) null else comments, androidx.compose.foundation.lazy.rememberLazyListState(),
@@ -6915,9 +7202,8 @@ class NativeUiTest {
         check(ui.onNode(prompt).fetchSemanticsNode().boundsInRoot.top == bottom)
         ui.onNode(prompt).performClick()
         val sheet = hasTestTag("signin-${site.name}")
-        awaitNode(sheet)
-        ui.onNode(sheet).assertIsDisplayed()
-        ui.onAllNodes(hasSetTextAction()).assertCountEquals(2)
+        assertLoginSurface(site)
+        ui.onAllNodes(hasSetTextAction()).assertCountEquals(if (site == Site.R34) 2 else 0)
         pressDialogBack(sheet)
         ui.waitUntil(5000) { ui.onAllNodes(sheet).fetchSemanticsNodes().isEmpty() }
         ui.onNodeWithText("Comment 29").assertIsDisplayed()

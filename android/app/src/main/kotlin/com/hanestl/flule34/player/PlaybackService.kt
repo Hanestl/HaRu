@@ -3,7 +3,9 @@ package com.hanestl.flule34.player
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.SharedPreferences
+import com.hanestl.flule34.network.LoadIssue
 import com.hanestl.flule34.storage.LocalStore
+import com.hanestl.flule34.storage.PlaybackHistory
 import com.hanestl.flule34.storage.storageId
 import com.hanestl.flule34.Video
 import com.hanestl.flule34.storage.RESUME_MIN_MS
@@ -17,6 +19,7 @@ import android.os.SystemClock
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.AudioAttributes
@@ -64,7 +67,8 @@ class PlaybackService : MediaSessionService() {
             if (loadErrorInfo.exception is ResumeRejected) return C.TIME_UNSET
             val response = loadErrorInfo.exception as? HttpDataSource.InvalidResponseCodeException
             // A gone URL needs a fresh source, not another request to the same address.
-            if (response?.responseCode == 410) return C.TIME_UNSET
+            if (response != null && (response.responseCode == 410 ||
+                    response.playbackIssue() != LoadIssue.GENERIC)) return C.TIME_UNSET
             return super.getRetryDelayMsFor(loadErrorInfo)
         }
     }
@@ -76,6 +80,8 @@ class PlaybackService : MediaSessionService() {
         private set
     private var owner: Any? = null
     private var detail: Detail? = null
+    private var history: PlaybackHistory? = null
+    private var sourceOwner: String? = null
     private var queueItem = false
     private var queueHandle: PlaybackPauseHandle? = null
         set(value) {
@@ -86,6 +92,7 @@ class PlaybackService : MediaSessionService() {
             value?.boundQueueService = this
         }
     private var nextHead: NextHead? = null
+    private var headGeneration = -1L
     private val publicPreload by lazy { PublicPreload() }
     private var load: Job? = null
     private var awaitingPosition = false
@@ -102,7 +109,10 @@ class PlaybackService : MediaSessionService() {
         private set
     internal var recovering by mutableStateOf(false)
         private set
-    internal var error by mutableStateOf(false)
+    internal var issue by mutableStateOf<LoadIssue?>(null)
+        private set
+    internal val error get() = issue != null
+    internal var sourceRevision by mutableLongStateOf(0L)
         private set
 
     private val listener = object : Player.Listener {
@@ -123,6 +133,15 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying && rememberProgress) history?.played()
+        }
+
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            // A paused user seek is intentional. A restored position or a source replacement is not.
+            if (reason == Player.DISCONTINUITY_REASON_SEEK && rememberProgress) history?.played()
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_READY) preparing = false
             if (playbackState == Player.STATE_ENDED) persist()
@@ -130,7 +149,7 @@ class PlaybackService : MediaSessionService() {
 
         override fun onPlayerError(error: PlaybackException) {
             if (endHold != null) return discardHeld()
-            recover(manual = false)
+            recover(manual = false, failure = error)
         }
     }
 
@@ -208,6 +227,7 @@ class PlaybackService : MediaSessionService() {
                 player.repeatMode = Player.REPEAT_MODE_OFF
                 player.setPlaybackSpeed(prefs.getFloat("speed", 1f).coerceIn(0.25f, 3f))
                 openSession()
+                history?.reset()
                 player.playWhenReady = prefs.getBoolean("autoplay", false)
                 return
             }
@@ -231,12 +251,14 @@ class PlaybackService : MediaSessionService() {
         player.stop()
         player.clearMediaItems()
         detail = item
+        history = app.store.playbackHistory(item.video)
+        sourceOwner = account(item.video)
         queueItem = queueRepeat != null
         this.queueHandle = queueHandle
         streams = item.streams.filter { it.url.isNotBlank() }
         failed.clear()
         retries = 0
-        error = streams.isEmpty()
+        issue = if (streams.isEmpty()) LoadIssue.GENERIC else null
         recovering = false
         selected = chooseStream(streams, quality())
         awaitingPosition = selected != null
@@ -247,15 +269,20 @@ class PlaybackService : MediaSessionService() {
         // then change playWhenReady while we wait, including a final pause after play.
         val play = if (queueRepeat != null) returning?.playWhenReady ?: true else prefs.getBoolean("autoplay", false)
         player.playWhenReady = play && canPlay
+        val visit = history
         load = scope.launch {
             val position = initialPlaybackPosition(queueRepeat, rememberProgress, returning) {
                 try {
                     app.store.position(item.video)
-                } catch (e: CancellationException) { throw e } catch (_: Exception) { 0L }
+                } catch (e: CancellationException) { throw e } catch (_: Exception) {
+                    if (history === visit) history = null
+                    0L
+                }
             }
             ensureActive()
             awaitingPosition = false
-            selected?.let { start(it, position, player.playWhenReady) }
+            val resume = if (queueRepeat == null && (!rememberProgress || visit?.valid != true)) 0L else position
+            selected?.let { start(it, resume, player.playWhenReady) }
         }
     }
 
@@ -277,18 +304,30 @@ class PlaybackService : MediaSessionService() {
 
     internal suspend fun warmNext(handle: PlaybackPauseHandle, currentKey: String, target: Video) {
         val id = account(target)
+        val generation = app.playbackCache.generation(target.site)
         fun ready() = queueHandle === handle && owner != null && visible && headEnabled() &&
             detail?.video?.storageId == currentKey && account(target) == id && !recovering && !preparing &&
+            app.playbackCache.generation(target.site) == generation &&
             canWarmHead(player.isPlaying, player.currentPosition, player.duration, player.bufferedPosition)
         val warmed = whileBuffered(::ready) {
             val metered = getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered != false
             publicPreload.warm(target, quality(), metered, id)
         }
-        if (ready()) nextHead = warmed
+        if (ready()) {
+            nextHead = warmed
+            headGeneration = generation
+        }
     }
 
     private fun start(stream: Stream, position: Long, play: Boolean) {
-        error = false
+        val original = detail ?: return
+        val video = original.video
+        if (sourceOwner != account(video)) {
+            issue = LoadIssue.GENERIC
+            return
+        }
+        issue = null
+        sourceRevision++
         selected = stream
         preparing = true
         startingPosition = position.coerceAtLeast(0)
@@ -305,9 +344,9 @@ class PlaybackService : MediaSessionService() {
         val candidate = nextHead
         nextHead = null
         val head = if (candidate != null && queueItem && headEnabled() && startingPosition == 0L) {
-            detail?.video?.let { candidate.match(it, account(it), stream) }
+            if (headGeneration == app.playbackCache.generation(video.site)) candidate.match(video, account(video), stream)
+            else null
         } else null
-        val original = detail
         sourcePolicy = quality()
         val access = if (!queueItem && !prefs.getBoolean(PRIVATE_MODE, false) &&
             (stream.url.startsWith("https://") || stream.url.startsWith("http://127.0.0.1:"))) {
@@ -317,16 +356,15 @@ class PlaybackService : MediaSessionService() {
         replay = access
         // A paused network item needs only its current period. Enable looping when play starts.
         if (access != null && !play) player.repeatMode = Player.REPEAT_MODE_OFF
-        stillCurrent = original?.video?.let { video ->
-            val generation = app.playbackCache.generation(video.site)
-            val id = account(video)
-            val unchanged = { detail === original && account(video) == id && !prefs.getBoolean(PRIVATE_MODE, false) &&
-                app.playbackCache.generation(video.site) == generation }
-            unchanged
+        val generation = app.playbackCache.generation(video.site)
+        val id = account(video)
+        stillCurrent = {
+            detail?.samePlaybackAs(original) == true && account(video) == id && !prefs.getBoolean(PRIVATE_MODE, false) &&
+                app.playbackCache.generation(video.site) == generation
         }
         val upstream = access?.monitor(app.client, stream.headers)
             ?: OkHttpDataSource.Factory(app.client).setDefaultRequestProperties(stream.headers)
-        val source = original?.video?.let { app.playbackCache.factory(it, stream, upstream, head) } ?: upstream
+        val source = app.playbackCache.factory(video, stream, upstream, head)
         val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, source))
             .setLoadErrorHandlingPolicy(loadPolicy)
         try {
@@ -334,7 +372,7 @@ class PlaybackService : MediaSessionService() {
             player.playWhenReady = play && canPlay
             player.prepare()
         } catch (_: RuntimeException) {
-            error = true
+            issue = LoadIssue.GENERIC
         }
     }
 
@@ -358,44 +396,59 @@ class PlaybackService : MediaSessionService() {
         start(stream, position(), player.playWhenReady)
     }
 
-    internal fun recover(manual: Boolean) {
+    internal fun recover(manual: Boolean, failure: PlaybackException? = null) {
         val current = detail ?: return
         val previous = selected ?: return
         if (recovering) return
+        val remote = previous.url.startsWith("http://", true) || previous.url.startsWith("https://", true)
+        val problem = failure?.playbackIssue() ?: LoadIssue.GENERIC
+        if (sourceOwner != account(current.video) || !manual &&
+            (!remote || retries >= 3 || problem != LoadIssue.GENERIC)) {
+            issue = problem
+            return
+        }
         if (manual) {
             retries = 0
             failed.clear()
             // Retry requests playback now; a pause while refreshing must still win.
             player.playWhenReady = canPlay
         }
-        val remote = previous.url.startsWith("http://", true) || previous.url.startsWith("https://", true)
-        if (!manual && (!remote || retries >= 3)) {
-            error = true
-            return
-        }
         failed += previous.url
         val at = position()
-        error = false
+        issue = null
         recovering = true
         // Media3 enters IDLE after onPlayerError returns. Do not prepare a fallback inline.
         load = scope.launch(Dispatchers.Main) {
             try {
                 if (remote) retries++
+                // Discard a rejected prefix or interrupted replay. Start a fresh media period,
+                // never let the same extractor splice bytes or reuse the failed prefix.
+                if (retries == 1 && failure?.cause is ResumeRejected) {
+                    nextHead = null
+                    start(previous, at, player.playWhenReady)
+                    return@launch
+                }
                 val localItem = current.video.url.toUri().scheme in setOf("file", "content")
-                val refreshed: List<Stream> = if (remote && !localItem) {
-                    try {
-                        val result: Detail = app.api.refreshDetail(current.video)
-                        result.streams.filter { it.url.isNotBlank() }
+                if (remote && !localItem) {
+                    val generation = app.playbackCache.generation(current.video.site)
+                    val refreshed = try {
+                        app.api.refreshDetail(current.video).streams.filter { it.url.isNotBlank() }
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {
-                        emptyList()
+                    } catch (e: Exception) {
+                        ensureActive()
+                        issue = e.playbackIssue()
+                        return@launch
                     }
-                } else emptyList()
-                ensureActive()
-                if (refreshed.isNotEmpty()) streams = refreshed
+                    ensureActive()
+                    if (sourceOwner != account(current.video) || generation != app.playbackCache.generation(current.video.site)) {
+                        issue = LoadIssue.GENERIC
+                        return@launch
+                    }
+                    if (refreshed.isNotEmpty()) streams = refreshed
+                }
                 val next = recoveryStream(streams, previous, failed) ?: previous.takeIf { manual }
-                if (next == null) error = true else start(next, at, player.playWhenReady)
+                if (next == null) issue = LoadIssue.GENERIC else start(next, at, player.playWhenReady)
             } finally {
                 if (isActive) recovering = false
             }
@@ -404,6 +457,7 @@ class PlaybackService : MediaSessionService() {
 
     private fun persist() {
         val video = detail?.video ?: return
+        val visit = history?.takeIf { it.canSave } ?: return
         val duration = player.duration
         if (preparing || duration <= 0 || !rememberProgress) return
         val at = player.currentPosition.coerceIn(0, duration)
@@ -414,7 +468,7 @@ class PlaybackService : MediaSessionService() {
         historyScope.launch {
             try {
                 // Check again under the store lock: history may have been disabled while queued.
-                store.record(video, at, duration) { rememberProgress }
+                store.record(video, at, duration) { visit.valid && rememberProgress }
             } catch (e: CancellationException) { throw e } catch (_: Exception) {
                 // A failed history write must not interrupt playback.
             }
@@ -436,7 +490,7 @@ class PlaybackService : MediaSessionService() {
         player.playbackState == Player.STATE_READY && player.bufferedPosition > player.currentPosition &&
         player.duration - player.currentPosition > minOf(15_000L, player.duration / 4) &&
         (rememberProgress || player.currentPosition == 0L) && replay?.authorized() == true &&
-        stillCurrent?.invoke() == true
+        history?.valid == true && stillCurrent?.invoke() == true
 
     // Keep just the existing binding, never start a service for this. Dropping the session
     // disconnects controllers and removes notification controls while the screen is absent.
@@ -518,6 +572,8 @@ class PlaybackService : MediaSessionService() {
         awaitingPosition = false
         load?.cancel()
         detail = null
+        history = null
+        sourceOwner = null
         selected = null
         queueHandle = null
         player.pause()

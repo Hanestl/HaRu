@@ -12,7 +12,6 @@
     </plurals>
     <string name="vdetail_related">관련 동영상</string>
     <string name="vdetail_uploader">업로더</string>
-    <string name="vdetail_open_artist">아티스트 동영상 열기</string>
     <string name="vdetail_open_collection">%1$s 컬렉션 열기</string>
     <string name="vdetail_uploader_name">업로더: %1$s</string>
     <string name="vdetail_views">조회수 %1$s회</string>

@@ -35,7 +35,7 @@ internal fun initialSelection(folders: List<LocalLibrary>, original: Set<Long>):
 
 @Composable
 fun LibraryPicker(video: Video, store: LocalStore = app().store, onDismiss: () -> Unit) {
-    key(video.storageId) {
+    key(store, video.storageId) {
         LibrarySelection(onDismiss, load = { store.libraries() to store.libraryIds(video) },
             create = store::createLibrary, rename = store::renameLibrary) { selection ->
             if (selection.added.isNotEmpty() || selection.removed.isNotEmpty()) {
@@ -50,12 +50,14 @@ internal fun AddToFolders(
     videos: List<Video>, store: LocalStore = app().store, excludeId: Long? = null,
     onDismiss: (saved: Boolean) -> Unit,
 ) {
-    var added by remember { mutableStateOf(false) }
-    LibrarySelection({ onDismiss(added) },
-        load = { store.libraries().filterNot { it.id == excludeId } to emptySet() },
-        create = store::createLibrary, rename = store::renameLibrary, addOnly = true) { selection ->
-        store.addToFolders(selection.added, videos)
-        added = true
+    key(store, excludeId, videos.map { it.storageId }) {
+        var added by remember { mutableStateOf(false) }
+        LibrarySelection({ onDismiss(added) },
+            load = { store.libraries().filterNot { it.id == excludeId } to emptySet() },
+            create = store::createLibrary, rename = store::renameLibrary, addOnly = true) { selection ->
+            store.addToFolders(selection.added, videos)
+            added = true
+        }
     }
 }
 
@@ -128,7 +130,10 @@ internal fun LibrarySelection(
                         val checked = row.id in current.selected
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Row(Modifier.weight(1f).heightIn(min = 52.dp).semantics { selected = checked }
-                                .clickable(enabled = !saving) { draft = current.toggle(row.id) },
+                                .clickable(enabled = !saving) {
+                                    draft = draft?.toggle(row.id)
+                                    failed = false
+                                },
                                 verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(checked, onCheckedChange = null, enabled = !saving)
                                 Text(row.name, Modifier.weight(1f).padding(horizontal = 12.dp))

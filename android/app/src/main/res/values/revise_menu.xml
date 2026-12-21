@@ -1,0 +1,8 @@
+<resources>
+    <string name="card_manage_favorite">Manage favorite…</string>
+    <string name="card_manage_saved">Manage Watch Later…</string>
+    <string name="card_manage_like">Manage like…</string>
+    <string name="card_add_favorite">Add to favorites</string>
+    <string name="card_add_saved">Add to Watch Later</string>
+    <string name="card_unknown_favorite">The site did not report whether this video is in your favorites.</string>
+</resources>

@@ -26,11 +26,8 @@
     <string name="account_following">Subscriptions</string>
     <string name="subscription_search">Search subscriptions</string>
     <string name="subscription_added">Most recently subscribed</string>
-    <string name="subscription_name">By name</string>
-    <string name="subscription_updated">Recently updated</string>
     <string name="subscription_partial">Some update times are unavailable.</string>
     <string name="account_history">Watch history</string>
-    <string name="account_latest">Newest</string>
     <string name="account_like">Like</string>
     <string name="account_likes">Liked videos</string>
     <string name="account_lists">Playlists</string>
@@ -40,7 +37,6 @@
     <string name="rule_list_name">Name</string>
     <string name="rule_list_description">Description (optional)</string>
     <string name="rule_list_private">Make private</string>
-    <string name="account_oldest">Oldest</string>
     <string name="account_popular">Popular</string>
     <string name="account_refresh">Refresh</string>
     <string name="account_remove">Remove</string>

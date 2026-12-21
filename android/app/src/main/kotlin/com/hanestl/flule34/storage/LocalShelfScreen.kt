@@ -94,7 +94,12 @@ private fun ShelfContent(
     val prefs = app().prefs
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
-    val revision by store.localRevision.collectAsState()
+    val changes = remember(store, shelf) { store.shelfRevision(shelf) }
+    // Offscreen pager siblings only need the latest committed state when they become active.
+    var revision by remember(changes) { mutableLongStateOf(changes.value) }
+    LaunchedEffect(changes, active) {
+        if (active) changes.collect { revision = it }
+    }
     val pages = remember(revision, filter, translations) { LocalPages<LocalEntry>() }
     // Keep the editor through page reloads, e.g. when backspacing the last letter.
     var hasRecords by remember(revision) { mutableStateOf(false) }

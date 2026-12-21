@@ -7,10 +7,14 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 internal const val LISTING_LIFETIME = 180_000L
+// Only a visible public home can borrow an expired head while revalidating page one.
+internal const val HOME_PREVIEW_LIFETIME = 30 * 60_000L
 internal const val DIRECTORY_LIFETIME = 86_400_000L
 
 internal object PageSnapshots {
@@ -59,8 +63,9 @@ internal class PageSnapshotStore(
     private val io = Mutex()
     private val rows = linkedMapOf<String, PageHead>()
     private val owners = mutableMapOf<Site, Pair<String?, String>>()
-    @Volatile var generation = 0L
-        private set
+    private val epoch = MutableStateFlow(0L)
+    val generations = epoch.asStateFlow()
+    val generation get() = epoch.value
 
     private fun prefix(site: Site): String {
         val user = owner(site)
@@ -105,7 +110,7 @@ internal class PageSnapshotStore(
 
     @Synchronized fun invalidate(site: Site, shelf: Shelf?) {
         if (shelf == null) {
-            generation++
+            epoch.value++
             owners.remove(site)
         }
         remove { it.startsWith("${site.name}-") && (shelf == null || it.endsWith("-shelf-${shelf.name}")) }
@@ -114,6 +119,13 @@ internal class PageSnapshotStore(
     @Synchronized fun lookup(key: String?, lifetime: Long): PageHead? {
         if (privateMode() || key == null) return null
         return rows[key]?.takeIf { clock() - it.saved in 0L until lifetime }
+    }
+
+    @Synchronized fun expiredHome(listing: Listing, slot: String, started: Long): PageHead? {
+        if (generation != started || homeKey(listing) != slot) return null
+        return rows[slot]?.takeIf {
+            it.content.videos.isNotEmpty() && clock() - it.saved in LISTING_LIFETIME until HOME_PREVIEW_LIFETIME
+        }
     }
 
     @Synchronized fun publicCard(site: Site, id: String): Video? {
@@ -142,7 +154,7 @@ internal class PageSnapshotStore(
     }
 
     private fun lifetime(key: String) = when {
-        "-home-" in key -> LISTING_LIFETIME
+        "-home-" in key -> HOME_PREVIEW_LIFETIME
         "-dir-" in key -> DIRECTORY_LIFETIME
         else -> ShelfKey(Site.R34, "", Shelf.valueOf(key.substringAfterLast('-'))).freshnessMs
     }
@@ -150,6 +162,12 @@ internal class PageSnapshotStore(
     @Synchronized fun save(key: String?, head: PageHead, started: Long) {
         if (key == null || started != generation || privateMode()) return
         val site = Site.entries.firstOrNull { key.startsWith(prefix(it)) } ?: return
+        // A confirmed empty head supersedes an older nonempty result, including filtered
+        // first pages. Never turn a filtered empty page into a cached end-of-pagination.
+        if (head.content.empty && head.directory.isEmpty() && ("-home-" in key || "-dir-" in key)) {
+            remove { it == key }
+            return
+        }
         val stamped = head.copy(saved = clock())
         // Validate off the UI thread; identity checks keep superseded writes out of the index.
         rows[key] = stamped
@@ -207,7 +225,7 @@ internal class PageSnapshotStore(
 
     suspend fun clear() = withContext(Dispatchers.IO) {
         io.withLock {
-            synchronized(this@PageSnapshotStore) { generation++; rows.clear(); owners.clear() }
+            synchronized(this@PageSnapshotStore) { epoch.value++; rows.clear(); owners.clear() }
             dir.listFiles()?.forEach { if (it.isFile && !it.delete() && it.exists()) throw IOException("Cannot clear page") }
             Unit
         }

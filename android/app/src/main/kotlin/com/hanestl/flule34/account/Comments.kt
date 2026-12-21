@@ -8,6 +8,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -109,12 +113,26 @@ internal class CachedDiscussionRead {
     fun retire() { active = null }
 }
 
+// Inserting a new comment must not invalidate every subsequent lazy item. Only
+// repeated (including empty) IDs need a per-ID occurrence, never an absolute index.
+internal class DiscussionRows(val comments: List<Comment>) {
+    val keys = run {
+        val counts = mutableMapOf<String, Int>()
+        comments.map { row ->
+            val n = counts.getOrDefault(row.id, 0)
+            counts[row.id] = n + 1
+            "${row.id.length}:${row.id}:$n"
+        }
+    }
+}
+
 internal class ReplyThreads {
-    private val cached = mutableStateMapOf<String, List<Comment>>()
+    private val cached = mutableStateMapOf<String, DiscussionRows>()
     private val collapsed = mutableStateMapOf<String, Boolean>()
     private val reads = mutableStateMapOf<String, Tasks>()
 
-    fun visible(id: String): List<Comment>? = if (collapsed.containsKey(id)) null else cached[id]
+    fun expandedRows(id: String): DiscussionRows? = if (collapsed.containsKey(id)) null else cached[id]
+    fun visible(id: String): List<Comment>? = expandedRows(id)?.comments
     fun request(id: String): Tasks? = if (collapsed.containsKey(id)) null else reads[id]
 
     fun toggleCached(id: String): Boolean {
@@ -129,15 +147,19 @@ internal class ReplyThreads {
     }
 
     // A successful write is final. Retry only its thread read and keep old replies visible.
-    fun reload(id: String, scope: CoroutineScope, fetch: suspend (String?) -> List<Comment>) {
+    fun reload(id: String, scope: CoroutineScope, fetch: suspend (String?) -> List<Comment>) =
+        reload(id, scope, fetch, 0)
+
+    fun reload(id: String, scope: CoroutineScope, fetch: suspend (String?) -> List<Comment>,
+               failureMessage: Int) {
         collapsed.remove(id)
         val read = Tasks(scope)
         reads[id] = read
-        read.launchRead {
+        read.launchRead(failureMessage) {
             val children = fetch(id)
             // A refresh or account change may have retired this read, even for the same ID.
             if (reads[id] === read) {
-                cached[id] = children
+                cached[id] = DiscussionRows(children)
                 reads.remove(id)
             }
         }
@@ -145,7 +167,7 @@ internal class ReplyThreads {
 
     suspend fun refresh(id: String, fetch: suspend (String?) -> List<Comment>) {
         reads.remove(id)
-        cached[id] = fetch(id)
+        cached[id] = DiscussionRows(fetch(id))
         collapsed.remove(id)
     }
 
@@ -203,6 +225,7 @@ private fun OwnerComments(api: AccountApi, video: Video, initialRows: List<Comme
     val tasks = rememberTasks()
     val restored = remember(initialRows) { initialRows ?: api.cachedComments(video, owner) }
     var rows by remember(initialRows) { mutableStateOf(restored.orEmpty()) }
+    val roots = remember(rows) { DiscussionRows(rows) }
     var loaded by remember(initialRows) { mutableStateOf(restored != null) }
     val replyScope = rememberCoroutineScope()
     val replies = remember { ReplyThreads() }
@@ -242,22 +265,31 @@ private fun OwnerComments(api: AccountApi, video: Video, initialRows: List<Comme
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) focus.clearFocus() }
     fun vote(comment: Comment, root: Comment?, positive: Boolean) = requireAccount {
         tasks.launchTask {
+            if (!signedIn()) requireLogin()
             if (root == null) {
-                if (votes.submit(comment.id) { api.vote(video, comment, positive) }) load()
+                if (votes.submit(comment.id) { api.vote(video, comment, positive) }) {
+                    background.retire()
+                    tasks.readAfterWrite(R.string.discussion_vote_refresh_failed) { load() }
+                }
             } else {
                 api.vote(video, comment, positive)
-                replies.reload(root.id, replyScope, fetch)
+                replies.reload(root.id, replyScope, fetch, R.string.discussion_vote_refresh_failed)
             }
         }
     }
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        val request = pendingActions ?: if (tasks.busy || tasks.error != 0) tasks else background.failure ?: tasks
-        val retry = if (pendingActions != null) retryActions else refresh
-        val needsAction = request.error == R.string.account_required || request.error == R.string.account_verify
-        val inlineRetry = request.error != 0 && (!loaded || request.canRetryRead)
+        val request = when {
+            tasks.busy || tasks.error != 0 -> tasks
+            pendingActions != null -> pendingActions
+            else -> background.failure ?: tasks
+        }
+        val retry = if (request === pendingActions) retryActions else refresh
+        val contextualError = request.error != 0 &&
+            (request.failureMessage != 0 || request.error != R.string.account_failure)
+        val inlineRetry = request.error != 0 && !contextualError && (!loaded || request.canRetryRead)
         val player = LocalCommentPlayer.current
-        PullToRefreshBox(isRefreshing = tasks.busy && rows.isNotEmpty(), onRefresh = retry,
+        PullToRefreshBox(isRefreshing = tasks.busy && !tasks.writing && rows.isNotEmpty(), onRefresh = retry,
             modifier = Modifier.weight(1f).fillMaxWidth().pointerInput(focus) {
                 detectTapGestures(onTap = { focus.clearFocus() })
             }, contentAlignment = Alignment.Center) {
@@ -265,46 +297,54 @@ private fun OwnerComments(api: AccountApi, video: Video, initialRows: List<Comme
             // Catch a drag crossing the top before refresh consumes its post-scroll remainder.
             val listModifier = if (player == null) Modifier else Modifier.nestedScroll(player)
             LazyColumn(listModifier.fillMaxSize(), state = list) {
-                if (rows.isEmpty()) {
-                    item {
+                if (rows.isEmpty() && request.error == 0 && (!loaded || request.busy)) {
+                    item(key = "loading", contentType = "skeleton") { DiscussionSkeleton() }
+                } else if (rows.isEmpty()) {
+                    item(key = "empty") {
                         Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
                             when {
-                                needsAction -> request.Status(api.site, retry)
+                                contextualError -> request.Status(api.site, retry)
                                 inlineRetry -> OutlinedButton(onClick = { request.retryOr(retry) }) {
                                     Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
                                     Text(stringResource(R.string.discussion_retry))
                                 }
-                                !loaded || request.busy -> CircularProgressIndicator()
                                 else -> Text(stringResource(R.string.discussion_empty))
                             }
                         }
                     }
                 } else {
-                    itemsIndexed(rows, key = { index, row -> "$index:${row.id}" }) { _, row ->
-                        Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
-                            val children = replies.visible(row.id)
-                            val read = replies.request(row.id)
-                            val expanded = children != null || read != null
-                            CommentBody(row, api.site, !tasks.busy, { startReply(CommentReply(row)) },
-                                { requireAccount { report = row } }, { vote(row, null, it) },
-                                canVote = votes.canVote(row.id),
-                                expanded = expanded, toggle = { replies.toggle(row.id, replyScope, fetch) })
-                            if (read != null) Column(Modifier.padding(start = 42.dp)) {
+                    roots.comments.forEachIndexed { index, row ->
+                        val rootKey = "root:${roots.keys[index]}"
+                        val children = replies.expandedRows(row.id)
+                        val read = replies.request(row.id)
+                        val expanded = children != null || read != null
+                        item(key = rootKey, contentType = "root") {
+                            Box(Modifier.padding(bottom = if (expanded) 0.dp else 10.dp)) {
+                                CommentBody(row, api.site, !tasks.busy, { startReply(CommentReply(row)) },
+                                    { requireAccount { report = row } }, { vote(row, null, it) },
+                                    canVote = votes.canVote(row.id), expanded = expanded,
+                                    toggle = { replies.toggle(row.id, replyScope, fetch) })
+                            }
+                        }
+                        if (read != null) item(key = "status:$rootKey", contentType = "status") {
+                            Column(Modifier.padding(start = 42.dp, bottom = 10.dp)) {
                                 read.Status(api.site) { read.retryOr(refresh) }
                             }
-                            if (children != null) Column(Modifier.padding(start = 32.dp)) {
-                                for (child in children) key(child.id) {
-                                    CommentBody(child, api.site, !tasks.busy && read == null, { startReply(CommentReply(child, row.id)) },
-                                        { requireAccount { report = child } }, { vote(child, row, it) })
-                                }
+                        }
+                        if (children != null) itemsIndexed(children.comments,
+                            key = { position, _ -> "reply:$rootKey:${children.keys[position]}" },
+                            contentType = { _, _ -> "reply" }) { position, child ->
+                            Box(Modifier.padding(start = 32.dp, bottom = if (position == children.comments.lastIndex) 10.dp else 0.dp)) {
+                                CommentBody(child, api.site, !tasks.busy && read == null, { startReply(CommentReply(child, row.id)) },
+                                    { requireAccount { report = child } }, { vote(child, row, it) })
                             }
                         }
                     }
                 }
             }
         }
-        if (request.error != 0 && (rows.isNotEmpty() || (!inlineRetry && !needsAction))) {
+        if (request.error != 0 && (rows.isNotEmpty() || (!contextualError && !inlineRetry))) {
             request.Status(api.site, retry)
         }
         Spacer(Modifier.height(6.dp))
@@ -332,20 +372,27 @@ private fun OwnerComments(api: AccountApi, video: Video, initialRows: List<Comme
                 FilledIconButton(enabled = draft.text.isNotBlank() && !tasks.busy, onClick = {
                     val submitted = draft
                     val reply = submitted.reply
-                    tasks.launchTask {
+                    tasks.launchTask(R.string.discussion_send_unconfirmed) {
                         if (!signedIn()) requireLogin()
                         send(submitted)
                         if (draft == submitted) draft = DiscussionDraft()
                         focus.clearFocus()
                         if (hanime) {
-                            if (reply == null) load() else {
-                                background.retire()
+                            background.retire()
+                            if (reply == null) {
+                                tasks.readAfterWrite(R.string.discussion_sent_refresh_failed) { load() }
+                            } else {
                                 rows = reply.afterSend(rows)
-                                replies.reload(reply.rootId, replyScope, fetch)
+                                replies.reload(reply.rootId, replyScope, fetch, R.string.discussion_sent_refresh_failed)
                             }
                         } else Toast.makeText(context, R.string.account_review, Toast.LENGTH_LONG).show()
                     }
-                }) { Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.account_send)) }
+                }) {
+                    if (tasks.writing && tasks.failureMessage == R.string.discussion_send_unconfirmed) {
+                        val label = stringResource(R.string.account_send)
+                        CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = label }, strokeWidth = 2.dp)
+                    } else Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.account_send))
+                }
             }
         }
     }
@@ -369,12 +416,33 @@ private fun OwnerComments(api: AccountApi, video: Video, initialRows: List<Comme
             confirmButton = {
                 TextButton(enabled = !sending.busy && text.isNotBlank(), onClick = {
                     sending.launchTask {
+                        if (!signedIn()) requireLogin()
                         api.report(video, target, text)
                         Toast.makeText(context, R.string.account_done, Toast.LENGTH_SHORT).show()
                         dismiss()
                     }
                 }) { Text(stringResource(R.string.account_send)) }
             }, dismissButton = { TextButton(dismiss, enabled = !sending.busy) { Text(stringResource(android.R.string.cancel)) } })
+    }
+}
+
+@Composable
+private fun DiscussionSkeleton() {
+    val label = stringResource(R.string.discussion_loading)
+    val color = MaterialTheme.colorScheme.surfaceContainerHighest
+    val shape = RoundedCornerShape(6.dp)
+    Column(Modifier.fillMaxWidth().semantics { contentDescription = label },
+        verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        repeat(4) { index ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.size(32.dp).background(color, CircleShape))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Spacer(Modifier.fillMaxWidth(.32f).height(12.dp).background(color, shape))
+                    Spacer(Modifier.fillMaxWidth(.9f).height(14.dp).background(color, shape))
+                    Spacer(Modifier.fillMaxWidth(if (index % 2 == 0) .54f else .72f).height(14.dp).background(color, shape))
+                }
+            }
+        }
     }
 }
 

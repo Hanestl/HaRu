@@ -4,9 +4,11 @@ import android.content.SharedPreferences
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.hanestl.flule34.Detail
 import com.hanestl.flule34.Stream
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 internal fun SharedPreferences.playbackString(key: String): String? = try {
@@ -18,6 +20,10 @@ internal fun SharedPreferences.playbackString(key: String): String? = try {
 internal fun useLandscapeFullscreen(value: String?): Boolean = value != "device"
 
 internal data class QueueReturn(val positionMs: Long, val playWhenReady: Boolean)
+
+// A metadata refresh may replace the Detail instance without changing any signed source.
+internal fun Detail.samePlaybackAs(other: Detail) = video.site == other.video.site &&
+    video.id == other.video.id && video.url == other.video.url && streams == other.streams
 
 // Both repeat settings belong to queue playback. Only standalone videos resume from history.
 internal inline fun initialPlaybackPosition(
@@ -162,6 +168,20 @@ internal fun dragPosition(start: Long, duration: Long, dx: Float, width: Int): L
 
 internal fun dragVolume(start: Float, dy: Float, height: Int): Float =
     (if (height <= 0) start else start - dy / height).coerceIn(0f, 1f)
+
+// Keep the HUD and the system setting on the same discrete volume step.
+internal class VolumeDrag(private val initial: Int, private val max: Int) {
+    private var last = initial
+    fun adjust(dy: Float, height: Int, set: (Int) -> Unit): Int {
+        val level = dragVolume(initial.toFloat() / max, dy, height)
+        val step = (level * max).roundToInt()
+        if (step != last) {
+            last = step
+            set(step)
+        }
+        return (100f * step / max).roundToInt()
+    }
+}
 
 internal fun clock(ms: Long): String {
     val seconds = ms.coerceAtLeast(0) / 1000

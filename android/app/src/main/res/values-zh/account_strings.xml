@@ -26,11 +26,8 @@
     <string name="account_following">我的订阅</string>
     <string name="subscription_search">搜索订阅</string>
     <string name="subscription_added">最新订阅</string>
-    <string name="subscription_name">按名字</string>
-    <string name="subscription_updated">最近更新</string>
     <string name="subscription_partial">部分订阅的更新时间暂时不可用。</string>
     <string name="account_history">观看历史</string>
-    <string name="account_latest">最新</string>
     <string name="account_like">赞</string>
     <string name="account_likes">喜欢的视频</string>
     <string name="account_lists">播放列表</string>
@@ -40,7 +37,6 @@
     <string name="rule_list_name">名称</string>
     <string name="rule_list_description">描述（可选）</string>
     <string name="rule_list_private">设为私密</string>
-    <string name="account_oldest">最早</string>
     <string name="account_popular">热门</string>
     <string name="account_refresh">刷新</string>
     <string name="account_remove">移除</string>

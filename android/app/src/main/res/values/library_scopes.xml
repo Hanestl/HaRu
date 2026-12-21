@@ -24,7 +24,6 @@
     <string name="libscope_clear_search">Clear search</string>
     <string name="libscope_filter_videos">Filter videos</string>
     <string name="libscope_filter_playlist">Filter playlist</string>
-    <string name="libscope_site_order">Website order</string>
     <string name="libscope_no_artists">No subscriptions match the filters.</string>
     <string name="libscope_rule_no_subscriptions">No subscriptions yet.</string>
     <string name="libscope_rule_unsubscribe_prompt">Unsubscribe from “%1$s”?</string>
@@ -56,7 +55,6 @@
     <string name="libscope_han_directory_empty">There are no playlists yet.</string>
     <string name="libscope_han_directory_error">Playlist loading failed: %1$s</string>
     <string name="rule_directory_search">Search playlists</string>
-    <string name="rule_directory_latest">Newest first</string>
     <string name="rule_directory_count">Video count</string>
     <string name="rule_directory_empty">There are no playlists in this account yet.</string>
     <string name="rule_directory_created">Playlist created.</string>

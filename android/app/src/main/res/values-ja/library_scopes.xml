@@ -24,7 +24,6 @@
     <string name="libscope_clear_search">検索をクリア</string>
     <string name="libscope_filter_videos">動画をフィルタリングする</string>
     <string name="libscope_filter_playlist">プレイリストをフィルターする</string>
-    <string name="libscope_site_order">サイトの順序</string>
     <string name="libscope_no_artists">条件に一致するフォローがありません。</string>
     <string name="libscope_rule_no_subscriptions">フォロー中のコンテンツはまだありません。</string>
     <string name="libscope_rule_unsubscribe_prompt">「%1$s」のフォローを解除しますか？</string>
@@ -55,7 +54,6 @@
     <string name="libscope_han_directory_empty">まだプレイリストはありません。</string>
     <string name="libscope_han_directory_error">プレイリストの読み込みに失敗しました: %1$s</string>
     <string name="rule_directory_search">プレイリストを検索</string>
-    <string name="rule_directory_latest">作成日の新しい順</string>
     <string name="rule_directory_count">動画数</string>
     <string name="rule_directory_empty">このアカウントにはまだプレイリストがありません。</string>
     <string name="rule_directory_created">プレイリストを作成しました。</string>

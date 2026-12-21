@@ -1,0 +1,4 @@
+<resources>
+    <string name="card_preparing_download">Preparing download…</string>
+    <string name="card_retry_download">Retry download</string>
+</resources>

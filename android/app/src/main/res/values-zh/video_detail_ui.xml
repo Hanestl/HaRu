@@ -12,7 +12,6 @@
     </plurals>
     <string name="vdetail_related">相关视频</string>
     <string name="vdetail_uploader">上传者</string>
-    <string name="vdetail_open_artist">打开艺术家视频</string>
     <string name="vdetail_open_collection">打开%1$s集合</string>
     <string name="vdetail_uploader_name">上传者：%1$s</string>
     <string name="vdetail_views">%1$s 次观看</string>

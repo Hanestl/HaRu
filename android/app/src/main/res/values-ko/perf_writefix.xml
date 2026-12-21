@@ -1,0 +1,11 @@
+<resources>
+    <string name="discussion_loading">댓글을 불러오는 중…</string>
+    <string name="discussion_send_unconfirmed">전송 여부를 확인하지 못해 초안을 보관했습니다. 다시 보내기 전에 새로고침해 주세요.</string>
+    <string name="discussion_sent_refresh_failed">전송했지만 댓글을 새로고침하지 못했습니다. 다시 시도하면 목록만 새로고침합니다.</string>
+    <string name="discussion_vote_refresh_failed">평가는 반영됐지만 댓글을 새로고침하지 못했습니다.</string>
+    <string name="detail_change_pending">사이트 확인 대기 중</string>
+    <string name="detail_change_refresh_failed">변경 사항은 저장했지만 상태를 새로고침하지 못했습니다.</string>
+    <string name="device_later_save_retry">저장 실패. 추가 재시도</string>
+    <string name="device_later_remove_retry">삭제 실패. 삭제 재시도</string>
+    <string name="device_favorite_check">폴더에서 확인</string>
+</resources>

@@ -32,6 +32,23 @@ class SiteApiTest {
             com.hanestl.flule34.R.string.account_failure).loadIssue())
     }
 
+    @Test fun rateLimitIsNotVerificationAndDoesNotReplay() = runBlocking {
+        val requests = AtomicInteger()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            requests.incrementAndGet()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(429).message("Slow down").header("Retry-After", "1")
+                .header("cf-mitigated", "challenge").body("<title>Just a moment</title>".toResponseBody()).build()
+        }.build()
+        val error = runCatching { client.getPage(feedUrl(Site.R34, "", 1, emptyMap())) }.exceptionOrNull()
+        assertTrue(error is HttpFailure)
+        assertEquals(1000L, (error as HttpFailure).retryAfterMs)
+        assertEquals(LoadIssue.RATE_LIMIT, error.loadIssue())
+        assertEquals(LoadIssue.RATE_LIMIT, com.hanestl.flule34.account.AccountError(
+            com.hanestl.flule34.R.string.site_rate_limited).loadIssue())
+        assertEquals(1, requests.get())
+    }
+
     @Test fun rulePagePathsAndAsyncSearch() {
         assertEquals("/latest-updates/", feedUrl(Site.R34, "", 1, emptyMap()).encodedPath)
         val home = feedUrl(Site.R34, "", 2, mapOf("path" to "/top-rated/", "duration_from" to "120"))
@@ -126,6 +143,30 @@ class SiteApiTest {
                 }
             }
         }
+    }
+
+    @Test fun hanimeSearchEndsAtDisabledOrEmptyPagersButNotUnknownMarkup() = runBlocking {
+        val card = """<div class="video-item-container"><a href="/watch?v=1">One</a></div>"""
+        val ad = """<span><div class="video-item-container"><div class="stats-container">
+            <div class="stat-item">贊助商</div></div></div></span>"""
+        val last = """<li class="page-item disabled" aria-disabled="true" aria-label="pagination.next"></li>"""
+        val next = """<a href="?query=Team&amp;page=2" rel="next">2</a>"""
+        suspend fun search(pager: String, cards: String) = mock { 200 to """
+            <div class="search-rows-wrapper"><div class="search-pagination">$pager</div>
+              <div class="horizontal-row">$cards</div><form id="skip-page-form"></form>
+            </div><a href="/watch?v=2">Outside</a>
+        """ }.feedPage(Site.HANIME, "Team", 2, emptyMap())
+        assertFalse(search(next, card).end)
+        assertFalse(search("<span>unknown</span>", card).end)
+        assertEquals("1", search(last, card).videos.single().id)
+        assertTrue(search(last, card).end)
+        assertTrue(search("", card).end)
+        assertTrue(search(last, ad + ad).videos.isEmpty())
+        assertTrue(search("", ad).end)
+        for (bad in listOf(ad + "<article>changed</article>", ad + "<a href='/watch?new=1'></a>")) {
+            assertTrue(runCatching { search(last, bad) }.exceptionOrNull() is UnrecognizedFeed)
+        }
+        assertTrue(runCatching { search(next, ad) }.exceptionOrNull() is UnrecognizedFeed)
     }
 
     @Test fun unparseableCardsDoNotEndPagination() = runBlocking {

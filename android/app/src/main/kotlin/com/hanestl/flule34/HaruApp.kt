@@ -73,10 +73,13 @@ class HaruApp : Application(), SingletonImageLoader.Factory {
         appScope.launch {
             withContext(Dispatchers.IO) {
                 importSettings()
-                PageSnapshots.initialize(this@HaruApp)
-                profileSnapshots.restore()
-                VideoAvailability.initialize(this@HaruApp)
-                subscriptionAvatars.restore()
+                // Independent disk indexes. Join before exposing private data or starting preloads.
+                coroutineScope {
+                    launch { PageSnapshots.initialize(this@HaruApp) }
+                    launch { profileSnapshots.restore() }
+                    launch { subscriptionAvatars.restore() }
+                    VideoAvailability.initialize(this@HaruApp)
+                }
             }
             logEvent(DiagnosticEvent.START)
             playbackCache.start()

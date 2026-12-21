@@ -39,6 +39,7 @@ internal class ShelfPages(
     // Rebuild the visible range separately. Replacing page one alone would drop the
     // scroll anchor and invalidate the next offset when the remote order changes.
     suspend fun revalidate() {
+        appending = false
         val key = checkNotNull(cacheKey)
         // Idle loading caches only the directory head. Complete it on a foreground visit,
         // preserving the usual all-or-nothing publication and never replaying page one.
@@ -89,11 +90,14 @@ internal class ShelfPages(
         private set
     var end by mutableStateOf(entry?.end ?: false)
         private set
+    // Keep the kind of the last read until retry, including after a failed append.
+    var appending by mutableStateOf(false)
+        private set
 
-    private var removedPath by mutableStateOf<String?>(null)
+    private var removedSubscription by mutableStateOf<String?>(null)
     private val removedVideos = mutableSetOf<String>()
     private var pendingVideo by mutableStateOf<String?>(null)
-    val needsSubscriptionRefill: Boolean get() = removedPath != null
+    val needsSubscriptionRefill: Boolean get() = removedSubscription != null
     val needsRefill: Boolean get() = needsSubscriptionRefill || pendingVideo != null
 
     fun queueShelf(): QueueShelf? = cacheKey?.let {
@@ -111,7 +115,7 @@ internal class ShelfPages(
     }
 
     private fun clearRemovals() {
-        removedPath = null
+        removedSubscription = null
         pendingVideo = null
         removedVideos.clear()
     }
@@ -122,17 +126,22 @@ internal class ShelfPages(
         if (!end && number > 0) pendingVideo = video.id
     }
 
+    // R34 identifies a subscription by its profile path. Hanime links can be missing
+    // or shared by different artists, including in snapshots from older versions.
+    private fun CollectionItem.subscriptionKey() = if (path.isBlank() || path.startsWith("/search")) id else path
+
     fun subscriptionRemoved(item: CollectionItem) {
         subscriptionStamps.remove(item.id)
-        content = content.copy(items = content.items.filterNot { it.path == item.path })
-        if (!end && number > 0) removedPath = item.path
+        val key = item.subscriptionKey()
+        content = content.copy(items = content.items.filterNot { it.subscriptionKey() == key })
+        if (!end && number > 0) removedSubscription = key
     }
 
     suspend fun refillSubscriptions() {
-        val removed = removedPath ?: return
-        refill<CollectionItem>({ removedPath == removed }, { it.items }, { rows -> content.copy(items = rows) },
-            { it.path }, { it.path == removed })
-        if (removedPath == removed) removedPath = null
+        val removed = removedSubscription ?: return
+        refill<CollectionItem>({ removedSubscription == removed }, { it.items }, { rows -> content.copy(items = rows) },
+            { it.subscriptionKey() }, { it.subscriptionKey() == removed })
+        if (removedSubscription == removed) removedSubscription = null
     }
 
     suspend fun refillVideos() {
@@ -146,6 +155,7 @@ internal class ShelfPages(
     // offset only after both reads succeed, so retry never skips a shifted row.
     private suspend fun <T> refill(current: () -> Boolean, select: (Page) -> List<T>,
                                    replace: (List<T>) -> Page, key: (T) -> String, removed: (T) -> Boolean) {
+        appending = false
         val boundaryPage = number
         val existing = select(content)
         fun merge(batch: List<T>) = (existing + batch.filterNot(removed)).distinctBy(key)
@@ -209,6 +219,7 @@ internal class ShelfPages(
 
     suspend fun load(n: Int) {
         require(n == 1 || !needsRefill && n == number + 1)
+        appending = n > 1
         if (n == 1 && cacheKey != null) {
             val first = if (number == 0) cache.initialRead(cacheKey) else cache.begin(cacheKey)
             entry = first
@@ -255,7 +266,7 @@ internal class ShelfPages(
         val merged = previous.append(visible)
         if (n == 1 || !batch.filteredOut) emptyArtistPages = 0
         if (batch.filteredOut) emptyArtistPages++
-        end = merged == previous && (!batch.filteredOut || emptyArtistPages >= 5)
+        end = batch.end || merged == previous && (!batch.filteredOut || emptyArtistPages >= 5)
         content = merged
         number = n
         publish(refresh = n == 1)

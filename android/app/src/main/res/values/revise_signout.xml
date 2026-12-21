@@ -1,0 +1,3 @@
+<resources>
+    <string name="local_logout_hint">This signs you out of %1$s in HaRu on this device only. Saved passwords, your other account, downloads and local favorites are kept.</string>
+</resources>

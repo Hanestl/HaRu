@@ -3,6 +3,7 @@ package com.hanestl.flule34.account
 import com.hanestl.flule34.R
 import com.hanestl.flule34.Site
 import com.hanestl.flule34.Video
+import com.hanestl.flule34.network.FeedPage
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -69,26 +70,28 @@ class PlaylistFilterTest {
     private val rows = listOf(video("1", "Test B", "20:00", "1,201"), video("2", "Test A", "5:00", "1.2K"),
         video("3", "Other", "1:00:00", "2万"), video("4", "Test A", "", ""))
 
-    @Test fun hanimeArtistPageRequestsLatestAndKeepsOnlyExactAuthorsInSiteOrder() = kotlinx.coroutines.test.runTest {
+    private val nova = CollectionItem("name:Nova", " Nova ", "")
+
+    @Test fun hanimeArtistPageKeepsSiteDefaultOrderAndOnlyExactAuthors() = kotlinx.coroutines.test.runTest {
         val videos = listOf("Nova Team", "  nOvA ", "", "NOVA", "Other").mapIndexed { i, author ->
             Video(Site.HANIME, "$i", "Nova", "", author = author)
         }
-        val page = hanimeArtistPage(" Nova ", 3) { site, query, number, filters ->
+        val page = hanimeArtistPage(nova, 3) { site, query, number, filters ->
             assertEquals(Site.HANIME, site)
             val url = com.hanestl.flule34.network.feedUrl(site, query, number, filters)
             assertEquals("/search", url.encodedPath)
             assertEquals("Nova", url.queryParameter("query"))
             assertEquals("3", url.queryParameter("page"))
-            assertEquals("最新上傳", url.queryParameter("sort"))
-            videos
+            assertNull(url.queryParameter("sort"))
+            FeedPage(videos)
         }
         assertEquals(listOf(videos[1], videos[3]), page.videos)
     }
 
     @Test fun hanimeArtistPageDoesNotFallBackWhenOnlyOtherAuthorsMatchSearch() = kotlinx.coroutines.test.runTest {
-        val result = hanimeArtistPage("Nova", 1) { _, _, _, _ ->
-            listOf(Video(Site.HANIME, "1", "Nova", "", author = "Nova Two"),
-                Video(Site.HANIME, "2", "Nova", "", author = " "))
+        val result = hanimeArtistPage(nova, 1) { _, _, _, _ ->
+            FeedPage(listOf(Video(Site.HANIME, "1", "Nova", "", author = "Nova Two"),
+                Video(Site.HANIME, "2", "Nova", "", author = " ")))
         }
         assertTrue(result.empty)
     }
@@ -98,10 +101,10 @@ class PlaylistFilterTest {
         val cache = ShelfCache()
         val key = ShelfKey(Site.HANIME, "user", Shelf.FOLLOWING, id = "artist")
         fun visit() = ShelfPages(cacheKey = key, cache = cache) { n ->
-            hanimeArtistPage("Nova", n) { _, _, number, _ ->
+            hanimeArtistPage(nova, n) { _, _, number, _ ->
                 calls += number
-                if (number > 4) emptyList() else listOf(Video(Site.HANIME, "$number", "Test", "",
-                    author = if (number == 4) "Nova" else "Other"))
+                FeedPage(if (number > 4) emptyList() else listOf(Video(Site.HANIME, "$number", "Test", "",
+                    author = if (number == 4) "Nova" else "Other")))
             }
         }
         visit().pageRead(1, PlaylistFilter()).invoke()
@@ -118,14 +121,14 @@ class PlaylistFilterTest {
     @Test fun hanimeArtistPageFallsBackIndependentlyOnUnlabelledPages() = kotlinx.coroutines.test.runTest {
         val calls = mutableListOf<Int>()
         val pages = ShelfPages { n ->
-            hanimeArtistPage("Nova", n) { _, _, number, _ ->
+            hanimeArtistPage(nova, n) { _, _, number, _ ->
                 calls.add(number)
-                when (number) {
+                FeedPage(when (number) {
                     1 -> listOf(Video(Site.HANIME, "1", "First", "", author = "Nova"))
                     2 -> listOf(Video(Site.HANIME, "2", "Second", "", author = "  "),
                         Video(Site.HANIME, "3", "Third", ""))
                     else -> emptyList()
-                }
+                })
             }
         }
         pages.pageRead(1, PlaylistFilter()).invoke()

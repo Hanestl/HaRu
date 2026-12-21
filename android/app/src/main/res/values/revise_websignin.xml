@@ -1,0 +1,6 @@
+<resources>
+    <string name="websignin_credentials">R34V sign-in details</string>
+    <string name="websignin_hint">Sign in on the official Hanime website. HaRu does not fill in or save your password.</string>
+    <string name="websignin_clear_legacy">Clear old Hanime sign-in details</string>
+    <string name="websignin_clear_note">Permanently delete all Hanime email addresses and passwords saved by earlier versions of HaRu on this device? This will not sign you out or affect R34V.</string>
+</resources>

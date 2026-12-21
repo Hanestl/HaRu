@@ -101,6 +101,7 @@ internal class ReverseSearchPages {
             val source = if (number == 1 && branch.index != 0) {
                 listing.resolveAlias(branch.source, resolve)
             } else branch.source
+            currentCoroutineContext().ensureActive()
             if (!fetched.add(source)) continue
             val response = try {
                 if (branch.index == 0) direct() else reverseSearchSlots.withPermit {
@@ -112,10 +113,11 @@ internal class ReverseSearchPages {
                 if (failedAlias == null) failedAlias = error
                 continue
             }
+            currentCoroutineContext().ensureActive()
             if (response.directFailure != null) return response
             for (video in response.videos) if (video.site == listing.site) rows.putIfAbsent(video.identity(), video)
             val ids = response.rawIds ?: response.videos.mapTo(hashSetOf()) { it.identity() }
-            if (ids.any { it !in branch.seen }) {
+            if (!response.end && ids.any { it !in branch.seen }) {
                 advances += (if (source == branch.source) branch else Branch(source, branch.index)) to ids
                 for (id in ids) progress += "${branch.index}:$id"
             }
@@ -123,6 +125,6 @@ internal class ReverseSearchPages {
         currentCoroutineContext().ensureActive()
         if (rows.isEmpty()) failedAlias?.let { throw it }
         remaining = advances.map { (branch, ids) -> branch.apply { seen.addAll(ids) } }
-        return FeedPage(rows.values.toList(), progress)
+        return FeedPage(rows.values.toList(), progress, end = remaining.isEmpty())
     }
 }

@@ -1,0 +1,6 @@
+<resources>
+    <string name="websignin_credentials">R34V 登录信息管理</string>
+    <string name="websignin_hint">请直接在 Hanime 官网登录。HaRu 不会填入或保存密码。</string>
+    <string name="websignin_clear_legacy">清除旧版 Hanime 登录信息</string>
+    <string name="websignin_clear_note">将永久删除旧版 HaRu 在本机保存的所有 Hanime 邮箱和密码。不会退出当前账号，也不影响 R34V。</string>
+</resources>

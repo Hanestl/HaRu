@@ -1,0 +1,4 @@
+<resources>
+    <string name="site_rate_limited">Too many requests. Please try again later.</string>
+    <string name="loading_video_grid">Loading videos</string>
+</resources>

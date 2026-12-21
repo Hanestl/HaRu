@@ -42,16 +42,15 @@ import com.hanestl.flule34.feed.FeedTile
 import com.hanestl.flule34.feed.PreviewDialog
 import com.hanestl.flule34.feed.searchMetadata
 import com.hanestl.flule34.player.PlaybackPauseHandle
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import kotlin.math.roundToInt
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.RoundedCornerShape
-import coil3.compose.AsyncImage
 import org.json.JSONArray
 import com.hanestl.flule34.player.VideoPlayer
+import com.hanestl.flule34.player.LocalPlayerStartupTime
+import com.hanestl.flule34.storage.storageId
 import com.hanestl.flule34.account.*
 import com.hanestl.flule34.downloads.DownloadButton
 import com.hanestl.flule34.storage.LibraryPicker
@@ -83,12 +82,8 @@ fun VideoGrid(videos: List<Video>, onVideo: (Video) -> Unit, modifier: Modifier 
 
 @Composable
 internal fun Cover(video: Video, modifier: Modifier) {
-    val blur = app().prefs.getBoolean("blurThumbnails", false)
-    Box(modifier.aspectRatio(16f / 9).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-        if (!blur || android.os.Build.VERSION.SDK_INT >= 31) {
-            AsyncImage(video.thumbnail, null, Modifier.matchParentSize().then(if (blur) Modifier.blur(24.dp) else Modifier),
-                contentScale = ContentScale.Crop)
-        }
+    Box(modifier.aspectRatio(16f / 9).clip(RoundedCornerShape(8.dp))) {
+        VideoCoverImage(video, Modifier.matchParentSize())
         if (video.duration.isNotBlank()) Text(video.duration,
             Modifier.align(Alignment.BottomEnd).padding(4.dp).background(Color.Black.copy(alpha = .66f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
             color = Color.White, style = MaterialTheme.typography.labelSmall)
@@ -148,13 +143,14 @@ internal fun DetailRequest(
         InvalidDetail(video, if (checking) null else failure ?: LoadIssue.GENERIC, back, retryLoad, { verify = true })
         return
     }
-    if (data == null) {
-        if (failure == null) DetailLoading(video, back) else DetailLoadError(failure.messageId, back, retryLoad)
-        return
-    }
-    content(data) {
-        if (failure != null) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("detail-refresh-error")) {
-            com.hanestl.flule34.feed.RetryLine(failure, { verify = true }, retryLoad)
+    val startedAt = remember(video, retry) { android.os.SystemClock.elapsedRealtime() }
+    CompositionLocalProvider(LocalPlayerStartupTime provides startedAt) {
+        if (data == null) {
+            if (failure == null) DetailLoading(video, back) else DetailLoadError(failure.messageId, back, retryLoad)
+        } else content(data) {
+            if (failure != null) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("detail-refresh-error")) {
+                com.hanestl.flule34.feed.RetryLine(failure, { verify = true }, retryLoad)
+            }
         }
     }
 }
@@ -201,7 +197,7 @@ private fun VideoDetailContent(
     val playback = remember(data.video.site, data.video.id) { PlaybackPauseHandle() }
     var target by remember(data.video) { mutableStateOf<Video?>(null) }
     val openRelated: (Video) -> Unit = { entry -> playback.pause(); open(entry) }
-    DetailInteractions(data, open) { actions, comments, subscription, marks, collectionAction ->
+    DetailInteractions(data, open) { actions, comments, subscriptions, marks, collectionAction ->
         DetailBody(data, grid, back, comments, playback) {
             DetailOverview(grid, data.related, columns, app.prefs.getBoolean("blurThumbnails", false),
                 app.prefs.getBoolean("preview", true), openRelated, { target = it }) {
@@ -219,12 +215,17 @@ private fun VideoDetailContent(
                         actions()
                     }
                 }
+                if (data.artists.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
+                    VideoArtists(data, subscriptions.hanime, openCollection, subscriptions.collection) { kind, name ->
+                        data.searchMetadata(kind, name, search)
+                    }
+                }
                 item(span = StaggeredGridItemSpan.FullLine) { VideoDescription(data) }
                 if (data.series.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
                     EpisodeSelector(data, columns, openRelated)
                 }
                 item(span = StaggeredGridItemSpan.FullLine) {
-                    VideoMetadata(data, subscription, openCollection, collectionAction, marks) { kind, name ->
+                    VideoMetadata(data, openCollection, collectionAction, marks) { kind, name ->
                         data.searchMetadata(kind, name, search)
                     }
                 }
@@ -299,6 +300,15 @@ internal fun DetailOverview(
     open: (Video) -> Unit, showPreview: (Video) -> Unit, header: LazyStaggeredGridScope.() -> Unit,
 ) {
     val compact = columns == 2
+    val relatedKeys = remember(related) {
+        val occurrences = mutableMapOf<String, Int>()
+        related.map { video ->
+            val id = video.storageId
+            val occurrence = occurrences.getOrElse(id) { 0 }
+            occurrences[id] = occurrence + 1
+            "related:$id:$occurrence"
+        }
+    }
     Box(Modifier.fillMaxSize()) {
         LazyVerticalStaggeredGrid(StaggeredGridCells.Fixed(columns), Modifier.fillMaxSize(), state = grid,
             horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -308,7 +318,7 @@ internal fun DetailOverview(
                     Text(stringResource(R.string.vdetail_related), style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 8.dp))
                 }
-                items(related.size) { index ->
+                items(related.size, key = { relatedKeys[it] }, contentType = { "related-video" }) { index ->
                     val entry = related[index]
                     Box(Modifier.padding(horizontal = if (compact) 2.dp else 16.dp, vertical = if (compact) 3.dp else 2.dp)) {
                         FeedTile(entry, hidden, preview, { open(entry) }, { showPreview(entry) },
@@ -340,15 +350,11 @@ private fun LoadingBlock(modifier: Modifier, radius: Int) {
 @Composable
 internal fun DetailLoading(video: Video, back: () -> Unit) {
     val card = remember(video) { PageSnapshots.fillMissing(video) }
-    val blur = app().prefs.getBoolean("blurThumbnails", false)
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).background(Color.Black)) {
-            if (card.thumbnail.isNotBlank() && (!blur || android.os.Build.VERSION.SDK_INT >= 31)) {
-                AsyncImage(card.thumbnail, null, Modifier.matchParentSize().then(if (blur) Modifier.blur(24.dp) else Modifier),
-                    contentScale = ContentScale.Crop)
-            }
+            VideoCoverImage(card, Modifier.matchParentSize(), cacheOnly = true)
             Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .38f)))
-            if (com.hanestl.flule34.player.delayedPlayerIndicator(true)) {
+            if (com.hanestl.flule34.player.delayedPlayerIndicator(true, LocalPlayerStartupTime.current)) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
             }
             IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.haru_go_back), tint = Color.White) }

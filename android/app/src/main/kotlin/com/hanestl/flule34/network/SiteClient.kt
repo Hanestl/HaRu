@@ -5,6 +5,8 @@ import com.hanestl.flule34.HaruApp
 import com.hanestl.flule34.DiagnosticEvent
 import android.webkit.CookieManager
 import com.hanestl.flule34.Site
+import com.hanestl.flule34.account.AccountSession
+import com.hanestl.flule34.account.accountSessions
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
@@ -14,6 +16,7 @@ import okhttp3.CookieJar
 import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -29,20 +32,54 @@ import kotlin.coroutines.resumeWithException
 const val USER_AGENT = "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 " +
     "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
-private val siteHosts = Site.values().map { it.base.toHttpUrl().host }
-private fun HttpUrl.isSite() = isHttps && siteHosts.any { host == it || host.endsWith(".$it") }
+private val siteHosts = Site.entries.associateWith { it.base.toHttpUrl().host }
+private fun HttpUrl.cookieSite(): Site? = if (!isHttps) null else siteHosts.entries.firstOrNull { (_, domain) ->
+    host == domain || host.endsWith(".$domain")
+}?.key
+
+// OkHttp invokes CookieJar on the interceptor thread, but only passes it a URL, not the
+// request. Keep each call’s original generations across redirects, including nested calls.
+internal class SessionCookies(
+    private val store: CookieJar, private val sessions: Map<Site, AccountSession> = accountSessions,
+) : CookieJar, Interceptor {
+    private val inFlight = ThreadLocal<Map<Site, AccountSession.Token>>()
+
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val previous = inFlight.get()
+        inFlight.set(sessions.mapValues { it.value.cookieToken() })
+        return try {
+            chain.proceed(chain.request())
+        } finally {
+            if (previous == null) inFlight.remove() else inFlight.set(previous)
+        }
+    }
+
+    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        val site = url.cookieSite() ?: return
+        val session = sessions.getValue(site)
+        // Explicit publication from a verified recovery runs outside the HTTP call.
+        val token = inFlight.get()?.getValue(site) ?: session.cookieToken()
+        session.withCookies(token) { store.saveFromResponse(url, cookies) }
+    }
+
+    override fun loadForRequest(url: HttpUrl): List<Cookie> {
+        val site = url.cookieSite() ?: return emptyList()
+        val session = sessions.getValue(site)
+        val token = inFlight.get()?.getValue(site) ?: session.cookieToken()
+        return session.withCookies(token) { store.loadForRequest(url) }.orEmpty()
+    }
+}
 
 private class BrowserCookies : CookieJar {
     private val manager by lazy { CookieManager.getInstance() }
 
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-        if (!url.isSite() || cookies.isEmpty()) return
+        if (cookies.isEmpty()) return
         for (cookie in cookies) manager.setCookie(url.toString(), cookie.toString())
         manager.flush()
     }
 
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
-        if (!url.isSite()) return emptyList()
         return manager.getCookie(url.toString()).orEmpty().split(';').mapNotNull { Cookie.parse(url, it.trim()) }
     }
 }
@@ -60,7 +97,11 @@ internal fun OkHttpClient.Builder.withSiteHeaders(): OkHttpClient.Builder = this
     }
 
 fun createClient(context: Context): OkHttpClient = OkHttpClient.Builder()
-    .cookieJar(BrowserCookies())
+    .apply {
+        val cookies = SessionCookies(BrowserCookies())
+        cookieJar(cookies)
+        addInterceptor(cookies)
+    }
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(30, TimeUnit.SECONDS)
     .withSiteHeaders()
@@ -69,6 +110,12 @@ fun createClient(context: Context): OkHttpClient = OkHttpClient.Builder()
         try {
             chain.proceed(chain.request()).also { response ->
                 if (response.code >= 400) app?.logEvent(DiagnosticEvent.HTTP_FAILURE, response.code)
+                if (response.code == 429 && app != null) {
+                    val host = response.request.url.host
+                    Site.entries.firstOrNull { it.base.toHttpUrl().host == host }?.let { site ->
+                        app.idlePreloader.rateLimited(site, retryAfterMs(response.header("Retry-After")))
+                    }
+                }
             }
         } catch (failure: IOException) {
             if (!chain.call().isCanceled()) app?.logEvent(DiagnosticEvent.NETWORK_FAILURE)
@@ -93,12 +140,18 @@ class HttpFailure(val status: Int, val retryAfterMs: Long? = null) : IOException
 
 internal enum class LoadIssue(val messageId: Int) {
     GENERIC(R.string.feed_failed), VERIFY(R.string.feed_failed),
+    RATE_LIMIT(R.string.site_rate_limited),
     SECURE(R.string.feed_secure_error), TIMEOUT(R.string.feed_timeout), UNREACHABLE(R.string.feed_unreachable),
 }
 
 internal fun Exception.loadIssue(): LoadIssue = when (this) {
     is VerificationRequired -> LoadIssue.VERIFY
-    is com.hanestl.flule34.account.AccountError -> if (label == R.string.account_verify) LoadIssue.VERIFY else LoadIssue.GENERIC
+    is HttpFailure -> if (status == 429) LoadIssue.RATE_LIMIT else LoadIssue.GENERIC
+    is com.hanestl.flule34.account.AccountError -> when (label) {
+        R.string.account_verify -> LoadIssue.VERIFY
+        R.string.site_rate_limited -> LoadIssue.RATE_LIMIT
+        else -> LoadIssue.GENERIC
+    }
     is javax.net.ssl.SSLException -> LoadIssue.SECURE
     is java.net.SocketTimeoutException -> LoadIssue.TIMEOUT
     is java.net.UnknownHostException, is java.net.ConnectException -> LoadIssue.UNREACHABLE
@@ -184,13 +237,15 @@ internal suspend fun OkHttpClient.fetchPage(url: HttpUrl, page: Int = 1, probe: 
     var attempt = 0
     while (true) {
         val response = newCall(request).readPage()
+        // A rate limit is not a request for verification, even with a challenge-shaped body.
+        if (response.code == 429) return response
         if (response.code == 404 && page > 1) return response
         if (response.headers["cf-mitigated"].equals("challenge", true) || isChallenge(response.body)) {
             throw VerificationRequired(url.toString())
         }
         if (response.isSuccessful || probe) return response
         val retry = retryAfterMs(response.headers["Retry-After"])
-        if (attempt >= 2 || response.code !in setOf(429, 500, 502, 503, 504) || (retry ?: 0L) > 2000L) {
+        if (attempt >= 2 || response.code !in setOf(500, 502, 503, 504) || (retry ?: 0L) > 2000L) {
             return response
         }
         delay(retry ?: (250L shl attempt))
