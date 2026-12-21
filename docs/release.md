@@ -35,7 +35,7 @@ cd android
 .\gradlew.bat :app:assembleRelease
 ```
 
-CI 在 Android 10（API 29）x86_64 模拟器上运行至少 51 项[离线回归用例](../tool/run_device_ci.sh)，覆盖下载恢复、旧库迁移、播放及部分界面。该脚本专用于临时 Linux 运行器。本地完整设备测试请使用上面的 Gradle 命令和专用测试设备。
+推送与拉取请求只执行一组构建、单元测试、Debug Lint、原生包和升级规则检查。Release 工作流保留 Release Lint、签名与升级校验。需要完整设备回归时，在 GitHub Actions 手动运行 CI，使用 API 24、25、29、33、35、37 模拟器分批执行[离线回归用例](../tool/run_device_ci.sh)。该脚本专用于临时 Linux 运行器。本地完整设备测试请使用上面的 Gradle 命令和专用测试设备。
 
 SAF 测试使用应用私有目录及受控 DocumentsProvider，模拟权限撤销、空间不足、返回旧 ID、管道短读、未知尺寸和中断恢复。它不代表所有云盘或可移除介质。发布前另用空白测试目录检查实际提供者；对于无法核实的旧文档，不覆盖、不删除，保留本地副本，待恢复授权或更换目录后重试。
 

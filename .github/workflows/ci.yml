@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[24,25,29,33,35,37]' || '[24,29,35,37]') }}
+        api: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[24,25,29,33,35,37]' || '["build"]') }}
     timeout-minutes: 90
     steps:
       - name: 检出代码
@@ -47,12 +47,13 @@ jobs:
 
       - name: 验证原生工程
         working-directory: android
-        run: bash gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:lintRelease :app:assembleDebug :app:assembleDebugAndroidTest
+        run: bash gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug ${{ github.event_name == 'workflow_dispatch' && ':app:assembleDebugAndroidTest' || '' }}
 
       - name: 校验原生包内容及双架构
         run: pwsh -NoProfile -File tool/verify_native_apk.ps1 -Apk android/app/build/outputs/apk/debug/app-debug.apk
 
       - name: 在 Android API ${{ matrix.api }} 模拟器上执行离线回归测试
+        if: github.event_name == 'workflow_dispatch'
         env:
           HARU_DEVICE_API: ${{ matrix.api }}
         timeout-minutes: 55
@@ -63,7 +64,7 @@ jobs:
         run: sha256sum app-debug.apk > SHA256SUMS.txt
 
       - name: 上传 Debug 构建
-        if: matrix.api == 29
+        if: github.event_name != 'workflow_dispatch' || matrix.api == 29
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: haru-debug-${{ github.sha }}
