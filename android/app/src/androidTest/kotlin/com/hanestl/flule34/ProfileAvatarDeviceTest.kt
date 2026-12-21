@@ -84,7 +84,7 @@ class ProfileAvatarDeviceTest {
     }
 
     @Test fun scopedPixelsClearAndDoNotCachePrivateResponses() = runBlocking {
-        check(app.packageName.endsWith(".regression.nativedebug"))
+        requireOfflineDebugApp(app)
         val calls = java.util.concurrent.atomic.AtomicInteger()
         var hidden = false
         var user = "42"

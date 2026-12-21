@@ -1,12 +1,7 @@
 package com.hanestl.flule34.player
 
-import android.graphics.Bitmap
-import android.graphics.Color
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
-import android.view.PixelCopy
 import android.view.SurfaceView
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.EnterTransition
@@ -26,6 +21,7 @@ import com.hanestl.flule34.HaruApp
 import com.hanestl.flule34.Site
 import com.hanestl.flule34.Stream
 import com.hanestl.flule34.Video
+import com.hanestl.flule34.requireOfflineDebugApp
 import java.net.InetAddress
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -119,35 +115,23 @@ private class SlowClip(private val data: ByteArray) : Closeable {
 class ActiveReturnTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
-    private fun pixel(view: SurfaceView): Int {
-        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
-        val latch = CountDownLatch(1)
-        var result = PixelCopy.ERROR_UNKNOWN
-        PixelCopy.request(view, bitmap, { status ->
-            result = status
-            latch.countDown()
-        }, Handler(Looper.getMainLooper()))
-        check(latch.await(3, TimeUnit.SECONDS)) { "No video surface copy completed" }
-        return try {
-            if (result == PixelCopy.SUCCESS) bitmap.getPixel(4, 4) else Color.TRANSPARENT
-        } finally { bitmap.recycle() }
-    }
-
     @Test fun loopWhileLoadingResumesAtRangeWithoutBuffering() {
         val runner = InstrumentationRegistry.getInstrumentation()
         val app = ui.activity.application as HaruApp
-        check(app.packageName.endsWith(".regression.nativedebug"))
+        requireOfflineDebugApp(app)
         runBlocking { withTimeout(10_000) { app.ready.first { it } } }
         val original = app.prefs.all
         val clip = runner.context.assets.open("haru-colors.mp4").use { it.readBytes() }
         val shown = mutableStateOf(true)
+        var current = true
         val handle = PlaybackPauseHandle()
+        val frames = ClipFrames(handle)
         fun report(value: String) = runner.sendStatus(2, Bundle().apply { putString("stream", "ActiveReturn: $value\n") })
         fun surface() = ui.runOnUiThread {
             ui.activity.window.decorView.allViews.filterIsInstance<SurfaceView>().singleOrNull()
                 ?.takeIf { it.holder.surface.isValid }
         }
-        fun red() = surface()?.let { Color.red(pixel(it)) > 180 } == true
+        fun red() = frames.red(surface())
         SlowClip(clip).use { server ->
             val video = Video(Site.R34, UUID.randomUUID().toString(), "Local active return", server.url)
             val item = Detail(video, listOf(Stream(server.url, "180p")))
@@ -166,7 +150,7 @@ class ActiveReturnTest {
                             composable("list") {}
                             composable("detail") {
                                 VideoPlayer(item, onBack = { nav.popBackStack() }, pauseHandle = handle,
-                                    currentDetail = { it === item })
+                                    currentDetail = { current && it === item })
                             }
                         }
                     }
@@ -236,14 +220,14 @@ class ActiveReturnTest {
                 report("resumeOffset=${server.offsets[1]} tailBytes=${server.bytes.get() - server.split}")
                 check(server.offsets[1] == server.split && server.bytes.get() == clip.size)
                 stage = "blue"
-                ui.waitUntil(8_000) { surface()?.let { Color.blue(pixel(it)) > 180 } == true }
+                ui.waitUntil(8_000) { frames.blue(surface()) }
             } catch (error: Throwable) {
                 report("stage=$stage bytes=${server.bytes.get()} offsets=${server.offsets.take(4)} error=${error.javaClass.simpleName}")
                 throw error
             } finally {
                 app.prefs.edit().putBoolean("rememberPlaybackProgress", false).apply()
                 try {
-                    ui.runOnIdle { handle.pause(); shown.value = false }
+                    ui.runOnIdle { current = false; handle.pause(); shown.value = false }
                     ui.waitForIdle()
                 } finally {
                     try { runBlocking { app.store.removeHistory(video) } } finally {

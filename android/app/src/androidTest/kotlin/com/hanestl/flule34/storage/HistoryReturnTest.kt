@@ -32,7 +32,7 @@ class HistoryReturnTest {
 
     @Test fun pausedReturnDoesNotRetimestampAndDeletionDropsHeldPosition() {
         val app = ui.activity.application as HaruApp
-        check(app.packageName.endsWith(".regression.nativedebug"))
+        com.hanestl.flule34.requireOfflineDebugApp(app)
         runBlocking { withTimeout(10_000) { app.ready.first { it } } }
         val clip = InstrumentationRegistry.getInstrumentation().context.assets.open("haru-colors.mp4").use { it.readBytes() }
         MockWebServer().use { server ->

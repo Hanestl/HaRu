@@ -1,12 +1,7 @@
 package com.hanestl.flule34.player
 
-import android.graphics.Bitmap
-import android.graphics.Color
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
-import android.view.PixelCopy
 import android.view.SurfaceView
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.EnterTransition
@@ -27,10 +22,9 @@ import com.hanestl.flule34.HaruApp
 import com.hanestl.flule34.Site
 import com.hanestl.flule34.Stream
 import com.hanestl.flule34.Video
+import com.hanestl.flule34.requireOfflineDebugApp
 import java.net.InetAddress
 import java.util.UUID
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.first
@@ -48,21 +42,6 @@ import org.junit.Test
 class DetailReplayTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
-    // Sample the decoder output, not the black Compose background or control overlay.
-    private fun pixel(view: SurfaceView): Int {
-        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
-        val latch = CountDownLatch(1)
-        var result = PixelCopy.ERROR_UNKNOWN
-        PixelCopy.request(view, bitmap, { status ->
-            result = status
-            latch.countDown()
-        }, Handler(Looper.getMainLooper()))
-        check(latch.await(3, TimeUnit.SECONDS)) { "No video surface copy completed" }
-        return try {
-            if (result == PixelCopy.SUCCESS) bitmap.getPixel(4, 4) else Color.TRANSPARENT
-        } finally { bitmap.recycle() }
-    }
-
     @Test fun reenterReadyH264WithoutLoadingOrReadingAgain() = exercise(reusable = true)
     @Test fun reenterLoopingH264AfterPrefetchSettles() = exercise(reusable = true, loop = true)
     @Test fun reenterAfterPlayingH264KeepsPosition() = exercise(reusable = true, watched = true)
@@ -72,13 +51,15 @@ class DetailReplayTest {
     private fun exercise(reusable: Boolean, loop: Boolean = false, watched: Boolean = false, navigate: Boolean = false) {
         val runner = InstrumentationRegistry.getInstrumentation()
         val app = ui.activity.application as HaruApp
-        check(app.packageName.endsWith(".nativedebug"))
+        requireOfflineDebugApp(app)
         runBlocking { withTimeout(10_000) { app.ready.first { it } } }
         val settings = app.prefs.all
         val bytes = runner.context.assets.open("haru-colors.mp4").use { it.readBytes() }
         val served = AtomicLong()
         val shown = mutableStateOf(true)
+        var current = true
         val handle = PlaybackPauseHandle()
+        val frames = ClipFrames(handle)
         val server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -100,7 +81,7 @@ class DetailReplayTest {
             ui.activity.window.decorView.allViews.filterIsInstance<SurfaceView>().singleOrNull()
                 ?.takeIf { it.holder.surface.isValid }
         }
-        fun hasRed() = surface()?.let { Color.red(pixel(it)) > 180 } == true
+        fun hasRed() = frames.red(surface())
         try {
             // Short clips can preload several loop iterations before the first frame is drawn.
             app.prefs.edit().putBoolean("autoplay", false).putBoolean("loop", loop)
@@ -117,10 +98,10 @@ class DetailReplayTest {
                             composable("list") {}
                             composable("detail") {
                                 VideoPlayer(item, onBack = { nav.popBackStack() }, pauseHandle = handle,
-                                    currentDetail = { it === item })
+                                    currentDetail = { current && it === item })
                             }
                         }
-                    } else VideoPlayer(item, onBack = {}, pauseHandle = handle, currentDetail = { it === item })
+                    } else VideoPlayer(item, onBack = {}, pauseHandle = handle, currentDetail = { current && it === item })
                 }
             }
             if (navigate) ui.runOnIdle { nav.navigate("detail") }
@@ -192,11 +173,11 @@ class DetailReplayTest {
                     "bufferMs=$buffered->$remaining firstBytes=$before extraBytes=$delta\n")
             })
             ui.runOnIdle { second.seekTo(7_000L); second.play() }
-            ui.waitUntil(5_000) { surface()?.let { Color.blue(pixel(it)) > 180 } == true }
+            ui.waitUntil(5_000) { frames.blue(surface()) }
             ui.runOnIdle { assertEquals(if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF, second.repeatMode) }
         } finally {
             if (watched) app.prefs.edit().putBoolean("rememberPlaybackProgress", false).commit()
-            ui.runOnIdle { handle.pause(); shown.value = false }
+            ui.runOnIdle { current = false; handle.pause(); shown.value = false }
             ui.waitForIdle()
             if (watched) runBlocking { app.store.removeHistory(item.video) }
             app.prefs.edit().apply {

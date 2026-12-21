@@ -20,8 +20,12 @@ sudo chgrp "$(id -gn)" /dev/kvm
 sudo chmod g+rw /dev/kvm
 export ANDROID_SERIAL=emulator-5554
 adb start-server
+# SwiftShader runners have no hardware video device. Avoid the host AVC bridge
+# on newer images; the guest still has to decode and display the real H.264 clip.
+codec_flags=()
+if (( api >= 35 )); then codec_flags=(-feature -HardwareDecoder); fi
 emulator -avd haru_ci -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot \
-  -gpu swiftshader -camera-back none -camera-front none > "$RUNNER_TEMP/haru-emulator.log" 2>&1 &
+  -gpu swiftshader "${codec_flags[@]}" -camera-back none -camera-front none > "$RUNNER_TEMP/haru-emulator.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
 for _ in {1..150}; do
@@ -34,6 +38,7 @@ for _ in {1..150}; do
 done
 [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
 adb shell wm dismiss-keyguard
+adb shell svc power stayon true
 for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
   adb shell settings put global "$scale" 0
 done

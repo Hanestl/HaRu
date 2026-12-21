@@ -2,21 +2,19 @@ package com.hanestl.flule34.player
 
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
-import android.graphics.Bitmap
-import android.graphics.Color
-import android.os.Handler
-import android.os.Looper
-import android.view.PixelCopy
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.core.view.allViews
 import androidx.media3.common.Player
 import androidx.test.platform.app.InstrumentationRegistry
@@ -27,10 +25,9 @@ import com.hanestl.flule34.R
 import com.hanestl.flule34.Site
 import com.hanestl.flule34.Stream
 import com.hanestl.flule34.Video
+import com.hanestl.flule34.requireOfflineDebugApp
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -42,24 +39,9 @@ import org.junit.Test
 class FullscreenSurfaceTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
-    // Sample the decoder output, not the black Compose background or control overlay.
-    private fun pixel(view: SurfaceView): Int {
-        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
-        val latch = CountDownLatch(1)
-        var result = PixelCopy.ERROR_UNKNOWN
-        PixelCopy.request(view, bitmap, { status ->
-            result = status
-            latch.countDown()
-        }, Handler(Looper.getMainLooper()))
-        check(latch.await(3, TimeUnit.SECONDS)) { "No video surface copy completed" }
-        return try {
-            if (result == PixelCopy.SUCCESS) bitmap.getPixel(4, 4) else Color.TRANSPARENT
-        } finally { bitmap.recycle() }
-    }
-
     @Test fun videoSurfaceSurvivesLandscapeRoundTrip() {
         val app = ui.activity.application as HaruApp
-        check(app.packageName.endsWith(".nativedebug"))
+        requireOfflineDebugApp(app)
         runBlocking { withTimeout(10_000) { app.ready.first { it } } }
         val before = ui.runOnIdle { ui.activity.requestedOrientation }
         val settings = app.prefs.all
@@ -67,6 +49,8 @@ class FullscreenSurfaceTest {
         val video = Video(Site.R34, UUID.randomUUID().toString(), "Offline H264", file.toURI().toString())
         val detail = Detail(video, listOf(Stream(file.path, "180p")))
         val handle = PlaybackPauseHandle()
+        val frames = ClipFrames(handle)
+        val shown = mutableStateOf(true)
         var destroyed = 0
         val monitor = object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) = Unit
@@ -79,7 +63,7 @@ class FullscreenSurfaceTest {
                 app.resources.configuration.orientation == orientation && ui.onNodeWithTag(tag).isDisplayed()
             }
         }
-        fun red() = Color.red(pixel(ui.runOnUiThread { surface() })) > 180
+        fun red() = frames.red(ui.runOnUiThread { surface() })
         try {
             InstrumentationRegistry.getInstrumentation().context.assets.open("haru-colors.mp4").use { input ->
                 file.outputStream().use { input.copyTo(it) }
@@ -89,7 +73,7 @@ class FullscreenSurfaceTest {
             ui.activityRule.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
             ui.waitUntil(10_000) { app.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
             ui.setContent {
-                MaterialTheme { DetailBody(detail, rememberLazyListState(), playback = handle) {} }
+                if (shown.value) MaterialTheme { DetailBody(detail, rememberLazyListState(), playback = handle) {} }
             }
             ui.waitUntil(10_000) { ui.runOnUiThread { handle.current?.playbackState == Player.STATE_READY } }
             val original = ui.runOnIdle { surface().also { it.holder.addCallback(monitor) } }
@@ -101,6 +85,10 @@ class FullscreenSurfaceTest {
                 // Verify a held frame and a moving stream. Slow the second lap to keep it in
                 // the red portion of this short fixture even when the device rotates slowly.
                 if (round == 1) ui.runOnIdle { player.setPlaybackSpeed(.25f); player.play() }
+                if (!full.isDisplayed()) {
+                    ui.onNodeWithTag("inline-gestures").performTouchInput { click() }
+                    ui.waitUntil(3_000) { full.isDisplayed() }
+                }
                 full.performClick()
                 awaitMode("fullscreen-gestures", Configuration.ORIENTATION_LANDSCAPE)
                 ui.runOnIdle { assertSame(original, surface()) }
@@ -119,10 +107,11 @@ class FullscreenSurfaceTest {
             }
             // The bundled clip changes from red to blue. Verify fresh frames on the same output.
             ui.runOnIdle { player.setPlaybackSpeed(1f); player.seekTo(7_000); player.play() }
-            ui.waitUntil(5_000) { Color.blue(pixel(original)) > 180 }
+            ui.waitUntil(5_000) { frames.blue(original) }
             ui.runOnIdle { original.holder.removeCallback(monitor) }
         } finally {
-            ui.runOnIdle { handle.pause(); ui.activity.requestedOrientation = before }
+            ui.runOnIdle { handle.pause(); shown.value = false }
+            ui.runOnIdle { ui.activity.requestedOrientation = before }
             app.prefs.edit().apply {
                 for (key in listOf("fullscreenOrientation", "autoplay", "rememberPlaybackProgress")) {
                     when (val value = settings[key]) {

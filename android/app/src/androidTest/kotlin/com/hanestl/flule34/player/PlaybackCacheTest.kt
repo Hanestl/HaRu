@@ -261,7 +261,7 @@ class PlaybackCacheTest {
                     player.play()
                     withTimeout(15_000) {
                         while (frames == prior || player.currentPosition < 150L || player.bufferedPosition < player.duration - 100L) {
-                            check(player.playerError == null)
+                            player.playerError?.let { throw AssertionError("Clip playback failed: ${it.errorCodeName}", it) }
                             delay(40)
                         }
                     }

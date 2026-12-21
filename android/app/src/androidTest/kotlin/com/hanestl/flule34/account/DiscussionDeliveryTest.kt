@@ -1,20 +1,29 @@
 package com.hanestl.flule34.account
 
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hanestl.flule34.R
 import com.hanestl.flule34.Site
 import com.hanestl.flule34.Video
+import com.hanestl.flule34.prepareLegacyFocusRoot
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
 class DiscussionDeliveryTest {
-    @get:Rule val ui = createComposeRule()
+    @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
     private fun label(id: Int) = InstrumentationRegistry.getInstrumentation().targetContext.getString(id)
     private val video = Video(Site.HANIME, "offline", "Sample", "")
+
+    @Before fun prepareFocus() {
+        // Mirror MainActivity so clearing the draft cannot refocus it on pre-28 devices.
+        ui.activityRule.scenario.onActivity { it.prepareLegacyFocusRoot() }
+    }
 
     @Test fun deliveredCommentWithEmptyListRetriesTheReadOnly() {
         var writes = 0
@@ -35,8 +44,12 @@ class DiscussionDeliveryTest {
         ui.onNodeWithText(label(R.string.discussion_sent_refresh_failed)).assertIsDisplayed()
         ui.onNodeWithText(label(R.string.discussion_empty)).assertDoesNotExist()
         send.assertIsNotEnabled()
-        ui.onNodeWithText(label(R.string.account_retry)).performClick()
-        ui.onNodeWithText("Published").assertIsDisplayed()
+        // The centered retry button moves while the IME closes after sending.
+        ui.onNodeWithText(label(R.string.account_retry)).assertIsDisplayed().assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick) { check(it()) }
+        val published = ui.onNodeWithText("Published")
+        ui.waitUntil(5000) { published.isDisplayed() }
+        published.assertIsDisplayed()
         ui.runOnIdle { check(writes == 1 && reads == 2) }
     }
 

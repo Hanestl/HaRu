@@ -31,7 +31,7 @@ class QueueFailureGuardTest {
 
     @Test fun oldEpisodeEndingDoesNotReplaceManualFailureOrRetryTheWrongItem() {
         val app = ui.activity.application as HaruApp
-        check(app.packageName.endsWith(".regression.nativedebug"))
+        com.hanestl.flule34.requireOfflineDebugApp(app)
         runBlocking { withTimeout(10_000) { app.ready.first { it } } }
         val file = File.createTempFile("guard-", ".wav", app.cacheDir)
         val videos = List(3) { Video(Site.R34, UUID.randomUUID().toString(), "Item $it", file.toURI().toString()) }

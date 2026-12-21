@@ -1,5 +1,8 @@
 package com.hanestl.flule34
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
@@ -10,7 +13,9 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -41,7 +46,20 @@ class OpaqueRouteTest {
                 }
             }
         }
-        fun frame() = ui.onNodeWithTag("frame").captureToImage().toPixelMap()
+        fun frame(): androidx.compose.ui.graphics.PixelMap {
+            val node = ui.onNodeWithTag("frame").assertIsDisplayed()
+            if (Build.VERSION.SDK_INT >= 26) return node.captureToImage().toPixelMap()
+            // PixelCopy(Window) requires API 26. Sample the same frame rectangle on
+            // API 24/25 by drawing only that part of the Compose host into a bitmap.
+            val target = node.fetchSemanticsNode()
+            val host = (target.root as ViewRootForTest).view
+            val bounds = target.boundsInRoot
+            return ui.runOnIdle {
+                val bitmap = Bitmap.createBitmap(bounds.width.toInt(), bounds.height.toInt(), Bitmap.Config.ARGB_8888)
+                host.draw(Canvas(bitmap).apply { translate(-bounds.left, -bounds.top) })
+                bitmap.asImageBitmap().toPixelMap()
+            }
+        }
         ui.waitForIdle()
         ui.mainClock.autoAdvance = false
         var samples = 0

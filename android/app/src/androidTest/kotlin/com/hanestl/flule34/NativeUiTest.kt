@@ -152,13 +152,7 @@ class NativeUiTest {
         check(appearance() == original)
     }
 
-    private fun checkIsolatedPackage() {
-        check(app.packageName in setOf(
-            "com.hanestl.flule34.nativedebug",
-            "com.hanestl.flule34.regression.nativedebug",
-            "com.hanestl.flule34.perf.regression.nativedebug",
-        ))
-    }
+    private fun checkIsolatedPackage() = requireOfflineDebugApp(app)
 
     private fun awaitNode(matcher: SemanticsMatcher) {
         ui.waitUntil(10_000) { ui.onAllNodes(matcher).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
@@ -3902,8 +3896,15 @@ class NativeUiTest {
                 .fetchSemanticsNode().boundsInRoot.top
         }
         check(positions.zipWithNext().all { (a, b) -> a < b })
-        val absent = if (site == Site.HANIME) R.string.account_lists else R.string.account_saved
-        ui.onNodeWithText(app.getString(absent)).assertDoesNotExist()
+        // In English, both the device and website call this action “Watch later”.
+        val website = hasAnyAncestor(hasTestTag("menu-site"))
+        val device = hasAnyAncestor(hasTestTag("menu-device"))
+        ui.onNode(device and hasText(app.getString(R.string.device_later))).assertHasClickAction()
+        ui.onNode(website and hasText(app.getString(R.string.account_login))).assertHasClickAction()
+        for (id in listOf(R.string.account_lists, R.string.account_saved, R.string.card_manage_favorite,
+            R.string.card_manage_like, R.string.card_manage_saved)) {
+            ui.onNode(website and hasText(app.getString(id))).assertDoesNotExist()
+        }
         val sheet = hasTestTag("signin-${site.name}")
         val shelf = com.hanestl.flule34.storage.LocalShelf.LATER
         try {

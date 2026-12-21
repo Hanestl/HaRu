@@ -67,16 +67,19 @@ class FeedRecoveryUiTest {
                     })
             }
         }
-        val subscribed = ui.activity.getString(R.string.uploader_subscribed)
+        val unsubscribe = ui.onNodeWithContentDescription(
+            ui.activity.getString(R.string.account_unfollow) + "，" + uploader.name
+        )
         val follow = ui.activity.getString(R.string.account_follow)
-        ui.waitUntil(5000) { ui.onAllNodesWithText(subscribed).fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(5000) { unsubscribe.isDisplayed() }
+        unsubscribe.assertIsEnabled().assertHasClickAction()
         ui.runOnIdle { active.value = false }
-        ui.onNodeWithText(subscribed).assertDoesNotExist()
+        unsubscribe.assertDoesNotExist()
         ui.onNodeWithText(follow).assertIsDisplayed()
         ui.runOnIdle { active.value = true }
         ui.waitUntil(5000) { calls.size == 2 }
         ui.onNodeWithText(follow).assertIsDisplayed()
-        ui.onNodeWithText(subscribed).assertDoesNotExist()
+        unsubscribe.assertDoesNotExist()
         ui.runOnIdle { check(calls == listOf(1, 1)) }
     }
 }
