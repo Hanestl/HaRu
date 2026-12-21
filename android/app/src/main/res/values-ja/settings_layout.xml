@@ -1,0 +1,26 @@
+<resources>
+    <string name="prefs_accounts">サイトのアカウント</string>
+    <string name="prefs_app">アプリ設定</string>
+    <string name="prefs_other">その他</string>
+    <string name="prefs_appearance">外観</string>
+    <string name="prefs_layout">レイアウト</string>
+    <string name="prefs_network">画質とネットワーク</string>
+    <string name="prefs_behavior">再生動作</string>
+    <string name="prefs_display">画面と向き</string>
+    <string name="prefs_content">ブラウジング</string>
+    <string name="prefs_loading">先読み</string>
+    <string name="prefs_storage">ストレージ</string>
+    <string name="prefs_access">権限</string>
+    <string name="prefs_allowed">許可済み</string>
+    <string name="prefs_blocked">未許可</string>
+    <string name="prefs_cache_limit">動画キャッシュの上限</string>
+    <string name="prefs_off">オフ</string>
+    <string name="prefs_limit_hint">再生済みの部分を再利用します。ダウンロードには影響しません。</string>
+    <string name="prefs_cache">キャッシュ</string>
+    <string name="prefs_history">履歴</string>
+    <string name="prefs_videos">動画キャッシュ</string>
+    <string name="prefs_pages">ページとプロフィールのキャッシュ</string>
+    <string name="prefs_clear_videos">再生キャッシュを削除しますか？ダウンロード済みの動画と再生位置は残ります。</string>
+    <string name="prefs_clear_pages">ページとプロフィールのキャッシュを削除しますか？ログイン状態、保存したパスワードと端末のお気に入りは残ります。</string>
+    <string name="prefs_support">ヘルプと情報</string>
+</resources>

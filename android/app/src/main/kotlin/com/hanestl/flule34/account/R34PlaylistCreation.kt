@@ -2,6 +2,7 @@ package com.hanestl.flule34.account
 
 import com.hanestl.flule34.Site
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 
 // An empty shell, another account or a partial directory cannot establish that an ID is new.
 internal fun r34PlaylistIds(html: String, owner: String): Set<String> {
@@ -24,7 +25,20 @@ internal suspend fun matchesR34Creation(
     // A reordered page (including an old playlist moving up from page two) is not a creation.
     if (after.size != before.size + 1 || !after.containsAll(before)) return false
     val id = (after - before).single()
-    val form = edit(id) ?: return false
-    return form.title == fields["title"] && form.description == fields["description"] &&
-        fields["is_private"] == (if (form.privateList) "1" else "0")
+    return edit(id)?.matchesSubmittedFields(fields) == true
 }
+
+private val editPath = Regex("/edit-playlist/([0-9]+)/")
+
+// Only an ambiguous edit may read back its original target, never the redirect destination.
+internal suspend fun matchesR34Edit(
+    path: String, fields: Map<String, String>, read: suspend () -> Document,
+): Boolean {
+    if (fields["action"] != "change_complete") return false
+    val id = editPath.matchEntire(path)?.groupValues?.get(1) ?: return false
+    return PlaylistEditParser.parse(Site.R34, id, read())?.matchesSubmittedFields(fields) == true
+}
+
+private fun PlaylistForm.matchesSubmittedFields(fields: Map<String, String>) =
+    title == fields["title"] && description == fields["description"] &&
+        fields["is_private"] == (if (privateList) "1" else "0")

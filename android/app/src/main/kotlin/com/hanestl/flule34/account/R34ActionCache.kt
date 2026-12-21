@@ -31,12 +31,14 @@ internal class R34Favorites(
 ) {
     data class Snapshot(val stamp: Long, val startedAt: Long)
 
-    private data class Membership(val value: Boolean, val stamp: Long, val writtenAt: Long? = null) {
+    private data class Membership(val value: Boolean, val stamp: Long, val observedAt: Long,
+                                  val writtenAt: Long? = null) {
         fun protectedAt(startedAt: Long) = writtenAt != null && startedAt - writtenAt < 30_000L
     }
 
     private class Entry {
         var actions: Actions? = null
+        var loadedAt = 0L
         var control: Membership? = null
         var published = 0L
         val playlistWrites = mutableMapOf<String, Membership>()
@@ -52,10 +54,18 @@ internal class R34Favorites(
 
     private var owner: String? = null
     // Only shelf hits and writes need to outlive the bounded detail cache.
-    private val known = mutableMapOf<String, Membership>()
+    private val known = object : LinkedHashMap<String, Membership>(256, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Membership>?) = size > 4096
+    }
     private var revision = 0L
     private var sessionStart = 0L
     private var shelfStart = 0L
+
+    @Synchronized fun clear() {
+        details.clear()
+        known.clear()
+        shelfStart = ++sequence
+    }
 
     @Synchronized fun session(user: String?, renew: Boolean = false): Snapshot {
         if (renew || user != owner) {
@@ -84,7 +94,7 @@ internal class R34Favorites(
             // Block late pages even for ids that were not yet cached. Preserve newer
             // controls, shelf hits and local writes still in their propagation window.
             shelfStart = before.stamp
-            val removed = Membership(false, before.stamp)
+            val removed = Membership(false, before.stamp, nowMillis())
             fun reconcile(state: Membership?) =
                 if (state != null && (state.stamp > before.stamp || state.protectedAt(before.startedAt))) state else removed
             for (entry in known.entries) entry.setValue(reconcile(entry.value))
@@ -97,11 +107,13 @@ internal class R34Favorites(
             val state = membership(video.id)
             // Ordinary pages prove inclusion only. Use request start, not arrival.
             if (state != null && (before.stamp < state.stamp || state.protectedAt(before.startedAt))) continue
-            known[video.id] = Membership(true, before.stamp)
+            known[video.id] = Membership(true, before.stamp, nowMillis())
         }
     }
 
-    private fun membership(id: String) = known[id] ?: details[id]?.control
+    private fun membership(id: String) = (known[id] ?: details[id]?.control)?.takeIf {
+        nowMillis() - it.observedAt in 0L until INTERACTION_FRESH_MS
+    }
 
     @Synchronized fun resolve(user: String?, id: String, parsed: Actions): Actions {
         if (user == null || user != owner) return parsed
@@ -111,7 +123,8 @@ internal class R34Favorites(
 
     @Synchronized fun cached(user: String?, id: String): R34Buttons {
         if (owner != user) return R34Buttons()
-        val actions = details[id]?.actions?.let { resolve(user, id, it) }
+        val actions = details[id]?.takeIf { nowMillis() - it.loadedAt in 0L until INTERACTION_FRESH_MS }
+            ?.actions?.let { resolve(user, id, it) }
         return R34Buttons(actions, membership(id)?.value ?: actions?.favorite)
     }
 
@@ -123,7 +136,7 @@ internal class R34Favorites(
             // pin the local value forever if another client changed it meanwhile.
             if (state.value != favorite && state.protectedAt(startedAt)) return
         }
-        val observed = Membership(favorite, request)
+        val observed = Membership(favorite, request, nowMillis())
         if (id in known) known[id] = observed else slot.control = observed
     }
 
@@ -164,6 +177,7 @@ internal class R34Favorites(
                         lists = if (pending.value) lists + playlist else lists - playlist
                     }
                 }
+                slot.loadedAt = nowMillis()
                 slot.actions = parsed.copy(playlists = lists, comments = emptyList())
                 slot.published = request
             }
@@ -178,7 +192,7 @@ internal class R34Favorites(
             if (user != owner || before.stamp < sessionStart) requireLogin()
             // A deleted list can no longer confirm an earlier add. Retire that override
             // and prevent an in-flight detail response from adding the list back.
-            val deletion = Membership(false, ++sequence, nowMillis())
+            val deletion = nowMillis().let { Membership(false, ++sequence, it, it) }
             for (slot in details.values) {
                 slot.playlistWrites[playlist] = deletion
                 slot.actions = slot.actions?.let { it.copy(playlists = it.playlists - playlist) }
@@ -199,10 +213,10 @@ internal class R34Favorites(
             if (playlist == null) {
                 revision = ++sequence
                 shelfStart = revision
-                known[id] = Membership(add, revision, nowMillis())
+                known[id] = nowMillis().let { Membership(add, revision, it, it) }
             } else {
                 val slot = entry(id)
-                slot.playlistWrites[playlist] = Membership(add, ++sequence, nowMillis())
+                slot.playlistWrites[playlist] = nowMillis().let { Membership(add, ++sequence, it, it) }
                 slot.actions = slot.actions?.let { state ->
                     state.copy(playlists = if (add) state.playlists + playlist else state.playlists - playlist)
                 }

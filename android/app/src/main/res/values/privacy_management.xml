@@ -1,0 +1,17 @@
+<resources>
+    <string name="privacy_preferences">History preferences</string>
+    <string name="privacy_credentials">Sign-in details</string>
+    <string name="privacy_cleanup">Clear device data</string>
+    <string name="privacy_login_empty">No sign-in details saved</string>
+    <string name="privacy_visits">Browsing history</string>
+    <string name="privacy_queries">Search history</string>
+    <string name="privacy_progress">Playback progress</string>
+    <string name="privacy_clear_progress_hint">Clear playback positions and watched marks on this device? New playback will still follow your recording preferences.</string>
+    <string name="privacy_never">Never</string>
+    <string name="privacy_signed_in">Only while signed in</string>
+    <string name="privacy_signed_out">Only while signed out</string>
+    <string name="privacy_always">Always</string>
+    <string name="privacy_count">Entries: %1$d</string>
+    <string name="privacy_cleanup_scope">Counts include searches for current accounts and signed-out searches. Clearing data here does not affect favorites, Watch later, downloads or website history.</string>
+    <string name="privacy_prefetch_hint">Load the next list page. While playback is stable, try the next public video without signing in. Uses extra data.</string>
+</resources>

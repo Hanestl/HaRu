@@ -36,7 +36,6 @@
     <string name="account_lists">播放列表</string>
     <string name="account_login">登录</string>
     <string name="account_logout">退出登录</string>
-    <string name="account_more">加载更多</string>
     <string name="account_new">新建播放列表</string>
     <string name="rule_list_name">名称</string>
     <string name="rule_list_description">描述（可选）</string>

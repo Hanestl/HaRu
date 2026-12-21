@@ -22,15 +22,55 @@ class InteractionRecoveryTest {
     @get:Rule val ui = createComposeRule()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private fun label(id: Int) = instrumentation.targetContext.getString(id)
+    private val prefName = "offline-actions-${java.util.UUID.randomUUID()}"
+    private val preferences = instrumentation.targetContext.getSharedPreferences(prefName, 0)
+    @org.junit.After fun cleanup() { instrumentation.targetContext.deleteSharedPreferences(prefName) }
+
+    @Test fun playFromInCardMenuDispatchesOnlyToTheLocalQueue() {
+        val selected = Video(Site.HANIME, "queue-entry", "Sample", "")
+        var open by mutableStateOf(true)
+        var played: Video? = null
+        ui.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(com.hanestl.flule34.LocalPlayFrom provides { item -> played = item }) {
+                    if (open) VideoActions(selected, { error("Unexpected detail navigation") },
+                        signedIn = false, loadDetail = { _, item -> Detail(item, emptyList()) },
+                        fetch = { error("Unexpected website interaction") }) { open = false }
+                }
+            }
+        }
+        ui.onNodeWithText(label(R.string.local_queue_play_from)).assertIsDisplayed().performClick()
+        ui.runOnIdle { check(!open && played == selected) }
+    }
+
+    @Test fun warmCacheKeepsTheEntireWebsiteGroupUntilRefreshFinishes() {
+        preferences.edit().putString("account_R34_id", "offline").apply()
+        val gate = CompletableDeferred<Unit>()
+        val sample = Video(Site.R34, "warm", "Sample", "")
+        ui.setContent {
+            MaterialTheme {
+                DetailInteractions(Detail(sample, emptyList()), {}, accountPrefs = preferences,
+                    cached = { _, _ -> R34Buttons(Actions(favorite = true)) },
+                    fetch = { gate.await(); Actions(favorite = false) }) { actions, _, _, _, _ -> actions() }
+            }
+        }
+        ui.onNodeWithText(label(R.string.detail_action_favorited)).assertIsEnabled()
+        ui.onNodeWithText(label(R.string.account_lists)).assertIsEnabled()
+        ui.onNodeWithTag("site-loading").assertDoesNotExist()
+        ui.runOnIdle { gate.complete(Unit) }
+        ui.onNodeWithText(label(R.string.account_favorites)).assertIsEnabled()
+        ui.onNodeWithText(label(R.string.account_lists)).assertIsEnabled()
+    }
 
     @Test fun shelfFavoriteKeepsVisibleRetryUntilDetailActionsLoad() {
+        preferences.edit().putString("account_R34_id", "test").apply()
         val video = Video(Site.R34, "42", "Offline", "")
         val cache = R34Favorites()
         cache.listed("test", cache.session("test"), listOf(video))
         var reads = 0
         ui.setContent {
             MaterialTheme {
-                DetailInteractions(Detail(video, emptyList()), {},
+                DetailInteractions(Detail(video, emptyList()), {}, accountPrefs = preferences,
                     cached = { item, _ -> cache.cached("test", item.id) },
                     fetch = { item ->
                         cache.load(item.id, { "test" }) {
@@ -43,7 +83,8 @@ class InteractionRecoveryTest {
         val favorite = ui.onNodeWithText(label(R.string.detail_action_favorited))
         val lists = ui.onNodeWithText(label(R.string.account_lists))
         val retry = ui.onNodeWithText(label(R.string.account_retry))
-        favorite.assertIsEnabled()
+        ui.waitUntil(5000) { ui.onAllNodes(hasText(label(R.string.account_retry))).fetchSemanticsNodes().isNotEmpty() }
+        favorite.assertDoesNotExist()
         lists.assertDoesNotExist()
         retry.assertIsDisplayed().performClick()
         retry.assertDoesNotExist()
@@ -57,15 +98,44 @@ class InteractionRecoveryTest {
     @Test fun cardWaitsForFavoriteBeforeClosing() = cardMenu()
     @Test fun cardUnlocksAfterFavoriteFailure() = cardMenu(fail = true)
 
+    @Test fun siteReadDoesNotChangeLocalActionsOrTriggerAnyWrite() {
+        val gate = CompletableDeferred<Unit>()
+        val video = Video(Site.R34, "pending-${java.util.UUID.randomUUID()}", "Offline", "")
+        preferences.edit().putString("account_R34_id", "offline").apply()
+        var writes = 0
+        ui.setContent {
+            MaterialTheme {
+                VideoActions(video, {}, loadDetail = { _, item -> Detail(item, emptyList()) },
+                    accountPrefs = preferences, fetch = { gate.await(); Actions(favorite = true) },
+                    favorite = { _, _ -> writes++ }) { error("Unexpected dismissal") }
+            }
+        }
+        val local = ui.onNode(hasText(label(R.string.device_favorite)) and hasAnyAncestor(hasTestTag("menu-device")))
+        val website = ui.onNodeWithText(label(R.string.card_unfavorite))
+        local.assertIsDisplayed().assertIsEnabled()
+        val before = local.getUnclippedBoundsInRoot()
+        ui.onNodeWithTag("site-loading").assertExists()
+        website.assertDoesNotExist()
+        ui.runOnIdle { gate.complete(Unit) }
+        local.assertIsDisplayed().assertIsEnabled()
+        // The sheet may resize; the relative order and width of its local controls must not change.
+        val after = local.getUnclippedBoundsInRoot()
+        check(after.right - after.left == before.right - before.left)
+        website.assertIsEnabled()
+        ui.onNodeWithTag("site-loading").assertDoesNotExist()
+        ui.runOnIdle { check(writes == 0) }
+    }
+
     private fun cardMenu(pendingRead: Boolean = false, fail: Boolean = false) {
         val gate = CompletableDeferred<Unit>()
         var open by mutableStateOf(true)
         var writes = 0
         var saved = false
-        val video = Video(Site.R34, "42", "Offline", "")
+        val video = Video(Site.R34, "menu-${java.util.UUID.randomUUID()}", "Offline", "")
         ui.setContent {
             if (open) MaterialTheme {
                 VideoActions(video, {}, loadDetail = { _, item -> Detail(item, emptyList()) }, signedIn = true,
+                    accountPrefs = preferences,
                     fetch = { if (pendingRead) gate.await(); Actions() },
                     favorite = { item, enabled ->
                         check(item == video && enabled)
@@ -79,13 +149,15 @@ class InteractionRecoveryTest {
         val share = ui.onNodeWithText(label(R.string.haru_share))
         share.assertIsEnabled()
         if (pendingRead) {
-            ui.onNodeWithText(label(R.string.card_favorite_loading)).assertExists()
+            ui.onNodeWithTag("site-loading").assertExists()
         } else {
-            ui.onNodeWithText(label(R.string.account_favorites)).performClick()
-            share.assertIsNotEnabled()
-            ui.onNodeWithText(label(R.string.vdetail_local)).assertIsNotEnabled()
+            val favorite = hasText(label(R.string.account_favorites)) and isEnabled() and hasAnyAncestor(hasTestTag("menu-site"))
+            ui.waitUntil(5000) { ui.onAllNodes(favorite).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNode(favorite).performScrollTo().performClick()
+            share.assertIsEnabled()
+            ui.onNode(hasText(label(R.string.device_favorite)) and hasAnyAncestor(hasTestTag("menu-device"))).assertIsEnabled()
             share.pressDialogWindowBack()
-            share.assertIsDisplayed()
+            share.assertExists()
             ui.runOnIdle { check(open && writes == 1 && !saved); gate.complete(Unit) }
             if (fail) {
                 ui.onNodeWithText(label(R.string.account_failure)).assertExists()

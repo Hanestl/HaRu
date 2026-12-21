@@ -19,7 +19,6 @@
     <plurals name="vdetail_votes">
         <item quantity="other">%1$d 票</item>
     </plurals>
-    <string name="vdetail_local">本地分类库</string>
     <string name="uploader_verified">已认证</string>
     <string name="uploader_subscribed">已订阅</string>
     <string name="uploader_empty">这个上传者还没有公开视频。</string>

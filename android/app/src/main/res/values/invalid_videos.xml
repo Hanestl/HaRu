@@ -1,0 +1,14 @@
+<resources>
+    <string name="invalid_badge">Unavailable</string>
+    <string name="invalid_title">Video unavailable</string>
+    <string name="invalid_detail">%1$s previously reported that this video was gone. Retry to check again. Saved copies on your device are unaffected.</string>
+    <string name="invalid_manage">Check unavailable videos</string>
+    <string name="invalid_count">In this folder: %1$d · Unavailable: %2$d</string>
+    <string name="invalid_scope">Remove unavailable videos from this folder only. Other folders, Watch later, downloads and website favorites will not change.</string>
+    <string name="invalid_network">Check all videos in this folder, including filtered items. Each check contacts the site and uses data. Network and sign-in errors do not mark videos unavailable.</string>
+    <string name="invalid_scan">Check entire folder</string>
+    <string name="invalid_checked">Checked: %1$d/%2$d · Inconclusive: %3$d</string>
+    <string name="invalid_stopped">Stopped after repeated inconclusive checks. Try again later.</string>
+    <string name="invalid_clean">Remove unavailable (%1$d)</string>
+    <string name="invalid_done">Removed from this folder: %1$d</string>
+</resources>

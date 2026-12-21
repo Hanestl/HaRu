@@ -1,0 +1,9 @@
+<resources>
+    <string name="login_choose">Choose a saved account</string>
+    <string name="login_other">Use another account</string>
+    <string name="login_has_secret">Password saved</string>
+    <string name="login_name_only">Account only</string>
+    <string name="login_remove">Remove account</string>
+    <string name="login_remove_note">Remove %1$s and its saved password from this device? This will not sign you out.</string>
+    <string name="login_unreadable">Unreadable login record</string>
+</resources>

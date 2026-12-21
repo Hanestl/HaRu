@@ -1,0 +1,9 @@
+<resources>
+    <string name="login_choose">저장한 계정 선택</string>
+    <string name="login_other">다른 계정 사용</string>
+    <string name="login_has_secret">비밀번호 저장됨</string>
+    <string name="login_name_only">계정만 저장됨</string>
+    <string name="login_remove">계정 기록 삭제</string>
+    <string name="login_remove_note">이 기기에서 %1$s 및 저장한 비밀번호를 삭제할까요? 로그아웃되지는 않습니다.</string>
+    <string name="login_unreadable">읽을 수 없는 로그인 정보</string>
+</resources>

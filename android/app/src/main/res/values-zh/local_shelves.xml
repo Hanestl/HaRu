@@ -1,0 +1,30 @@
+<resources>
+    <string name="local_shelf_later">稍后再看</string>
+    <string name="local_shelf_browse">历史</string>
+    <string name="local_shelf_all">全部站点</string>
+    <string name="local_shelf_search">搜索标题、作者或 ID</string>
+    <string name="local_shelf_select">选择视频</string>
+    <string name="local_shelf_selected">已选 %1$d 项</string>
+    <string name="local_shelf_clear">清空列表</string>
+    <string name="local_shelf_clear_title">清空「%1$s」中两个站点的全部记录？</string>
+    <string name="local_shelf_remove_title">从「%2$s」中移除《%1$s》？</string>
+    <string name="local_shelf_batch_title">从「%2$s」中移除选中的 %1$d 项？</string>
+    <string name="local_shelf_remove_hint">只修改本机的这份列表，不影响播放进度、下载或网站数据。</string>
+    <string name="local_shelf_today">今天</string>
+    <string name="local_shelf_yesterday">昨天</string>
+    <string name="local_shelf_empty_browse">暂无历史记录</string>
+    <string name="local_shelf_empty_later">加入稍后再看的视频会出现在这里。</string>
+    <string name="local_shelf_any">全部</string>
+    <string name="local_shelf_completed">已看完</string>
+    <string name="local_shelf_unfinished">未看完</string>
+    <string name="local_shelf_browsed">仅浏览</string>
+    <string name="local_shelf_unplayed">未观看</string>
+    <string name="local_shelf_progress">已观看 %1$d%%</string>
+    <string name="local_shelf_mark">标记为已看完</string>
+    <string name="local_shelf_unmark">标记为未看完</string>
+    <string name="local_shelf_mark_private">关闭无痕浏览并开启记忆播放进度后，才能标记为已看完。</string>
+    <string name="local_shelf_clear_finished">清除已看完</string>
+    <string name="local_shelf_clear_finished_title">从「稍后再看」移除两个站点所有已看完的视频？</string>
+    <string name="local_shelf_history_remove_hint">同时清除这些视频的本机播放进度和看完标记。收藏夹和稍后再看中的视频会保留。</string>
+    <string name="local_shelf_mark_options">更改观看状态</string>
+</resources>

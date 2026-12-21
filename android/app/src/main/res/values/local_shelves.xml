@@ -1,0 +1,30 @@
+<resources>
+    <string name="local_shelf_later">Watch later</string>
+    <string name="local_shelf_browse">History</string>
+    <string name="local_shelf_all">All sites</string>
+    <string name="local_shelf_search">Search by title, author or ID</string>
+    <string name="local_shelf_select">Select videos</string>
+    <string name="local_shelf_selected">Selected: %1$d</string>
+    <string name="local_shelf_clear">Clear list</string>
+    <string name="local_shelf_clear_title">Clear “%1$s” for both sites?</string>
+    <string name="local_shelf_remove_title">Remove “%1$s” from “%2$s”?</string>
+    <string name="local_shelf_batch_title">Remove the selection (%1$d) from “%2$s”?</string>
+    <string name="local_shelf_remove_hint">Only this list on this device will change. Playback progress, downloads and website data are not affected.</string>
+    <string name="local_shelf_today">Today</string>
+    <string name="local_shelf_yesterday">Yesterday</string>
+    <string name="local_shelf_empty_browse">No history yet</string>
+    <string name="local_shelf_empty_later">Save videos to Watch later to see them here.</string>
+    <string name="local_shelf_any">All</string>
+    <string name="local_shelf_completed">Finished</string>
+    <string name="local_shelf_unfinished">Unfinished</string>
+    <string name="local_shelf_browsed">Viewed only</string>
+    <string name="local_shelf_unplayed">Not started</string>
+    <string name="local_shelf_progress">%1$d%% watched</string>
+    <string name="local_shelf_mark">Mark as finished</string>
+    <string name="local_shelf_unmark">Mark as unfinished</string>
+    <string name="local_shelf_mark_private">Turn off private browsing and enable playback history to mark videos as finished.</string>
+    <string name="local_shelf_clear_finished">Clear finished</string>
+    <string name="local_shelf_clear_finished_title">Remove all finished videos from Watch later on both sites?</string>
+    <string name="local_shelf_history_remove_hint">Also removes playback progress and completion status for these videos on this device. Folder and Watch later entries are kept.</string>
+    <string name="local_shelf_mark_options">Change watch status</string>
+</resources>

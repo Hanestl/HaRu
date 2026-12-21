@@ -8,7 +8,6 @@
     <string name="player_pause">暂停</string>
     <string name="player_lock">锁定控制栏</string>
     <string name="player_unlock">解锁控制栏</string>
-    <string name="player_loop">单曲循环</string>
     <string name="player_speed">播放速度</string>
     <string name="player_quality">清晰度</string>
     <string name="player_full">全屏</string>
@@ -18,7 +17,6 @@
     <string name="queue_start">从这里连播</string>
     <string name="queue_previous">上一个视频</string>
     <string name="queue_next">下一个视频</string>
-    <string name="queue_order">顺序播放</string>
     <string name="queue_all">列表循环</string>
     <string name="queue_load_failed">视频加载失败。</string>
     <string name="queue_last">已经是播放列表最后一个视频。</string>

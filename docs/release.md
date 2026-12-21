@@ -8,6 +8,18 @@
 
 ## 2. 本地原生构建
 
+### 本机试装包（不公开发布）
+
+用户要求打包供自己安装测试时，除非明确要求调试包或隔离包，否则执行以下规则：
+
+1. 先核对 GitHub 最新正式版、预发布版、仓库版本及本地已交付的试装包（包括 `release/` 和 Gradle 输出）。用 `aapt dump badging` 读取同包名 APK 的实际版本，用 `apksigner verify --print-certs` 比对正式证书。
+2. 在 `android/app/build.gradle.kts` 中使用三段式 `versionName`，通常将最高已用版本的末段加一；`versionCode` 高于全部同包名历史版本，通常加一。保留已使用的版本号，后续试装及正式发布均不得复用或回退。
+3. 使用正式构建、原包名 `com.hanestl.flule34`、既有正式签名、正常更新通道和双架构；不加测试后缀、不改应用行为。按发布工作流执行本地检查和 `:app:assembleRelease`，禁止用 Debug、临时签名或未签名产物替代。
+4. 运行第 3 节的正式校验，确认版本、包名、证书、架构与构建元数据，核对旧版覆盖条件。将同一 APK 和 `SHA256SUMS.txt` 保存在 `release/vX.Y.Z/`，文件名为 `HaRu-X.Y.Z.apk`，不覆盖旧试装包。报告未执行的设备验证。
+5. 仅向用户交付本地文件。不因本地试装创建 Git 标签、推送、触发发布或创建 GitHub Release（含预发布）。不自动安装、卸载或清除手机数据。
+
+### 构建环境与版本通道
+
 两个更新通道共用包名和正式签名。稳定版只接收正式发布；预发布版在正式版和预发布版中选取比当前版本更新的最高版本。切回稳定版不会降级。
 
 正式标签使用 `v2.8.0` 这样的三段版本号。测试标签可以使用 `v2.8.0-alpha.1`、`v2.8.0-beta.1` 或 `v2.8.0-rc.1`，末尾序号从 1 开始。发布流程将测试标签标为 GitHub Pre-release，并保留原 Latest。每次发版都要将 `versionName` 设为去掉 v 的完整标签，并在两个通道间持续递增 `versionCode`。转正时用新标签和新版本码重新构建。
@@ -61,6 +73,30 @@ if (-not $passed) { throw "未确认 HTTPS 播放、暂停、跳转和恢复全�
 
 仅有 `OK (1 test)` 不能证明联网分支已执行。上面的命令还会检查播放器在跳转后恢复播放才输出的成功标记。若设备停在桌面且测试迟迟没有输出，请先确认设备控制权，再将独立调试包切回前台，不要重复启动测试。
 
+### 智能预加载：滑动隐私说明后打开订阅（手动）
+
+仅在已登录 R34V 测试账号、启用「智能预加载」且无痕关闭的隔离包运行。使用 `-PharuIsolatedTests=true` 构建并安装应用和测试 APK。此检查读取真实订阅列表，不需要提供密码，不会自动登录。测试过程中不要切出应用。
+
+```powershell
+$result = adb -s $serial shell am instrument -w -e haruSmartPreload true -e class com.hanestl.flule34.SmartPreloadDeviceTest com.hanestl.flule34.regression.nativedebug.test/androidx.test.runner.AndroidJUnitRunner
+$result
+if ($LASTEXITCODE -ne 0 -or -not ($result -match "first-page-reused=true") -or -not ($result -match "OK [(]1 test[)]")) { throw "Smart preload check failed" }
+```
+
+测试将网络繁忙标志保持到隐私说明已显示，记录初始缓存状态，有效快照可直接复用，再解除标志并重复滑动。通过条件：页面确实移动，离开说明前已有 R34V 订阅首屏，切到订阅后显示列表或合法空状态，且原缓存发布时间未变。只输出耗时、手势数和结果。默认跳过，不能用跳过代替通过。
+
+### 缓存和账号重启回归
+
+使用隔离测试包，每个阶段单独执行一次 `am instrument -w`。前后两个进程之间勿卸载、清除数据或并行运行其他测试。以下类名均相对 `com.hanestl.flule34`。
+
+| 类和方法 | 第一次参数 | 第二次参数 |
+| --- | --- | --- |
+| `account.LoginRestartTest` | `-e haruLoginRestart seed` | `-e haruLoginRestart verify` |
+| `ProfileSnapshotDeviceTest#coldStartShowsNameBeforeNetwork` | `-e haruProfileStage seed` | `-e haruProfileStage restore` |
+| `player.PlaybackCacheExperiment#crossProcess` | `-e haruVideoCache seed` | `-e haruVideoCache verify` |
+
+登录和资料测试使用独立的虚构数据。联网检查 `player.PlaybackCacheExperiment#publicMedia` 需显式传入 `-e haruVideoCache live`，只读两站的匿名公开媒体。分别检查两次读取的正文流量和相同区间的内容一致性。第二次正文为零仍可能有版本校验请求。若不允许缓存或无法核对版本，应安全回退并报告实际字节数。
+
 ### 双站离屏解码
 
 仅在允许访问双站公开媒体的 Android 8 以上独立调试设备上按需执行，建议使用 Wi-Fi。测试会产生真实流量，使用不带 Cookie 的独立客户端，不显示画面、不启用音轨、不保存媒体或播放历史。每站按默认 Wi-Fi 画质选源，用 Media3 离屏输出首帧并检查进度及暂停，不验证登录、可见画面或后台服务。
@@ -78,6 +114,14 @@ foreach ($site in "R34", "HANIME") {
 ```
 
 如需排查一加上 Hanime 首页握手中断，可在上面的 `am instrument` 命令中额外传入 `-e haruCompareHttps true`。仅当匿名首页出现 `SSLHandshakeException` 时，测试才用系统 `HttpsURLConnection` 对同一首页做一次对照，不跟随跳转、不解析响应正文、不修改证书校验；存在全局 Cookie 处理器时跳过。失败信息中的 `Android HTTPS` 只报告 HTTP 状态码、异常类型或跳过原因，不代表视频解码通过。
+
+### 队列预读与网站观看历史（仅手动、可能新增真实观看记录）
+
+仅在已获授权且已登录对应测试账号的 `.regression.nativedebug` 隔离包中按需运行 `player.QueueHistoryExperiment`。测试默认跳过。不要在日常账号上运行，不写入任何凭据或站点内容。
+
+- `haruHistoryExperiment=consented`：从网站历史页取基线，分组检查列表/封面、登录态详情、片头、匿名详情和片头，以及切换后真正播放。A/J 是列表对照，B/C 是登录态详情，D/E 是匿名详情和匿名片头，F 是正向播放对照，G/H 是未打开候选，I 用公开地址测试普通媒体请求。
+- 另加 `checkPublicPreload=true`：使用生产匿名预读路径，对两个样本按相反顺序测量从正常详情请求至首帧的耗时和播放进度。G 及随机选中的候选只预读不打开。另加 `historyOnly=true` 时缩小为 C 只开详情、F 实际播放的历史对照。
+- 只查看分组结果，不能仅看 JUnit 是否成功。`prefix=false`、`hit=false` 或超时不是有效的预读提速证据。若实际播放样本在延迟复查后也不可见，网站历史的负结果没有判别力。只比较观察窗口内的账号历史，不推断服务器日志。
 
 ### 一加相册外部播放
 
@@ -150,11 +194,13 @@ adb install -r app/build/probe-verify/outputs/apk/debug/app-debug.apk
 adb shell am start -W -n com.hanestl.flule34.upgradecheck/com.hanestl.flule34.UpgradeProbeActivity
 ```
 
-`PASS` 表示原生应用启动后读取了合成的 SQLite v1 和 DataStore 样本，数据库已升级到 v14，两条播放进度、下载记录、语言、下载清晰度和外键检查通过。此演练不含真实登录状态或下载文件。默认构建不注册演练入口。
+`PASS` 表示原生应用启动后读取了合成的 SQLite v1 和 DataStore 样本，数据库已升级到 v16，本机浏览历史和稍后再看为空，两条播放进度、下载记录、语言、下载清晰度和外键检查通过。此演练不含真实登录状态或下载文件，也不验证 v15 独立收藏的迁移。默认构建不注册演练入口。
+
+另用隔离的 v15 测试数据库检查迁移：保留原有分类库、预置库和成员关系，独立收藏并入唯一的默认收藏夹，稍后再看和浏览历史保持独立。用两站同 ID 的视频检查收藏状态不会串站；再次启动不得重复添加默认夹或成员。
 
 ### 真实 Flutter 插件覆盖升级（独立手工验收）
 
 1. 从旧 Flutter 工作树复制源码、资源、锁文件和构建脚本到忽略目录，排除密钥与本机配置。使用原工程记录的 Flutter SDK。在两份临时工程中设置相同、设备上未占用的 applicationId 和同一调试签名，保留原 namespace；核对最终 APK 的包名、证书、Activity 和版本码。
 2. 在 Flutter 2.7.0 的临时入口调用 `AppDatabase.defaults()`、`DriftLocalLibraryRepository`、`PlaybackRepository` 和 `SharedPreferencesAppSettingsStore` 写入双站同 ID、分账号搜索、覆盖翻译、分类关联、播放进度、下载记录与私有测试文件，并设置非默认排序、清晰度及显式 false。强停后用 Flutter 再次读取并对比，不能用手写 SQL 替代这一步。
-3. 停止旧进程，不卸载、不清数据，用 `adb -s <serial> install -r <native-debug.apk>` 覆盖安装版本码更高的原生验证包。经 `HaruApp` 初始化及队列恢复后，同时核对 v14 行数、外键、业务层读数和文件内容；未完成旧任务应暂停而非自动重新下载。
+3. 停止旧进程，不卸载、不清数据，用 `adb -s <serial> install -r <native-debug.apk>` 覆盖安装版本码更高的原生验证包。经 `HaruApp` 初始化及队列恢复后，核对 v16 数据库中的原有分类和成员关系、唯一默认收藏夹、外键、业务层读数和文件内容。稍后再看和浏览历史应为空，不从既有进度推导浏览记录；未完成旧任务应暂停而非自动重新下载。
 4. 修改原生语言和自动播放设置，冷启动检查新值保留、数据未重复。只清理本次创建的测试包。此验证使用真实插件与测试数据，不代表生产账号或所有历史库版本。

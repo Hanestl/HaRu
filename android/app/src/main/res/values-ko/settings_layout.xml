@@ -1,0 +1,26 @@
+<resources>
+    <string name="prefs_accounts">사이트 계정</string>
+    <string name="prefs_app">앱 설정</string>
+    <string name="prefs_other">기타</string>
+    <string name="prefs_appearance">모양</string>
+    <string name="prefs_layout">레이아웃</string>
+    <string name="prefs_network">화질 및 네트워크</string>
+    <string name="prefs_behavior">재생 동작</string>
+    <string name="prefs_display">화면 및 방향</string>
+    <string name="prefs_content">탐색</string>
+    <string name="prefs_loading">미리 로드</string>
+    <string name="prefs_storage">저장공간</string>
+    <string name="prefs_access">권한</string>
+    <string name="prefs_allowed">허용됨</string>
+    <string name="prefs_blocked">허용 안 됨</string>
+    <string name="prefs_cache_limit">동영상 캐시 한도</string>
+    <string name="prefs_off">사용 안 함</string>
+    <string name="prefs_limit_hint">이미 재생한 구간을 재사용합니다. 다운로드에는 영향을 주지 않습니다.</string>
+    <string name="prefs_cache">캐시</string>
+    <string name="prefs_history">기록</string>
+    <string name="prefs_videos">동영상 캐시</string>
+    <string name="prefs_pages">페이지 및 프로필 캐시</string>
+    <string name="prefs_clear_videos">재생 캐시를 지울까요? 다운로드한 동영상과 재생 위치는 유지됩니다.</string>
+    <string name="prefs_clear_pages">페이지 및 프로필 캐시를 지울까요? 로그인 상태와 저장된 비밀번호, 기기 즐겨찾기는 유지됩니다.</string>
+    <string name="prefs_support">도움말 및 정보</string>
+</resources>

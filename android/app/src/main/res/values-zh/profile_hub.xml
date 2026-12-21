@@ -10,9 +10,9 @@
     <string name="hub_hanime_subscribers">%1$s 位订阅者</string>
     <string name="hub_r34_account">Rule34Video 账号</string>
     <string name="hub_hanime_account">Hanime 账号</string>
-    <string name="hub_appearance">显示设置</string>
+    <string name="hub_appearance">外观与布局</string>
     <string name="hub_playback">播放设置</string>
-    <string name="hub_content">内容设置</string>
+    <string name="hub_content">内容与加载</string>
     <string name="hub_privacy">隐私与数据</string>
     <string name="hub_translation">翻译设置</string>
     <string name="hub_public_page">网站个人主页</string>
@@ -47,6 +47,6 @@
     <string name="hub_messages_hint">打开网站消息中心</string>
     <string name="hub_profile_retry">资料加载失败，重试</string>
     <string name="hub_logout_title">退出 %1$s 登录？</string>
-    <string name="hub_logout_hint">将退出本机的 %1$s 账号。另一站账号、设备下载和本地分类库不会受影响。</string>
+    <string name="hub_logout_hint">将退出本机的 %1$s 账号。另一站账号、设备下载和本机收藏夹不会受影响。</string>
     <string name="hub_logout_action">退出</string>
 </resources>

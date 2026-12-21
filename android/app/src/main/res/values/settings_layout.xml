@@ -1,0 +1,26 @@
+<resources>
+    <string name="prefs_accounts">Website accounts</string>
+    <string name="prefs_app">App settings</string>
+    <string name="prefs_other">More</string>
+    <string name="prefs_appearance">Appearance</string>
+    <string name="prefs_layout">Layout</string>
+    <string name="prefs_network">Quality and network</string>
+    <string name="prefs_behavior">Playback behavior</string>
+    <string name="prefs_display">Screen and orientation</string>
+    <string name="prefs_content">Browsing</string>
+    <string name="prefs_loading">Preloading</string>
+    <string name="prefs_storage">Storage</string>
+    <string name="prefs_access">Permissions</string>
+    <string name="prefs_allowed">Allowed</string>
+    <string name="prefs_blocked">Not allowed</string>
+    <string name="prefs_cache_limit">Video cache limit</string>
+    <string name="prefs_off">Off</string>
+    <string name="prefs_limit_hint">Reuses previously played segments. Does not affect downloads.</string>
+    <string name="prefs_cache">Cache</string>
+    <string name="prefs_history">Records</string>
+    <string name="prefs_videos">Video cache</string>
+    <string name="prefs_pages">Pages and profiles</string>
+    <string name="prefs_clear_videos">Clear cached playback data? Downloaded videos and playback progress will be kept.</string>
+    <string name="prefs_clear_pages">Clear cached pages and profiles? Sign-ins, saved passwords and local favorites will be kept.</string>
+    <string name="prefs_support">Help and information</string>
+</resources>

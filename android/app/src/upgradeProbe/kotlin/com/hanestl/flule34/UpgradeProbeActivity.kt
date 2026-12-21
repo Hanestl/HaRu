@@ -1,6 +1,7 @@
 package com.hanestl.flule34
 
 import android.app.Activity
+import com.hanestl.flule34.storage.DriftSchema
 import android.database.sqlite.SQLiteDatabase
 import android.os.Bundle
 import android.widget.TextView
@@ -118,12 +119,18 @@ class UpgradeProbeActivity : Activity() {
         check(app.store.position(Video(Site.R34, "42", "Test", "")) == 9000L)
         check(app.store.position(Video(Site.R34, "43", "Test", "")) == 15000L)
         app.store.withDb { db ->
-            check(db.version == 14)
+            check(db.version == DriftSchema.VERSION)
+            db.rawQuery("SELECT count(*) FROM local_libraries WHERE is_default=1", null).use {
+                check(it.moveToFirst() && it.getLong(0) == 1L)
+            }
+            db.rawQuery("SELECT count(*) FROM local_shelf_videos", null).use {
+                check(it.moveToFirst() && it.getLong(0) == 0L)
+            }
             db.rawQuery("SELECT state FROM download_records WHERE id = 'task'", null).use {
                 check(it.moveToFirst() && it.getString(0) == "complete")
             }
             db.rawQuery("PRAGMA foreign_key_check", null).use { check(!it.moveToFirst()) }
         }
-        return "PASS: ${BuildConfig.VERSION_CODE} / SQLite v14 / history / download / settings"
+        return "PASS: ${BuildConfig.VERSION_CODE} / SQLite v${DriftSchema.VERSION} / history / download / settings"
     }
 }

@@ -3,6 +3,8 @@ package com.hanestl.flule34.account
 import com.hanestl.flule34.*
 import com.hanestl.flule34.R
 import com.hanestl.flule34.feed.PreviewDialog
+import com.hanestl.flule34.translate.TranslationQuery
+import com.hanestl.flule34.translate.rememberTranslationQuery
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
@@ -208,6 +210,7 @@ internal fun ShelfContents(api: AccountApi, shelf: Shelf, child: CollectionItem?
                            active: Boolean = true, cacheKey: ShelfKey? = null,
                            fetch: suspend (Int, String) -> Page = { page, sort -> api.page(shelf, page, child, sort) }) {
     var filter by rememberSaveable(stateSaver = libraryFilterSaver) { mutableStateOf(PlaylistFilter()) }
+    val translations = rememberTranslationQuery(filter.query)
     val history = api.site == Site.HANIME && shelf == Shelf.HISTORY
     val sort = if (history) filter.historySort else "latest"
     // Keep the selection outside the page cache so changing the server order preserves it.
@@ -215,6 +218,7 @@ internal fun ShelfContents(api: AccountApi, shelf: Shelf, child: CollectionItem?
     key(order) {
         val tasks = rememberTasks()
         val initialFilter = when {
+            !app().prefs.getBoolean("prefetch", true) -> null
             shelf == Shelf.FOLLOWING && child == null -> null
             shelf == Shelf.PLAYLISTS && (child == null || api.site == Site.R34) -> null
             history -> filter.historyLocalFilter()
@@ -226,19 +230,20 @@ internal fun ShelfContents(api: AccountApi, shelf: Shelf, child: CollectionItem?
         } else null
         val pages = rememberShelfPages(tasks, initialFilter,
             playlistSite = api.site.takeIf { shelf == Shelf.PLAYLISTS && child == null },
-            cacheKey = query, active = active, queue = queue) { fetch(it, sort) }
-        ShelfResults(api, shelf, child, filter, history, { filter = it }, open, onVideo, tasks, pages, active, queue = queue)
+            cacheKey = query, active = active, queue = queue, translations = translations) { fetch(it, sort) }
+        ShelfResults(api, shelf, child, filter, history, { filter = it }, open, onVideo, tasks, pages, active,
+            queue = queue, translations = translations)
     }
 }
 
 @Composable
-private fun rememberShelfVideos(source: List<Video>, filter: PlaylistFilter): List<Video>? {
+private fun rememberShelfVideos(source: List<Video>, filter: PlaylistFilter, translations: TranslationQuery?): List<Video>? {
     // The unfiltered queue appends synchronously: PlaylistDialog observes its size and end together.
     if (!filter.active || source.isEmpty()) return source
     // A new input gets an empty state immediately, before the previous effect is cancelled.
-    val result = remember(source, filter) { mutableStateOf<List<Video>?>(null) }
+    val result = remember(source, filter, translations) { mutableStateOf<List<Video>?>(null) }
     LaunchedEffect(result) {
-        result.value = withContext(Dispatchers.Default) { filter.select(source) }
+        result.value = withContext(Dispatchers.Default) { filter.select(source, translations) }
     }
     return result.value
 }
@@ -255,6 +260,7 @@ private fun ShelfResults(
     api: AccountApi, shelf: Shelf, child: CollectionItem?, filter: PlaylistFilter, history: Boolean,
     update: (PlaylistFilter) -> Unit, open: (CollectionItem) -> Unit, onVideo: (Video) -> Unit,
     tasks: Tasks, pages: ShelfPages, active: Boolean, notify: (Int) -> Unit = {}, queue: PlaylistQueue? = null,
+    translations: TranslationQuery? = null,
 ) {
     var editor by remember { mutableStateOf<Pair<CollectionItem?, PlaylistForm>?>(null) }
     var deletion by remember { mutableStateOf<CollectionItem?>(null) }
@@ -274,50 +280,47 @@ private fun ShelfResults(
         else -> null
     }
     val localFilter = if (history) filter.historyLocalFilter() else filter
-    val feedFilter = localFilter.takeIf { searchHint != null && !queuePlayback }
+    val prefetch = app().prefs.getBoolean("prefetch", true)
+    val feedFilter = localFilter.takeIf { prefetch && searchHint != null && !queuePlayback }
     val page = pages.content
     val number = pages.number
     val end = pages.end
+    val foreground = active && session == null && editor == null && deletion == null && removal == null && pagingForeground()
     fun loadMore() {
-        if (!active) return
-        if (feedFilter == null) pages.requestNext(tasks) else pages.searchMore(tasks, feedFilter)
+        if (!foreground) return
+        if (feedFilter == null) pages.requestNext(tasks) else pages.searchMore(tasks, feedFilter, translations)
     }
-    val videos = rememberShelfVideos(page.videos, localFilter)
+    val filtered = rememberShelfVideos(page.videos, localFilter, translations)
+    // Translation updates may change the results while a filtered playlist is playing.
+    val videos = session?.filteredVideos ?: filtered
+    fun openQueue(video: Video) { queue?.open(video, videos.takeIf { filter.active }) }
     val gridState = rememberSaveableStateHolder()
     var pendingApply by remember { mutableStateOf<PlaylistFilter?>(null) }
     LaunchedEffect(pendingApply, localFilter, videos != null) {
         val applied = pendingApply ?: return@LaunchedEffect
         if (applied == localFilter && videos == null) return@LaunchedEffect
         pendingApply = null
-        if (applied == localFilter && videos != null && videos.size < 8) pages.searchMore(tasks, applied)
+        if (foreground && prefetch && applied == localFilter && videos != null && videos.size < 8) loadMore()
     }
-    var extraPages by rememberSaveable { mutableIntStateOf(0) }
     val canRemove = playlists || shelf in listOf(Shelf.FAVORITES, Shelf.LIKES, Shelf.SAVED) ||
         shelf == Shelf.HISTORY && api.site == Site.HANIME
-    val refill = active && pages.needsRefill
+    val refill = foreground && pages.needsRefill
     LaunchedEffect(refill, tasks.busy, tasks.error) {
         if (refill && !tasks.busy && tasks.error == 0) tasks.launchRead {
             if (pages.needsSubscriptionRefill) pages.refillSubscriptions() else pages.refillVideos()
         }
     }
-    LaunchedEffect(active, queuePlayback, localFilter.active, number, tasks.busy, tasks.error, session, refill) {
-        if (!active || !queuePlayback || refill) return@LaunchedEffect
-        if (!localFilter.active) extraPages = 0
-        if (number > 0 && !tasks.busy && tasks.error == 0 && session == null && localFilter.shouldLoadMore(extraPages, end)) {
-            pages.requestNext(tasks) { extraPages++ }
-        }
-    }
     if (searchHint != null) {
         PlaylistSearch(filter, api.site == Site.R34, update,
             ready = !videos.isNullOrEmpty() && !tasks.busy && !pages.needsRefill, hint = searchHint, history = history,
-            onSubmit = { pages.searchMore(tasks, localFilter) },
+            onSubmit = { if (foreground) pages.searchMore(tasks, localFilter, translations) },
             onApply = { selected ->
                 update(selected)
                 val reload = history && selected.historyPageOrder != filter.historyPageOrder
                 pendingApply = if (queuePlayback || reload || tasks.busy || pages.needsRefill) null
                     else if (history) selected.historyLocalFilter() else selected
             },
-            play = if (queue != null) ({ videos?.firstOrNull()?.let(queue::open) }) else null)
+            play = if (queue != null) ({ videos?.firstOrNull()?.let(::openQueue) }) else null)
     }
     if (queue != null && session != null && videos != null && (number > 0 || tasks.error != 0)) {
         PlaylistDialog(videos, session.current, filter.queueComplete(end), { pages.load(pages.number + 1) },
@@ -347,7 +350,7 @@ private fun ShelfResults(
     }
     val hanimeArtists = api.site == Site.HANIME && shelf == Shelf.FOLLOWING && child == null
     val subscriptionDirectory = shelf == Shelf.FOLLOWING && child == null
-    val firstLoad = (feedFilter != null || queuePlayback || hanimeDirectory || ruleDirectory || subscriptionDirectory) && page.empty &&
+    val firstLoad = (searchHint != null || queuePlayback || hanimeDirectory || ruleDirectory || subscriptionDirectory) && page.empty &&
         (number == 0 || tasks.refreshing || tasks.error != 0 || refill)
     if (firstLoad && (tasks.busy || tasks.error == 0)) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -383,7 +386,7 @@ private fun ShelfResults(
     }
     if (firstLoad && tasks.error == R.string.account_failure) {
         ShelfMessage(tasks.error, showIcon = true, retry = true, onContinue = {
-            tasks.retryOr { tasks.launchRead(pages.pageRead(1, feedFilter)) }
+            tasks.retryOr { tasks.launchRead(pages.pageRead(1, feedFilter, translations)) }
         })
         return
     }
@@ -393,22 +396,20 @@ private fun ShelfResults(
     if (editTasks !== tasks && editTasks.busy) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
     } else if (!keepArtists && !(tasks.busy && number > 0)) {
-        tasks.Status(api.site) { tasks.launchRead(pages.pageRead(1, feedFilter)) }
+        tasks.Status(api.site) { tasks.launchRead(pages.pageRead(1, feedFilter, translations)) }
     }
     val footer: @Composable () -> Unit = {
-        if (!tasks.busy && !refill && tasks.error == 0 && number > 0) {
-            if (page.empty && end) Text(stringResource(R.string.account_empty), Modifier.padding(24.dp))
-            if (!end) TextButton({ loadMore() }, Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.account_more))
-            }
+        if (tasks.busy && !tasks.refreshing) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        } else if (!end && !refill && tasks.error == 0 && number > 0) {
+            PageBoundary(number, foreground) { loadMore() }
         }
     }
     PullToRefreshBox(isRefreshing = tasks.refreshing, onRefresh = {
         if (editTasks !== tasks && editTasks.busy) return@PullToRefreshBox
-        val refresh = pages.pageRead(1, feedFilter)
+        val refresh = pages.pageRead(1, feedFilter, translations)
         tasks.launchRefresh {
             refresh()
-            extraPages = 0
         }
     }, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -452,10 +453,27 @@ private fun ShelfResults(
                     CircularProgressIndicator(Modifier.testTag("shelf-filtering"))
                 }
             } else if (videos.isEmpty() && (filter.active && page.videos.isNotEmpty() || page.empty && !end && number > 0)) {
-                val scanning = queuePlayback && localFilter.shouldLoadMore(extraPages, end)
-                if (!tasks.busy && tasks.error == 0 && !scanning) {
-                    ShelfMessage(if (end) R.string.libscope_filtered_empty else R.string.libscope_loaded_empty,
-                        showIcon = !queuePlayback, filtered = true, onContinue = if (end) null else ::loadMore)
+                if (tasks.error == 0) {
+                    if (end) ShelfMessage(R.string.libscope_filtered_empty, showIcon = !queuePlayback, filtered = true,
+                        onContinue = { update(PlaylistFilter()) })
+                    else {
+                        // Keep paging even when no matching card can receive a scroll gesture.
+                        // Changing/clearing the filter or leaving the shelf cancels the debounce.
+                        if (foreground && !tasks.busy && !refill) LaunchedEffect(localFilter, number) {
+                            kotlinx.coroutines.delay(350)
+                            pages.requestNext(tasks)
+                        }
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(Modifier.size(24.dp))
+                                Text(stringResource(R.string.libscope_loaded_empty), Modifier.padding(16.dp),
+                                    textAlign = TextAlign.Center)
+                                if (filter.active) TextButton(onClick = { update(PlaylistFilter()) }) {
+                                    Text(stringResource(R.string.empty_clear_filters))
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
                 val prefs = app().prefs
@@ -463,7 +481,7 @@ private fun ShelfResults(
                 val preview = prefs.getBoolean("preview", true)
                 var target by remember { mutableStateOf<Video?>(null) }
                 val openVideo: (Video) -> Unit = { video ->
-                    if (queue == null) onVideo(video) else if (!tasks.busy && !pages.needsRefill) queue.open(video)
+                    if (queue == null) onVideo(video) else if (!tasks.busy && !pages.needsRefill) openQueue(video)
                 }
                 gridState.SaveableStateProvider("videos") {
                     ShelfVideoGrid(videos, LayoutColumns.VIDEO.read(prefs), hidden, preview, shelf,

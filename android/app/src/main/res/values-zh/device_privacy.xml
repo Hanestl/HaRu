@@ -1,0 +1,11 @@
+<resources>
+    <string name="device_private_mode">无痕浏览</string>
+    <string name="device_private_hint">开启后暂停记录本机浏览、搜索和播放进度，直到手动关闭。网站仍可能记录活动。</string>
+    <string name="device_record_visits">记录本机浏览历史</string>
+    <string name="device_visits_hint">打开视频详情就记录，无需播放。关闭后保留已有记录。</string>
+    <string name="device_clear_visits">清空本机浏览历史</string>
+    <string name="device_clear_visits_hint">删除这台设备上两个站点的所有浏览记录？不会影响播放进度和网站历史。</string>
+    <string name="device_clear_search">%1$s · 未登录</string>
+    <string name="device_search_scope">仅删除此站点未登录时在本机保存的搜索记录，无法撤销。</string>
+    <string name="device_history_paused">无痕浏览中，已暂停记录。</string>
+</resources>

@@ -19,7 +19,6 @@
     <plurals name="vdetail_votes">
         <item quantity="other">%1$d 票</item>
     </plurals>
-    <string name="vdetail_local">ローカルライブラリ</string>
     <string name="uploader_verified">認証済み</string>
     <string name="uploader_subscribed">登録済み</string>
     <string name="uploader_empty">この投稿者の公開動画はまだありません。</string>

@@ -49,6 +49,9 @@ import androidx.compose.material.icons.outlined.Brush
 import com.hanestl.flule34.translate.TranslatedText
 import kotlin.math.abs
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withPermit
+import com.hanestl.flule34.translate.normalize
+import com.hanestl.flule34.translate.rememberTranslationQuery
 
 @Composable
 internal fun SearchSites(state: FeedState, site: Site) {
@@ -104,6 +107,8 @@ fun FeedScreen(
     }
     val site = state.searchSite ?: homeSite
     val user = owners[site]
+    val privateMode = values[PRIVATE_MODE] == true
+    val historyOwner = site.historyOwner(user, values[SAVE_GUEST_SEARCH] == true, privateMode)
     LaunchedEffect(state, state.pendingSelection) { state.settleChannel() }
     LaunchedEffect(site) {
         if (prefs.getString("site", null) != site.id) prefs.edit { putString("site", site.id) }
@@ -138,8 +143,16 @@ fun FeedScreen(
             else Listing(site, channel, if (searching) state.query else "", filters, "")
         val timeline = if (searching) state.searchTimeline else remember(listing) { state.timeline(listing) }
         fun recordHistory(query: String) {
-            if (user != null && shouldSaveHistory(user, prefs.getBoolean("saveSearchHistory", true), query)) {
-                scope.launch { runCatching { app.store.recordSearch(query, user) } }
+            val owner = historyOwner ?: return
+            if (!shouldSaveHistory(owner, prefs.canSaveSearch(site, owner), query)) return
+            scope.launch {
+                try {
+                    app.store.recordSearch(query, owner) { prefs.canSaveSearch(site, owner) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Search results remain available if the local database is unavailable.
+                }
             }
         }
         fun submit(text: String) {
@@ -189,8 +202,12 @@ fun FeedScreen(
                 return@Column
             }
             val openTag = rememberLocalTagAction(state, site, ::submit) { app.api.suggestions(it, "tag") }
+            val openCategory = rememberLocalTagAction(state, site, ::submit, "category") {
+                app.api.suggestions(it, "category")
+            }
             SearchHeader(state, site, filters, back, { sheet = true }, ::submit) { draft ->
-                SearchAutocomplete(app, state, site, draft, ::submit, { verify = true }, onVideo, openTag)
+                SearchAutocomplete(app, state, site, draft, ::submit, { verify = true }, onVideo, openTag,
+                    openCategory = openCategory)
             }
             if (state.hasCollectionConditions) {
                 CollectionConditions(state)
@@ -202,12 +219,13 @@ fun FeedScreen(
             if (searching) SearchScopes(state, site)
             when {
                 discovering -> Directory(app, state, site) { verify = true }
-                searching && !state.hasResults -> SearchLanding(state, site, user, ::submit, { verify = true },
+                searching && !state.hasResults -> SearchLanding(state, site, historyOwner, ::submit, { verify = true },
+                    privateMode = privateMode,
                     loadHistory = app.store::searchHistory, delete = app.store::deleteSearch, clear = app.store::clearSearchHistory,
                     popular = { app.api.directory("tag") })
                 searching && state.scope !in listOf("", "video") -> SearchSuggestions(state, { verify = true }, app.api::suggestions)
                 else -> {
-                    if (searching && site == Site.R34 && state.query.length >= 2 && state.scope.isBlank()) {
+                    if (searching && site == Site.R34 && suggestionReady(state.query) && state.scope.isBlank()) {
                         SearchSuggestions(state, { verify = true }, app.api::suggestions)
                     }
                     results(listing, timeline)
@@ -532,12 +550,26 @@ internal fun VideoTimeline(
     emptyMessage: Int = R.string.feed_empty,
     fetch: (suspend (Int) -> List<Video>)? = null,
 ) {
-    val localSearch = if (site == Site.R34 && listing.query.isNotBlank()) rememberLocalSearch(app) else null
+    val localSearch = if (listing.query.isNotBlank()) rememberLocalSearch(app) else null
+    val searchResults = state.searchResults
+    val names = if (site == Site.R34 && listing.query.isNotBlank()) rememberTranslationQuery(listing.query) else null
     val fetchPage: suspend (Int) -> FeedPage = { page ->
         when {
             fetch != null -> FeedPage(fetch(page))
             listing.channel?.following == true -> FeedPage(followingVideos(app, site, page))
-            else -> listing.loadFeedResult(page, { localSearch?.matchingTitles(it).orEmpty() }, app.api::feedPage)
+            else -> listing.loadFeedResult(page, { localSearch?.matchingTitles(site, it).orEmpty() },
+                timeline.reverseSearch, { localSearch?.directAliases(site, it).orEmpty() }, { original ->
+                    val kind = when (original) {
+                        in names?.aliases(site, "tag").orEmpty() -> "tag"
+                        in names?.aliases(site, "category").orEmpty() -> "category"
+                        else -> null
+                    }
+                    if (kind == null) null else reverseSearchSlots.withPermit {
+                        searchResults.lookup(original, kind, app.api::suggestions).firstOrNull {
+                            it.kind == kind && normalize(it.title) == normalize(original)
+                        }
+                    }
+                }, app.api::feedPage)
         }
     }
     val channel = listing.channel
@@ -559,11 +591,16 @@ internal fun VideoTimeline(
         }
     }
     val threshold = with(LocalDensity.current) { if (prefetch) 800.dp.roundToPx() else 1 }
-    LaunchedEffect(timeline.retry, pending, threshold, localSearch?.language) {
-        if (pending || timeline.failed != 0) return@LaunchedEffect
-        if (timeline.refresh || timeline.next == 1) timeline.loadPage(1, fetchPage)
-        else if ((timeline.pending || timeline.needsPrefetchFill) && timeline.more) timeline.loadPage(timeline.next, fetchPage)
-        // Content and page changes alone must not start another batch.
+    val canPage = !pending && target == null && pagingForeground()
+    LaunchedEffect(timeline.retry, pending, threshold, localSearch?.language, canPage) {
+        if (!canPage || timeline.failed != 0) return@LaunchedEffect
+        if (timeline.refresh || timeline.next == 1 || timeline.expiredAtTop()) {
+            timeline.loadPage(1, prefetch, fetchPage)
+        } else if ((timeline.pending || prefetch && timeline.needsPrefetchFill) && timeline.more) {
+            timeline.loadPage(timeline.next, prefetch, fetchPage)
+        }
+        // Scrolling forward may start an early read. The visible footer handles short pages.
+        if (!prefetch) return@LaunchedEffect
         var previous = grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset
         snapshotFlow { grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset }.collect { position ->
             val forward = position.first > previous.first ||
@@ -610,7 +647,11 @@ internal fun VideoTimeline(
                                 Text(stringResource(emptyMessage), Modifier.padding(horizontal = 16.dp), textAlign = TextAlign.Center)
                             }
                             !timeline.more -> Text(stringResource(R.string.feed_end), style = MaterialTheme.typography.labelMedium)
-                            else -> TextButton(onClick = { timeline.request(false) }) { Text(stringResource(R.string.feed_more)) }
+                            else -> PageBoundary(timeline.next, canPage && !timeline.pending) {
+                                if (!timeline.busy && timeline.failed == 0 && timeline.more && !timeline.pending) {
+                                    timeline.request(false)
+                                }
+                            }
                         }
                     }
                 }

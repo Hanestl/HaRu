@@ -20,8 +20,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
@@ -33,7 +33,7 @@ import kotlinx.coroutines.CancellationException
 fun InteractionPanel(detail: Detail, onVideo: (Video) -> Unit) {
     DetailInteractions(detail, onVideo) { actions, comments, _, _, _ ->
         Column(Modifier.padding(horizontal = 12.dp)) {
-            FlowRow { actions() }
+            actions()
             comments(rememberLazyListState())
         }
     }
@@ -93,10 +93,11 @@ internal fun CollectionFollowRow(
     var retry by remember(target) { mutableIntStateOf(0) }
     var pending by remember(target, signedIn, retry) { mutableStateOf(signedIn) }
     var followed by remember(target, signedIn, retry) { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(target, signedIn, retry) {
-        if (signedIn) {
+    val active by rememberUpdatedState(pagingResumed())
+    LaunchedEffect(target, signedIn, retry, active) {
+        if (active && signedIn && pending) {
             try {
-                followed = lookup.next(load)[target.path]
+                followed = lookup.resolve({ active }, load)[target.path]
                 followed?.let(onResolved)
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -110,7 +111,6 @@ internal fun CollectionFollowRow(
     val unknown = signedIn && followed == null
     val label = when {
         !signedIn -> R.string.account_login
-        unknown && lookup.hasMore -> R.string.account_more
         unknown -> R.string.account_retry
         followed == true -> R.string.account_unfollow
         else -> R.string.account_follow
@@ -132,30 +132,21 @@ internal fun CollectionFollowRow(
 @Composable
 internal fun DetailInteractions(
     detail: Detail, onVideo: (Video) -> Unit,
-    localActions: @Composable () -> Unit = {},
     cached: AccountApi.(Video, String?) -> R34Buttons = AccountApi::cachedButtons,
     fetch: suspend AccountApi.(Video) -> Actions = AccountApi::actions,
+    accountPrefs: android.content.SharedPreferences = app().prefs,
     content: @Composable (actions: @Composable () -> Unit, comments: @Composable (LazyListState) -> Unit,
                           subscription: ArtistSubscription?, marks: CollectionMarks,
                           collectionAction: @Composable (DiscoveryItem, () -> Unit) -> Unit) -> Unit,
 ) = key(detail.video.site, detail.video.id) {
     val video = detail.video
-    val app = LocalContext.current.applicationContext as HaruApp
     val api = accountApi(video.site)
     val hanime = video.site == Site.HANIME
     var login by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
     val accountKey = "account_${video.site.name}_id"
-    var observedOwner by remember { mutableStateOf(app.prefs.getString(accountKey, null)) }
-    DisposableEffect(app, accountKey) {
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, changed ->
-            if (changed == accountKey || changed == null) observedOwner = prefs.getString(accountKey, null)
-        }
-        app.prefs.registerOnSharedPreferenceChangeListener(listener)
-        observedOwner = app.prefs.getString(accountKey, null)
-        onDispose { app.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
-    val owner = observedOwner
+    val slice = remember(accountKey) { SettingsSlice(text = setOf(accountKey)) }
+    val owner = rememberPreferenceValues(accountPrefs, slice)[accountKey] as? String
     val tasks = key(owner) { rememberTasks() }
     // A warm read must not disable buttons or interfere with a pending write.
     val reads = key(owner) { rememberTasks() }
@@ -172,7 +163,7 @@ internal fun DetailInteractions(
         if (hanime || paths.isEmpty()) return@LaunchedEffect
         try {
             marks.loadMissing(paths) { page ->
-                if (app.prefs.getString(accountKey, null) != account) throw CancellationException("Account changed")
+                if (accountPrefs.getString(accountKey, null) != account) throw CancellationException("Account changed")
                 api.page(Shelf.FOLLOWING, page).items
             }
         } catch (cancel: CancellationException) {
@@ -181,8 +172,8 @@ internal fun DetailInteractions(
             // Opening a collection still performs a retryable, paginated lookup.
         }
     }
-    fun current() = app.prefs.getString(accountKey, null) == owner
-    fun authenticated() = owner != null && current()
+    fun current() = accountPrefs.getString(accountKey, null) == owner
+    fun authenticated() = !owner.isNullOrBlank() && current()
     suspend fun loadActions() {
         if (!current()) return
         val loaded = api.fetch(video)
@@ -196,19 +187,24 @@ internal fun DetailInteractions(
         reads.launchRead { loadActions() }
     }
     var pending by remember(owner) { mutableStateOf<DetailMutation?>(null) }
-    fun change(action: DetailMutation? = null, block: suspend () -> Unit) {
-        if (tasks.busy) return
+    val busy = tasks.busy
+    fun change(action: DetailMutation? = null, membership: Boolean? = null, block: suspend () -> Unit) {
+        if (busy) return
         if (!authenticated()) login = true
         else tasks.launchTask {
             if (!current()) return@launchTask
             pending = action
             try {
                 block()
-                // Do not undo a validated write with an immediately following stale GET.
-                if (hanime) {
+                if (!current()) return@launchTask
+                // Keep confirmed membership changes; an immediate website read can still be stale.
+                if (membership != null) {
+                    val updated = api.cachedButtons(video, owner)
+                    buttons = R34Buttons((updated.actions ?: actions)?.copy(favorite = membership), membership)
+                } else if (hanime) {
                     val updated = api.cachedButtons(video, owner)
                     if (updated.actions != null) buttons = updated else loadActions()
-                } else if (action != DetailMutation.Membership) loadActions()
+                } else loadActions()
             } finally { pending = null }
         }
     }
@@ -217,39 +213,45 @@ internal fun DetailInteractions(
     val subscription = actions?.let { state ->
         val target = state.targets.singleOrNull()
         if (!hanime || target == null || target.type != "artist" || target.id.isBlank()) null
-        else ArtistSubscription(state.subscribed, tasks.busy) {
+        else ArtistSubscription(state.subscribed, busy) {
             change { api.follow(video, target, !state.subscribed) }
         }
     }
     content({
-        actions?.let { state ->
-            if (hanime) HanimeRatingButtons(state, pending, tasks.busy) { positive, enable ->
-                change(if (positive) DetailMutation.Like else DetailMutation.Dislike) {
-                    api.rate(video, positive, enable)
+        Column(Modifier.fillMaxWidth().testTag("detail-site")) {
+            Box(Modifier.padding(horizontal = 16.dp)) { ActionGroupTitle(video.site) }
+            when {
+                !authenticated() -> SiteLoginRow { login = true }
+                actions == null -> Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center) {
+                    // A cached shelf hit alone must not shift the other controls during loading.
+                    if (reads.error != 0) reads.Status(video.site, refresh)
+                    else LinearProgressIndicator(Modifier.fillMaxWidth().testTag("site-loading"))
+                }
+                else -> {
+                    DetailActionRow {
+                        if (hanime) HanimeRatingButtons(actions, pending, busy) { positive, enable ->
+                            change(if (positive) DetailMutation.Like else DetailMutation.Dislike) {
+                                api.rate(video, positive, enable)
+                            }
+                        }
+                        DetailMembershipButtons(video.site, actions, pending, busy,
+                            favorite = buttons.favorite ?: actions.favorite, toggle = { selected ->
+                                change(DetailMutation.Membership, membership = !selected) { api.membership(video, !selected) }
+                            }, playlist = { if (authenticated()) picker = Shelf.PLAYLISTS else login = true })
+                        if (actions.targets.isNotEmpty() && (!hanime || subscription != null)) {
+                            ActionChip(Icons.Default.PersonAdd, if (actions.subscribed) R.string.account_unfollow else R.string.account_follow,
+                                actions.subscribed, enabled = !busy) {
+                                if (hanime) subscription?.toggle?.invoke()
+                                else if (authenticated()) picker = Shelf.FOLLOWING else login = true
+                            }
+                        }
+                    }
+                    if (pending == null) tasks.Status(video.site, refresh)
+                    if (reads.error != 0 && tasks.error == 0 && !tasks.busy) reads.Status(video.site, refresh)
                 }
             }
         }
-        DetailMembershipButtons(video.site, actions, localActions, pending = pending, busy = tasks.busy,
-            favorite = buttons.favorite, toggle = { favorite ->
-                change(DetailMutation.Membership) {
-                    api.membership(video, !favorite)
-                    if (!hanime) buttons = api.cachedButtons(video, owner)
-                }
-            }, playlist = {
-                if (authenticated()) picker = Shelf.PLAYLISTS else login = true
-            })
-        actions?.let { state ->
-            if (state.targets.isNotEmpty()) {
-                ActionChip(Icons.Default.PersonAdd, if (state.subscribed) R.string.account_unfollow else R.string.account_follow,
-                    state.subscribed, enabled = !tasks.busy) {
-                    if (hanime) subscription?.toggle?.invoke()
-                    else if (authenticated()) picker = Shelf.FOLLOWING else login = true
-                }
-            }
-        }
-        if (pending == null) tasks.Status(video.site, refresh)
-        // A shelf hit supplies the favorite button alone, not the playlist or follow actions.
-        if (actions == null) reads.Status(video.site, refresh)
     }, { list ->
         // A malformed embedded discussion still leaves the buttons usable. Fetch it independently on visit.
         Comments(api, video, initialRows, list, pendingActions = reads.takeIf {
@@ -261,12 +263,12 @@ internal fun DetailInteractions(
         if (!hanime && target != null) {
             val currentOwner = owner
             key(currentOwner, marks) {
-                CollectionFollowRow(target, currentOwner != null, tasks.busy, load = { page ->
+                CollectionFollowRow(target, currentOwner != null, busy, load = { page ->
                     api.page(Shelf.FOLLOWING, page).items
                 }, onResolved = { marks.confirm(target.path, it) }) { enable ->
                     dismiss()
                     if (currentOwner == null) login = true
-                    else if (currentOwner == app.prefs.getString(accountKey, null)) {
+                    else if (currentOwner == accountPrefs.getString(accountKey, null)) {
                         change { marks.update(target.path, enable) { api.follow(video, target, enable) } }
                     }
                 }
@@ -306,32 +308,37 @@ internal fun HanimeRatingButtons(
 }
 
 @Composable
+internal fun SiteLoginRow(login: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.device_site_login), Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FilledTonalButton(login) { Text(stringResource(R.string.account_login)) }
+    }
+}
+
+@Composable
 internal fun DetailMembershipButtons(
-    site: Site, state: Actions?, localActions: @Composable () -> Unit,
-    pending: DetailMutation? = null, busy: Boolean = pending != null,
-    favorite: Boolean? = state?.favorite,
-    toggle: (Boolean) -> Unit, playlist: () -> Unit,
+    site: Site, state: Actions, pending: DetailMutation? = null, busy: Boolean = pending != null,
+    favorite: Boolean = state.favorite, toggle: (Boolean) -> Unit, playlist: () -> Unit,
 ) {
     val hanime = site == Site.HANIME
     @Composable fun playlistButton() {
-        if (state != null) ActionChip(Icons.AutoMirrored.Filled.PlaylistAdd, R.string.account_lists,
+        ActionChip(Icons.AutoMirrored.Filled.PlaylistAdd, R.string.account_lists,
             state.playlists.isNotEmpty(), enabled = !busy, click = playlist)
     }
     if (hanime) playlistButton()
-    if (favorite != null) {
-        val icon = when {
-            hanime -> if (favorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder
-            else -> if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder
-        }
-        val label = when {
-            hanime -> if (favorite) R.string.detail_action_saved else R.string.account_saved
-            else -> if (favorite) R.string.detail_action_favorited else R.string.account_favorites
-        }
-        ActionChip(icon, label, favorite, enabled = !busy, loading = pending == DetailMutation.Membership) {
-            toggle(favorite)
-        }
+    val icon = when {
+        hanime -> if (favorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder
+        else -> if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder
     }
-    localActions()
+    val label = when {
+        hanime -> if (favorite) R.string.detail_action_saved else R.string.account_saved
+        else -> if (favorite) R.string.detail_action_favorited else R.string.account_favorites
+    }
+    ActionChip(icon, label, favorite, enabled = !busy, loading = pending == DetailMutation.Membership) {
+        toggle(favorite)
+    }
     if (!hanime) playlistButton()
 }
 
@@ -368,8 +375,9 @@ internal fun FollowPicker(
     val lookup = remember(paths) { SubscriptionLookup(paths) }
     val confirmed = remember(paths) { mutableMapOf<String, Boolean>() }
     var statuses by remember(paths) { mutableStateOf(emptyMap<String, Boolean>()) }
+    val active by rememberUpdatedState(pagingResumed())
     fun refresh() {
-        tasks.launchRead { statuses = lookup.next(load) + confirmed }
+        tasks.launchRead { statuses = lookup.resolve({ active }, load) + confirmed }
     }
     LaunchedEffect(paths) { refresh() }
     fun dismiss() { if (!tasks.writing) close() }
@@ -396,7 +404,7 @@ internal fun FollowPicker(
                 }
                 if (!tasks.busy && tasks.error == 0 && statuses.size < paths.size) {
                     TextButton(onClick = ::refresh) {
-                        Text(stringResource(if (lookup.hasMore) R.string.account_more else R.string.account_retry))
+                        Text(stringResource(R.string.account_retry))
                     }
                 }
             }
@@ -516,11 +524,9 @@ internal fun CollectionPicker(api: AccountApi, video: Video, shelf: Shelf, state
                     items(videos, key = { it.id }) { entry ->
                         VideoRow(entry, { if (!tasks.writing) { finish(); onVideo(it) } })
                     }
-                    if (!previewPages.end && previewPages.number > 0 && preview.error == 0) item {
-                        TextButton({ preview.launchRead { previewPages.load(previewPages.number + 1) } }, enabled = !preview.busy) {
-                            Text(stringResource(R.string.account_more))
+                        if (!previewPages.end && previewPages.number > 0 && preview.error == 0) item {
+                            PageBoundary(previewPages.number, !preview.busy) { previewPages.requestNext(preview) }
                         }
-                    }
                 }
             }
         }, confirmButton = { TextButton({ browse = null }) { Text(stringResource(R.string.account_close)) } })
@@ -558,9 +564,7 @@ internal fun PlaylistMembershipDialog(
                         }
                     }
                     if (!pages.end && pages.number > 0 && tasks.error == 0) item {
-                        TextButton({ tasks.launchRead { pages.load(pages.number + 1) } }, enabled = !tasks.busy) {
-                            Text(stringResource(R.string.account_more))
-                        }
+                        PageBoundary(pages.number, !tasks.busy) { pages.requestNext(tasks) }
                     }
                 }
             }

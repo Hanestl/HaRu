@@ -114,13 +114,15 @@ private suspend fun OkHttpClient.loginPage(start: HttpUrl, post: FormBody? = nul
     rejected()
 }
 
-internal suspend fun hanimeLogin(client: OkHttpClient, email: String, password: String): Profile {
+internal suspend fun hanimeLogin(client: OkHttpClient, email: String, password: String,
+                                 submitted: () -> Unit = {}): Profile {
     check(!client.followRedirects)
     val page = client.loginPage(loginUrl)
     AccountParser.profile(Site.HANIME, page)?.let { return it }
     val form = page.loginForm() ?: throw AccountError(R.string.signin_form_token_error)
     val action = form.loginAction() ?: rejected()
     val landing = client.loginPage(action, form.loginBody(email, password))
+    submitted()
     AccountParser.profile(Site.HANIME, landing)?.let { return it }
     if (landing.loginForm() != null) throw AccountError(R.string.signin_form_failed)
     if (landing.location() == homeUrl.toString()) rejected()

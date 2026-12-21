@@ -6,16 +6,13 @@ import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.util.JsonReader
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.core.database.sqlite.transaction
 import com.hanestl.flule34.*
-import com.hanestl.flule34.network.resolvePage
-import com.hanestl.flule34.network.watchUrl
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -41,28 +38,44 @@ internal data class Options(
 }
 
 // Keep identity equality for the published snapshot: comparing two full maps would scan the catalog.
-internal class CatalogSnapshot(val rows: Map<Term, Entry>)
+internal class CatalogSnapshot(val rows: Map<Term, Entry>, val searchRows: SearchRows)
 
 internal class CatalogIndex {
     private val rows = mutableStateMapOf<Term, Entry>()
+    private val searchRows = mutableMapOf<SearchGroup, SnapshotStateMap<String, SearchRow>>()
     private val published = MutableStateFlow<CatalogSnapshot?>(null)
     val snapshots = published.asStateFlow()
+
+    // SnapshotStateMap.toMap() shares unchanged rows. One immutable publication keeps display and search in sync.
+    private fun publish() {
+        published.value = CatalogSnapshot(rows.toMap(), searchRows.mapValues { it.value.toMap() })
+    }
 
     // Writers are serialized by Translations.lock. Only publish after the SQLite commit succeeds.
     fun load(initial: Map<Term, Entry>) {
         rows.clear()
         rows.putAll(initial)
-        published.value = CatalogSnapshot(rows.toMap())
+        searchRows.clear()
+        for ((group, entries) in initial.values.groupBy { it.term.searchGroup() }) {
+            searchRows[group] = mutableStateMapOf<String, SearchRow>().apply {
+                putAll(entries.associate { it.term.canonical to SearchRow(it) })
+            }
+        }
+        publish()
     }
 
     fun commit(changes: Map<Term, Entry>) {
         if (changes.isEmpty()) return
         for ((term, item) in changes) {
-            if (item.builtIn == null && item.user == null && item.learned == null) rows.remove(term)
-            else rows[term] = item
+            if (item.builtIn == null && item.user == null && item.learned == null) {
+                rows.remove(term)
+                searchRows[term.searchGroup()]?.remove(term.canonical)
+            } else {
+                rows[term] = item
+                searchRows.getOrPut(term.searchGroup()) { mutableStateMapOf() }[term.canonical] = SearchRow(item)
+            }
         }
-        // SnapshotStateMap.toMap() returns the immutable backing map in O(1).
-        published.value = CatalogSnapshot(rows.toMap())
+        publish()
     }
 
     // null means loading; a missing row is an editable, untranslated entry.
@@ -324,110 +337,5 @@ internal class Translations private constructor(private val app: HaruApp) {
                 error("Translation unavailable")
             }
         }
-    }
-}
-
-internal data class TagSuggestion(val original: String, val translation: String, val matched: String = translation)
-private data class TagMatch(val rank: Int, val source: Int, val tag: TagSuggestion)
-private val tagOrder = compareBy<TagMatch>({ it.rank }, { it.source }, { it.tag.matched.length }, { it.tag.original })
-
-private fun matchRank(value: String, query: String): Int? {
-    val text = alias(value)
-    return when {
-        text == query -> 0
-        text.startsWith(query) -> 1
-        query in text -> 2
-        else -> null
-    }
-}
-
-internal fun tagSuggestions(
-    entries: Collection<Entry>, site: Site, lang: String, query: String, job: Job? = null,
-): List<TagSuggestion> {
-    val q = alias(query)
-    if (q.isEmpty()) return emptyList()
-    val best = mutableMapOf<String, TagMatch>()
-    for (entry in entries) {
-        job?.ensureActive()
-        val term = entry.term
-        if (term.kind != "tag" || term.site != site.id || term.target != lang) continue
-        fun consider(value: String?, source: Int) {
-            val rank = matchRank(value ?: return, q) ?: return
-            val original = entry.original.trim().ifEmpty { term.canonical }
-            val tag = TagSuggestion(original, entry.effective() ?: value, value)
-            val candidate = TagMatch(rank, source, tag)
-            val current = best[term.canonical]
-            if (current == null || tagOrder.compare(candidate, current) < 0) best[term.canonical] = candidate
-        }
-        consider(entry.user?.value, 0)
-        consider(entry.builtIn, 1)
-        consider(entry.learned?.value, 2)
-    }
-    job?.ensureActive()
-    return best.values.sortedWith(tagOrder).take(8).map { it.tag }
-}
-
-internal data class TitleSuggestion(val video: Video, val translation: String)
-internal data class LocalSuggestions(
-    val tags: List<TagSuggestion> = emptyList(),
-    val titles: List<TitleSuggestion> = emptyList(),
-) {
-    val isEmpty get() = tags.isEmpty() && titles.isEmpty()
-}
-
-private data class TitleMatch(val rank: Int, val source: Int, val id: String, val layer: Layer)
-private val titleOrder = compareBy<TitleMatch>({ it.rank }, { it.source }, { it.id })
-private val aliasSpaces = Regex("\\s+")
-private fun alias(text: String) = text.trim().lowercase().replace(aliasSpaces, " ")
-
-internal fun titleSuggestions(
-    entries: Collection<Entry>, site: Site, lang: String, query: String, job: Job? = null,
-): List<TitleSuggestion> {
-    val q = alias(query)
-    if (q.isEmpty()) return emptyList()
-    val best = mutableMapOf<String, TitleMatch>()
-    for (entry in entries) {
-        job?.ensureActive()
-        val term = entry.term
-        if (term.kind != "title" || term.site != site.id || term.target != lang) continue
-        val id = term.canonical
-        if (!id.all { it in '0'..'9' }) continue
-        fun consider(layer: Layer?, source: Int) {
-            if (layer == null || layer.slug.isNullOrBlank()) return
-            val slug = layer.slug.trim()
-            if (site == Site.R34 && (slug.any { it in "/\\?#" } || slug.replace("%2e", ".", true) in listOf(".", ".."))) return
-            val rank = matchRank(layer.value, q) ?: return
-            val candidate = TitleMatch(rank, source, id, layer)
-            val current = best[id]
-            if (current == null || titleOrder.compare(candidate, current) < 0) best[id] = candidate
-        }
-        consider(entry.user, 0)
-        consider(entry.learned, 1)
-    }
-    job?.ensureActive()
-    return best.values.sortedWith(titleOrder).take(8).map { hit ->
-        val url = when (site) {
-            Site.HANIME -> watchUrl(site, hit.id)
-            Site.R34 -> site.resolvePage("/video/${hit.id}/").newBuilder()
-                .addEncodedPathSegment(requireNotNull(hit.layer.slug).trim()).addPathSegment("").build()
-        }
-        val original = hit.layer.original.trim().ifEmpty { hit.id }
-        TitleSuggestion(Video(site, hit.id, original, url.toString()), hit.layer.value)
-    }
-}
-
-internal class LocalSearch(private val catalog: CatalogIndex, options: Options, locale: String) {
-    val language = options.language(locale)
-
-    suspend fun matchingTitles(query: String): List<Video> = withContext(Dispatchers.Default) {
-        val entries = catalog.snapshots.filterNotNull().first().rows.values
-        titleSuggestions(entries, Site.R34, language, query, coroutineContext.job).map { it.video }
-    }
-
-    suspend fun suggestions(site: Site, query: String): LocalSuggestions = withContext(Dispatchers.Default) {
-        if (query.isBlank()) return@withContext LocalSuggestions()
-        val entries = catalog.snapshots.filterNotNull().first().rows.values
-        val tags = tagSuggestions(entries, site, language, query, coroutineContext.job)
-        LocalSuggestions(tags, titleSuggestions(entries, site, language, query, coroutineContext.job))
     }
 }

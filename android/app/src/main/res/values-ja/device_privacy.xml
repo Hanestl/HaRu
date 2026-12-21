@@ -1,0 +1,11 @@
+<resources>
+    <string name="device_private_mode">プライベートブラウジング</string>
+    <string name="device_private_hint">オフにするまで端末の閲覧・検索履歴と再生位置の記録を停止します。サイト側には記録が残る場合があります。</string>
+    <string name="device_record_visits">閲覧履歴を端末に保存</string>
+    <string name="device_visits_hint">動画の詳細を開くと再生しなくても記録します。オフにしても以前の履歴は残ります。</string>
+    <string name="device_clear_visits">端末の閲覧履歴を消去</string>
+    <string name="device_clear_visits_hint">両サイトの閲覧履歴をこの端末から削除しますか？再生位置とサイトの履歴は変わりません。</string>
+    <string name="device_clear_search">%1$s · 未ログイン時</string>
+    <string name="device_search_scope">このサイトの未ログイン時に端末に保存した検索履歴のみを削除します。元に戻せません。</string>
+    <string name="device_history_paused">プライベートブラウジング中は履歴を記録しません。</string>
+</resources>

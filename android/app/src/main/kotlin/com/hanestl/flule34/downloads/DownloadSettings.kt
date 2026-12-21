@@ -10,10 +10,10 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -56,11 +56,17 @@ private fun Context.openPermissionSettings(notifications: Boolean) {
 @Composable
 internal fun NotificationSettingsRow() {
     val context = LocalContext.current
-    ListItem(headlineContent = { Text(stringResource(R.string.downloads_notifications)) },
-        supportingContent = { Text(stringResource(R.string.downloads_notifications_hint)) },
-        leadingContent = { Icon(Icons.Outlined.Notifications, null) },
-        trailingContent = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) },
-        modifier = Modifier.clickable { context.openPermissionSettings(true) })
+    val manager = remember(context) { NotificationManagerCompat.from(context) }
+    var allowed by remember { mutableStateOf(manager.areNotificationsEnabled()) }
+    LifecycleResumeEffect(manager) {
+        allowed = manager.areNotificationsEnabled()
+        onPauseOrDispose {}
+    }
+    PreferenceAction(stringResource(R.string.downloads_notifications), Icons.Outlined.Notifications,
+        stringResource(if (allowed) R.string.prefs_allowed else R.string.prefs_blocked) + " · " +
+            stringResource(R.string.downloads_notifications_hint), trailing = Icons.AutoMirrored.Filled.OpenInNew) {
+        context.openPermissionSettings(true)
+    }
 }
 
 @Composable
@@ -163,23 +169,27 @@ internal fun DownloadSettings(values: Map<String, *>) {
         if (uri != null) select(uri)
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        val options = mapOf("ask" to stringResource(R.string.downloads_ask)) + qualityOptions()
-        val quality = if (values["askDownloadQuality"] != false) "ask" else values["downloadQuality"] as? String ?: "auto"
-        SettingsDropdown(R.string.downloads_quality_title, options, quality.takeIf { it in options } ?: "auto") { next ->
-            app.prefs.edit {
-                putBoolean("askDownloadQuality", next == "ask")
-                if (next != "ask") putString("downloadQuality", next)
+        PreferenceGroup {
+            val options = mapOf("ask" to stringResource(R.string.downloads_ask)) + qualityOptions()
+            val quality = if (values["askDownloadQuality"] != false) "ask" else values["downloadQuality"] as? String ?: "auto"
+            SettingsDropdown(R.string.downloads_quality_title, options, quality.takeIf { it in options } ?: "auto") { next ->
+                app.prefs.edit {
+                    putBoolean("askDownloadQuality", next == "ask")
+                    if (next != "ask") putString("downloadQuality", next)
+                }
+            }
+            PreferenceDivider()
+            SettingsSwitch(R.string.downloads_wifi, app.wifiOnly, R.string.downloads_wifi_hint) { enabled ->
+                app.prefs.edit { putBoolean(WIFI, enabled) }
+            }
+            PreferenceDivider()
+            SettingsDropdown(R.string.downloads_concurrency, (1..4).associate { it.toString() to it.toString() },
+                app.parallelism.toString()) { count ->
+                app.prefs.edit { putString(LIMIT, count) }
+                app.downloadSlots.drain()
             }
         }
-        SettingsSwitch(R.string.downloads_wifi, app.wifiOnly, R.string.downloads_wifi_hint) { enabled ->
-            app.prefs.edit { putBoolean(WIFI, enabled) }
-        }
-        SettingsDropdown(R.string.downloads_concurrency, (1..4).associate { it.toString() to it.toString() },
-            app.parallelism.toString()) { count ->
-            app.prefs.edit { putString(LIMIT, count) }
-            app.downloadSlots.drain()
-        }
-        Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        PreferenceGroup(R.string.prefs_storage) {
             Column(Modifier.fillMaxWidth().padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Folder, null)
@@ -192,6 +202,6 @@ internal fun DownloadSettings(values: Map<String, *>) {
                 }
             }
         }
-        NotificationSettingsRow()
+        PreferenceGroup(R.string.prefs_access) { NotificationSettingsRow() }
     }
 }

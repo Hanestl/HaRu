@@ -1,5 +1,6 @@
 package com.hanestl.flule34
 
+
 import com.hanestl.flule34.account.*
 import com.hanestl.flule34.feed.*
 import kotlinx.coroutines.*
@@ -38,9 +39,9 @@ class IdlePreloadTest {
                 })
             }
         }
-        advanceTimeBy(2_900)
-        window.value = active.copy(revision = 1)
-        advanceTimeBy(2_900)
+        advanceTimeBy(1_400)
+        loads.value = ForegroundLoads.State(revision = 1)
+        advanceTimeBy(1_400)
         assertEquals(0, started)
         advanceTimeBy(101)
         assertEquals(1, started)
@@ -55,7 +56,8 @@ class IdlePreloadTest {
         advanceTimeBy(4_000)
         window.value = active.copy(focused = false)
         advanceTimeBy(4_000)
-        window.value = active.copy(touching = true)
+        loads.value = ForegroundLoads.State(streaming = true)
+        window.value = active
         advanceTimeBy(4_000)
         assertEquals(2, cancelled)
         assertEquals(2, started)
@@ -70,19 +72,74 @@ class IdlePreloadTest {
                     IdlePreloader.Task("failed", { true }) {
                         calls += testScheduler.currentTime
                         delay(500)
-                        throw java.io.IOException()
+                        throw IllegalStateException()
                     },
                     IdlePreloader.Task("failed", { true }) { calls += -1L },
                     IdlePreloader.Task("other", { true }) { calls += testScheduler.currentTime })
             }
         }
         advanceTimeBy(6_000)
-        window.value = active.copy(revision = 1)
+        loads.value = ForegroundLoads.State(revision = 1)
         advanceTimeBy(60_000)
-        assertEquals(listOf(3_000L, 4_700L), calls)
-        window.value = active.copy(revision = 2)
+        assertEquals(listOf(1_500L, 3_200L), calls)
+        loads.value = ForegroundLoads.State(revision = 2)
         advanceTimeBy(5_000)
-        assertEquals(listOf(3_000L, 4_700L, 69_000L, 70_700L), calls)
+        assertEquals(listOf(1_500L, 3_200L, 67_500L, 69_200L), calls)
+        worker.cancelAndJoin()
+    }
+
+    @Test fun subscriptionsGoFirstAndOnlyTheLimitedSiteBacksOff() = runTest {
+        val calls = mutableListOf<String>()
+        val worker = launch {
+            IdlePreloader { testScheduler.currentTime }.observe(window, loads, {}) {
+                buildList {
+                    for (site in Site.entries) {
+                        for (label in listOf("other", "subscriptions", "more")) {
+                            val priority = if (label == "subscriptions") IdlePreloader.Priority.SUBSCRIPTIONS
+                                else IdlePreloader.Priority.OTHER
+                            add(IdlePreloader.Task(site to label, { true }, site, priority) {
+                                calls += "$site-$label"
+                                if (site == Site.R34) throw com.hanestl.flule34.network.HttpFailure(429)
+                            })
+                        }
+                    }
+                }
+            }
+        }
+        advanceTimeBy(10_000)
+        assertEquals(listOf("R34-subscriptions", "HANIME-subscriptions", "HANIME-other", "HANIME-more"), calls)
+        advanceTimeBy(60_000)
+        loads.value = ForegroundLoads.State(revision = 1)
+        advanceTimeBy(10_000)
+        assertEquals(1, calls.count { it.startsWith("R34") })
+        assertEquals(2, calls.count { it == "HANIME-subscriptions" })
+        worker.cancelAndJoin()
+    }
+
+    @Test fun videoAndForegroundCallsHavePriorityEvenWhenNetworkLooksQuiet() = runTest {
+        var started = 0
+        var cancelled = 0
+        val worker = launch {
+            IdlePreloader().observe(window, loads, {}) {
+                listOf(IdlePreloader.Task("x", { true }) {
+                    started++
+                    try { awaitCancellation() } finally { cancelled++ }
+                })
+            }
+        }
+        advanceTimeBy(1_501)
+        loads.value = ForegroundLoads.State(streaming = true)
+        advanceTimeBy(5_000)
+        assertEquals(1, cancelled)
+        assertEquals(1, started)
+        loads.value = ForegroundLoads.State()
+        advanceTimeBy(1_501)
+        loads.value = ForegroundLoads.State(revision = 2)
+        advanceTimeBy(1_400)
+        assertEquals(2, started)
+        assertEquals(2, cancelled)
+        advanceTimeBy(101)
+        assertEquals(3, started)
         worker.cancelAndJoin()
     }
 
@@ -147,5 +204,32 @@ class IdlePreloadTest {
         assertTrue(slot.freshDetails())
         slot.preload({ true }) { error("Already cached") }
         assertEquals("Known", slot.member?.name)
+    }
+
+    @Test fun longQuietWindowRechecksOnlyDueProfilesWithoutReplayingAllLists() = runTest {
+        var lists = 0
+        var profiles = 0
+        val slot = ProfileSlot("42", clock = { testScheduler.currentTime })
+        val worker = launch {
+            IdlePreloader { testScheduler.currentTime }.observe(window, loads, {}) {
+                listOf(
+                    IdlePreloader.Task("list", { true }) { lists++ },
+                    IdlePreloader.Task(slot.warmKey, { !slot.ready(Site.R34) }, Site.R34,
+                        IdlePreloader.Priority.PROFILES, { slot.refreshIn(Site.R34) }) {
+                        slot.preload({ true }) { profiles++; Profile("42", "Member") }
+                    },
+                )
+            }
+        }
+        advanceTimeBy(1_501)
+        assertEquals(1, profiles)
+        assertEquals(0, lists)
+        advanceTimeBy(ACCOUNT_CACHE_MS)
+        assertEquals(2, profiles)
+        assertEquals(1, lists)
+        window.value = IdleWindow()
+        advanceTimeBy(ACCOUNT_CACHE_MS * 3)
+        assertEquals(2, profiles)
+        worker.cancelAndJoin()
     }
 }

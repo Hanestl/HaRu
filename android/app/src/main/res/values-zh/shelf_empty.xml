@@ -1,0 +1,12 @@
+<resources>
+    <string name="empty_history_off_hint">开启后，浏览过的视频会保存在本机历史中，方便下次查找。</string>
+    <string name="empty_history_on_hint">浏览过的视频会显示在这里。</string>
+    <string name="empty_history_enable">开启浏览历史</string>
+    <string name="empty_history_private">无痕浏览中</string>
+    <string name="empty_history_private_hint">当前不会在本机记录新的浏览历史和播放进度。</string>
+    <string name="empty_later_title">暂无稍后再看的视频</string>
+    <string name="empty_downloads_hint">在视频详情页点「下载」，即可离线观看。</string>
+    <string name="empty_folder_hint">点视频的本机「收藏」，再选择这个收藏夹。</string>
+    <string name="empty_clear_filters">清除筛选</string>
+    <string name="empty_load_failed">列表加载失败</string>
+</resources>

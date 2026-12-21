@@ -1,0 +1,9 @@
+<resources>
+    <string name="invalid_recheck">다시 확인</string>
+    <string name="invalid_uncertain">공개 상태를 확인하지 못했습니다. 상세 화면에서 다시 시도하세요.</string>
+    <string name="invalid_still_gone">아직 재생할 수 없는 동영상입니다.</string>
+    <string name="invalid_copy_title">제목 복사</string>
+    <string name="invalid_copy_link">원본 링크 복사</string>
+    <string name="invalid_folders">즐겨찾기 관리</string>
+    <string name="invalid_play_local">다운로드한 동영상 재생</string>
+</resources>

@@ -144,18 +144,31 @@ internal suspend fun Listing.loadFeedPage(
     FeedPage(fetch(site, text, number, params))
 }.videos
 
-private val reverseSearchSlots = Semaphore(2)
+internal val reverseSearchSlots = Semaphore(2)
 
 internal suspend fun Listing.loadFeedResult(
     page: Int, titles: suspend (String) -> List<Video>,
+    pages: ReverseSearchPages? = null,
+    aliases: suspend (String) -> List<String> = { emptyList() },
+    resolve: suspend (String) -> com.hanestl.flule34.network.DiscoveryItem? = { null },
     fetch: suspend (Site, String, Int, Map<String, String>) -> FeedPage,
 ): FeedPage {
     val params = params()
-    if (site != Site.R34 || page != 1 || channel != null || path.isNotBlank() || query.isBlank()) {
-        return fetch(site, query, page, params)
-    }
-    val matches = titles(query).asSequence().filter { it.site == site && it.id.isNotBlank() }
-        .distinctBy { it.id }.take(6).toList()
+    if (channel != null || path.isNotBlank() || query.isBlank()) return fetch(site, query, page, params)
+    val matches = if (page == 1) titles(query).asSequence().filter { it.site == site && it.id.isNotBlank() }
+        .distinctBy { it.id }.take(6).toList() else emptyList()
+    if (pages == null) return titlePage(page, matches, fetch)
+    val alternatives = if (page == 1) aliasSources(aliases(query)) else emptyList()
+    return pages.load(this, page, alternatives, {
+        titlePage(page, matches.take(6 - alternatives.size), fetch)
+    }, resolve, fetch)
+}
+
+private suspend fun Listing.titlePage(
+    page: Int, matches: List<Video>,
+    fetch: suspend (Site, String, Int, Map<String, String>) -> FeedPage,
+): FeedPage {
+    val params = params()
     if (matches.isEmpty()) return fetch(site, query, page, params)
 
     suspend fun search(text: String, optional: Boolean = false): Result<FeedPage> = try {

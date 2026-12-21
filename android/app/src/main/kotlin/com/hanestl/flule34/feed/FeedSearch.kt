@@ -31,6 +31,10 @@ import com.hanestl.flule34.translate.LocalSuggestions
 import com.hanestl.flule34.translate.Translations
 import com.hanestl.flule34.translate.normalize
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import com.hanestl.flule34.translate.rememberTranslationQuery
 
 @Composable
 internal fun CollectionConditions(state: FeedState) {
@@ -135,7 +139,54 @@ private fun SuggestionRows(items: List<DiscoveryItem>, limit: Int, open: (Discov
     }
 }
 
+// Keep the website query intact. Localized directory and filter searches use the same
+// bounded expansion, without ever sending a tag alias to model or channel endpoints.
+internal suspend fun translatedSuggestions(
+    query: String, kind: String, aliases: Collection<String>,
+    fetch: suspend (String, String) -> List<DiscoveryItem>,
+): List<DiscoveryItem> {
+    val terms = buildList {
+        if (query.length >= 2) add(query)
+        if (kind == "tag" || kind == "category") addAll(aliases.asSequence()
+            .map(String::trim).filter { it.length >= 2 && normalize(it) != normalize(query) }
+            .distinctBy(::normalize).take(2).toList())
+    }
+    val rows = mutableListOf<DiscoveryItem>()
+    var error: java.io.IOException? = null
+    for (term in terms) {
+        try {
+            val items = reverseSearchSlots.withPermit { fetch(term, kind) }
+            currentCoroutineContext().ensureActive()
+            rows += items.filter { it.kind == kind }
+        } catch (e: java.io.IOException) {
+            currentCoroutineContext().ensureActive()
+            if (term == query || e.blocksSearch()) throw e
+            if (error == null) error = e
+        }
+    }
+    if (rows.isEmpty()) error?.let { throw it }
+    return rows.distinctBy { it.id.ifBlank { it.path } }
+}
+
 internal class SearchResults {
+    // Shared only for one committed query. The overview and video sources may resolve
+    // the same tag at the same time, but neither owns the other’s coroutine.
+    private val requests = mutableMapOf<Pair<String, String>, Mutex>()
+    private val responses = mutableMapOf<Pair<String, String>, List<DiscoveryItem>>()
+
+    suspend fun lookup(
+        text: String, kind: String, fetch: suspend (String, String) -> List<DiscoveryItem>,
+    ): List<DiscoveryItem> {
+        val key = text to kind
+        val lock = synchronized(requests) { requests.getOrPut(key) { Mutex() } }
+        return lock.withLock {
+            synchronized(responses) { responses[key] } ?: fetch(text, kind).also { result ->
+                currentCoroutineContext().ensureActive()
+                synchronized(responses) { responses[key] = result }
+            }
+        }
+    }
+
     val overviewScroll = ScrollState(0)
     val groups = listOf("tag", "category", "model").associateWith { Group() }
 
@@ -143,6 +194,7 @@ internal class SearchResults {
         val scroll = androidx.compose.foundation.lazy.LazyListState()
         var items by mutableStateOf<List<DiscoveryItem>?>(null)
         var failure by mutableStateOf<LoadIssue?>(null)
+        var aliases: List<String> = emptyList()
         var retry by mutableIntStateOf(0)
     }
 }
@@ -155,17 +207,19 @@ internal fun SearchSuggestions(
     val section = state.scope
     val results = state.searchResults
     val overview = section.isBlank()
+    val translated = rememberTranslationQuery(query)
     for ((kind, group) in results.groups) {
         if (!overview && section != kind) continue
-        LaunchedEffect(results, kind, group.retry, state.verificationRevision) {
-            if (group.items != null) return@LaunchedEffect
+        val aliases = translated.aliases(Site.R34, kind).take(2)
+        LaunchedEffect(results, kind, group.retry, state.verificationRevision, aliases) {
+            if (group.items != null && group.aliases == aliases) return@LaunchedEffect
+            group.aliases = aliases
+            group.items = null
             group.failure = null
-            if (query.length < 2) {
-                group.items = emptyList()
-                return@LaunchedEffect
-            }
             try {
-                val rows = fetch(query, kind)
+                val rows = translatedSuggestions(query, kind, aliases) { term, groupName ->
+                    results.lookup(term, groupName, fetch)
+                }
                 ensureActive()
                 group.items = rows.filter { it.kind == kind }.distinctBy { it.path.ifBlank { it.id } }
             } catch (e: Exception) {
@@ -218,12 +272,12 @@ internal fun SearchSuggestions(
 }
 
 internal suspend fun resolveLocalTag(
-    site: Site, original: String, lookup: suspend (String) -> List<DiscoveryItem>,
+    site: Site, original: String, kind: String = "tag", lookup: suspend (String) -> List<DiscoveryItem>,
 ): DiscoveryItem? {
     if (site != Site.R34) return null
     val canonical = normalize(original)
     return try {
-        lookup(original).firstOrNull { it.kind == "tag" && normalize(it.title) == canonical }
+        lookup(original).firstOrNull { it.kind == kind && normalize(it.title) == canonical }
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -234,7 +288,8 @@ internal suspend fun resolveLocalTag(
 // Clearing focus disposes the suggestions. Keep only the selected lookup alive in its parent.
 @Composable
 internal fun rememberLocalTagAction(
-    state: FeedState, site: Site, submit: (String) -> Unit, lookup: suspend (String) -> List<DiscoveryItem>,
+    state: FeedState, site: Site, submit: (String) -> Unit, kind: String = "tag",
+    lookup: suspend (String) -> List<DiscoveryItem>,
 ): (String) -> Unit = key(state, site, state.search, state.input, state.searchTimeline, state.scope, state.collection) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
@@ -247,7 +302,7 @@ internal fun rememberLocalTagAction(
         state.typing = false
         focus.clearFocus()
         pending = scope.launch {
-            val item = resolveLocalTag(site, original, lookup)
+            val item = resolveLocalTag(site, original, kind, lookup)
             ensureActive()
             // A response can beat recomposition. Even resubmitting identical text owns a new timeline.
             if (!state.search || state.collection != null || state.typing || state.input != draft ||
@@ -283,6 +338,7 @@ internal fun SearchAutocomplete(
     onVideo: (Video) -> Unit, openTag: (String) -> Unit,
     local: (suspend (String) -> LocalSuggestions)? = null,
     fetch: suspend (String) -> List<DiscoveryItem> = { remote(app, it) },
+    openCategory: (String) -> Unit = submit,
 ) = key(site, query, state.verificationRevision) {
     val focus = LocalFocusManager.current
     val search = rememberLocalSearch(app)
@@ -294,7 +350,8 @@ internal fun SearchAutocomplete(
     val remoteEnabled = site == Site.R34 && query.length >= 2
     var loading by remember { mutableStateOf(remoteEnabled) }
     var revision by remember { mutableIntStateOf(0) }
-    LaunchedEffect(target) {
+    val snapshot by search.snapshots.collectAsState()
+    LaunchedEffect(target, snapshot) {
         val result = debouncedSuggestions(query) { text ->
             local?.invoke(text) ?: search.suggestions(site, text)
         }
@@ -316,8 +373,12 @@ internal fun SearchAutocomplete(
             loading = false
         }
     }
-    val han = remember {
-        if (site == Site.HANIME && suggestionReady(query)) HanimeOptions.tags.filter { it.matches(query) }.take(20) else emptyList()
+    val han = remember(translations) {
+        if (site == Site.HANIME && suggestionReady(query)) hanimeMatches(query)
+            .filterNot { (key, option) ->
+                val translated = if (key == "genre") translations.categories else translations.tags
+                translated.any { normalize(it.original) == normalize(option.value) }
+            }.take(20) else emptyList()
     }
     if ((loading || localLoading) && issue == null && suggestions.isEmpty() && translations.isEmpty && han.isEmpty()) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -330,15 +391,25 @@ internal fun SearchAutocomplete(
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .verticalScroll(rememberScrollState()).padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 8.dp)) {
             issue?.let { RetryLine(it, verify) { revision++ } }
-            translations.tags.forEach { tag ->
-                ListItem(headlineContent = {
-                    Text("${tag.translation} · ${tag.original}", style = MaterialTheme.typography.bodyMedium)
-                }, supportingContent = if (tag.matched == tag.translation) null else {
-                    { Text(stringResource(R.string.feed_matched_alias, tag.matched)) }
-                }, leadingContent = { Icon(Icons.Default.Tag, null) },
-                    trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.clickable { openTag(tag.original) })
+            for ((kind, entries) in listOf("tag" to translations.tags, "category" to translations.categories)) {
+                for (tag in entries) {
+                    ListItem(headlineContent = {
+                        Text("${tag.translation} · ${tag.original}", style = MaterialTheme.typography.bodyMedium)
+                    }, supportingContent = if (tag.matched == tag.translation) null else {
+                        { Text(stringResource(R.string.feed_matched_alias, tag.matched)) }
+                    }, leadingContent = { Icon(if (kind == "tag") Icons.Default.Tag else Icons.Outlined.Category, kindLabel(kind)) },
+                        trailingContent = { Icon(Icons.Default.ChevronRight, null) },
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        modifier = Modifier.clickable {
+                            if (site == Site.HANIME) {
+                                val filter = hanimeFilter(kind, tag.original)
+                                if (filter != null) {
+                                    state.searchFilters = state.searchFilters.withHanimeOption(filter.first, filter.second.value)
+                                    submit("")
+                                } else submit(tag.original)
+                            } else if (kind == "tag") openTag(tag.original) else openCategory(tag.original)
+                        })
+                }
             }
             translations.titles.forEach { (video, translated) ->
                 ListItem(headlineContent = { Text(translated, style = MaterialTheme.typography.bodyMedium) },
@@ -356,11 +427,9 @@ internal fun SearchAutocomplete(
                 focus.clearFocus()
                 state.open(item)
             }
-            han.forEach { option ->
+            han.forEach { (key, option) ->
                 AssistChip(onClick = {
-                    if (option.value !in state.searchFilters.values("tags[]")) {
-                        state.searchFilters = state.searchFilters.toggle("tags[]", option.value)
-                    }
+                    state.searchFilters = state.searchFilters.withHanimeOption(key, option.value)
                     submit("")
                 }, label = { Text(option.label(lang)) })
             }
@@ -373,7 +442,7 @@ internal fun SearchAutocomplete(
 internal fun SearchLanding(
     state: FeedState, site: Site, user: String?, submit: (String) -> Unit, verify: () -> Unit,
     loadHistory: suspend (String) -> List<String>, delete: suspend (String, String) -> Unit,
-    clear: suspend (String) -> Unit, popular: suspend () -> List<DiscoveryItem>,
+    clear: suspend (String) -> Unit, privateMode: Boolean = false, popular: suspend () -> List<DiscoveryItem>,
 ) = key(site, user) {
     val scope = rememberCoroutineScope()
     val messages = remember { SnackbarHostState() }
@@ -429,7 +498,7 @@ internal fun SearchLanding(
     }
     if (confirm && owner != null) AlertDialog(onDismissRequest = { confirm = false },
         title = { Text(stringResource(R.string.feed_confirm)) },
-        text = { Text(stringResource(R.string.feed_history_scope)) },
+        text = { Text(stringResource(if (owner == site.guestSearchKey) R.string.device_search_scope else R.string.feed_history_scope)) },
         confirmButton = { Button(onClick = { confirm = false; remove(null) }) { Text(stringResource(R.string.feed_clear)) } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.feed_cancel)) } })
     val language = language()
@@ -443,6 +512,7 @@ internal fun SearchLanding(
                     }
                 }
                 when {
+                    privateMode -> Text(stringResource(R.string.device_history_paused))
                     owner == null -> Text(stringResource(R.string.feed_home_history_login))
                     historyError -> LandingRetry(R.string.feed_failed) { historyRevision++ }
                     history == null -> LinearProgressIndicator(Modifier.fillMaxWidth())

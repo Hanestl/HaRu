@@ -1,10 +1,11 @@
 package com.hanestl.flule34.storage
 
 import android.database.sqlite.SQLiteDatabase
+import com.hanestl.flule34.account.viewCount
 
-// Mirrors drift_schema_v14. All timestamps are Unix seconds, not milliseconds.
+// v16 keeps folder IDs and associates completion with the same lifetime as resume data.
 internal object DriftSchema {
-    const val VERSION = 14
+    const val VERSION = 16
 
     fun create(db: SQLiteDatabase) {
         db.execSQL("""
@@ -26,6 +27,8 @@ internal object DriftSchema {
                 duration_label TEXT,
                 position_ms INTEGER NOT NULL DEFAULT (0),
                 duration_ms INTEGER,
+                completed INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1)),
+                search_text TEXT,
                 updated_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', CURRENT_TIMESTAMP) AS INTEGER)),
                 PRIMARY KEY (video_id)
             )
@@ -67,6 +70,7 @@ internal object DriftSchema {
                 name TEXT NOT NULL,
                 normalized_name TEXT NOT NULL,
                 seed_key TEXT,
+                is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
                 created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', CURRENT_TIMESTAMP) AS INTEGER)),
                 updated_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', CURRENT_TIMESTAMP) AS INTEGER)),
                 UNIQUE (normalized_name)
@@ -155,6 +159,36 @@ internal object DriftSchema {
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_download_records_user_state ON download_records(user_id, state)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_search_histories_user_last_searched ON search_histories(user_id, last_searched_at)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_local_library_videos_video_id ON local_library_videos(video_id)")
+        // This profile belongs to the device, not user_accounts. Neither sign-out nor a
+        // category import should touch it. Do not infer visits from existing playback data.
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS local_shelf_videos (
+                profile TEXT NOT NULL,
+                shelf TEXT NOT NULL,
+                video_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                slug TEXT NOT NULL,
+                author TEXT NOT NULL,
+                search_text TEXT NOT NULL,
+                thumbnail_url TEXT,
+                preview_url TEXT,
+                duration_label TEXT,
+                published_label TEXT,
+                views TEXT,
+                rating INTEGER,
+                rating_votes INTEGER,
+                added_at INTEGER NOT NULL,
+                PRIMARY KEY (profile, shelf, video_id)
+            )
+        """)
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_local_shelf_order ON local_shelf_videos(profile, shelf, added_at)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_default_folder ON local_libraries(is_default) WHERE is_default=1")
+        // Identity must never depend on language or an existing folder with the same display name.
+        db.execSQL("""
+            INSERT INTO local_libraries(name,normalized_name,is_default)
+            SELECT 'Default favorites',lower(hex(randomblob(16))),1
+            WHERE NOT EXISTS (SELECT 1 FROM local_libraries WHERE is_default=1)
+        """)
     }
 
     // SQLiteOpenHelper wraps all steps and user_version in one transaction.
@@ -167,6 +201,17 @@ internal object DriftSchema {
         }
         if (from in 4..5) db.execSQL("ALTER TABLE local_libraries ADD COLUMN seed_key TEXT")
         if (from in 4..6) db.execSQL("ALTER TABLE local_library_videos ADD COLUMN preview_url TEXT")
+        // Some upgrades restore a subset of old tables. Missing ones will be created below.
+        fun hasTable(name: String) = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+            arrayOf(name)).use { it.moveToFirst() }
+        if (from >= 4 && hasTable("local_libraries")) {
+            db.execSQL("ALTER TABLE local_libraries ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1))")
+        }
+        if (from >= 8 && hasTable("playback_positions")) {
+            // Old zero positions were ambiguous (never watched or ended); never guess completion.
+            db.execSQL("ALTER TABLE playback_positions ADD COLUMN completed INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1))")
+            db.execSQL("ALTER TABLE playback_positions ADD COLUMN search_text TEXT")
+        }
 
         val translations = buildList {
             if (from in 9..12) add("translation_overrides")
@@ -175,6 +220,25 @@ internal object DriftSchema {
         }
         for (table in translations) db.execSQL("ALTER TABLE $table RENAME TO ${table}_legacy")
         create(db)
+        if (from == 15) {
+            // A v15 standalone favorite is an explicit save, even if it also occurs in a preset.
+            db.execSQL("""
+                INSERT INTO local_library_videos(library_id,video_id,title,slug,thumbnail_url,preview_url,
+                    duration_label,published_label,views,rating,rating_votes,added_at)
+                SELECT (SELECT id FROM local_libraries WHERE is_default=1),video_id,title,slug,thumbnail_url,
+                    preview_url,duration_label,published_label,views,rating,rating_votes,added_at
+                FROM local_shelf_videos WHERE profile='local' AND shelf='FAVORITES' ORDER BY added_at,rowid
+            """)
+            // The old shelf accepted display labels like 1.2K; archives require an integer.
+            db.rawQuery("SELECT * FROM local_shelf_videos WHERE profile='local' AND shelf='FAVORITES' AND views IS NOT NULL", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val video = cursor.video(true)
+                    db.execSQL("UPDATE local_library_videos SET views=? WHERE video_id=? AND library_id=" +
+                        "(SELECT id FROM local_libraries WHERE is_default=1)", arrayOf<Any?>(video.viewCount(), video.storageId))
+                }
+            }
+            db.execSQL("DELETE FROM local_shelf_videos WHERE profile='local' AND shelf='FAVORITES'")
+        }
 
         if (from < 8) {
             val fields = if (from == 1) "video_id, position_ms, duration_ms, updated_at" else

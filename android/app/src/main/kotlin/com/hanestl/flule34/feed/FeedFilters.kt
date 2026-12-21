@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.hanestl.flule34.*
 import com.hanestl.flule34.R
 import com.hanestl.flule34.network.DiscoveryItem
+import com.hanestl.flule34.translate.rememberTranslationQuery
 import java.util.Calendar
 import kotlinx.coroutines.*
 
@@ -160,8 +161,12 @@ private fun HanMultiSelect(brands: Boolean, selected: List<String>, toggle: (Str
         singleLine = true, placeholder = { Text(stringResource(if (brands) R.string.feed_find_brand else R.string.feed_find_tag)) },
         leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(20.dp)) })
     if (brands || query.isNotEmpty()) {
-        val matches = remember(brands, query) {
-            (if (brands) HanimeOptions.brands else HanimeOptions.tags).filter { it.matches(query) }
+        val translated = rememberTranslationQuery(if (brands) "" else query)
+        val matches = remember(brands, query, translated) {
+            (if (brands) HanimeOptions.brands else HanimeOptions.tags).filter { option ->
+                option.matches(query) || !brands && listOf(option.value, option.zh, option.en, option.ja, option.ko)
+                    .any { translated.matchesTranslation(Site.HANIME, "tag", it) }
+            }
         }
         if (matches.isEmpty()) Text(stringResource(if (brands) R.string.feed_brand_empty else R.string.feed_tag_empty),
             style = MaterialTheme.typography.bodySmall)
@@ -283,6 +288,8 @@ private fun EntitySearch(
         var query by remember { mutableStateOf("") }
         val text = query.trim()
         val label = kindLabel(kind)
+        val translated = rememberTranslationQuery(if (kind == "tag" || kind == "category") text else "")
+        val aliases = remember(translated, kind) { translated.filterTerms(kind) }
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -299,8 +306,8 @@ private fun EntitySearch(
                 }
                 LaunchedEffect(Unit) { requester.requestFocus() }
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (text.length < 2) Text(stringResource(R.string.feed_minchars))
-                    else key(text, kind) {
+                    if (text.length < 2 && aliases.isEmpty()) Text(stringResource(R.string.feed_minchars))
+                    else key(text, kind, aliases) {
                         var results by remember { mutableStateOf<List<DiscoveryItem>?>(null) }
                         var failed by remember { mutableStateOf(false) }
                         var attempt by remember { mutableIntStateOf(0) }
@@ -308,7 +315,7 @@ private fun EntitySearch(
                             failed = false
                             if (attempt == 0) delay(300)
                             try {
-                                val found = fetch(text, kind)
+                                val found = translatedSuggestions(text, kind, aliases, fetch)
                                 ensureActive()
                                 results = found.filter { it.id.toLongOrNull() != null && it.kind == kind }
                             } catch (e: Exception) {

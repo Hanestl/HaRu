@@ -211,51 +211,49 @@ fun TranslationScreen(openCatalog: () -> Unit) {
     Column(Modifier.fillMaxSize().onGloballyPositioned { viewport.top = it.positionInRoot().y }
         .verticalScroll(scroll).padding(16.dp)) {
         TranslationPreferences(options, service::settings)
-        CatalogLink(service, openCatalog)
+        PreferenceGroup { CatalogLink(service, openCatalog) }
         ProviderPanel(service, options.providers, viewport)
     }
 }
 
 @Composable
 internal fun TranslationPreferences(options: Options, save: (Options) -> Unit) {
-    Text(stringResource(R.string.translate_target_title))
-    Spacer(Modifier.height(4.dp))
-    Text(stringResource(R.string.translate_target_hint), style = MaterialTheme.typography.bodySmall)
-    Spacer(Modifier.height(10.dp))
-    OutlinedChoice(R.string.translate_target_title, mapOf("" to stringResource(R.string.translate_follow)) + languages,
-        options.target) { save(options.copy(target = it)) }
-    HorizontalDivider(Modifier.padding(vertical = 16.dp))
-    Text(stringResource(R.string.translate_display), style = MaterialTheme.typography.titleMedium)
-    Spacer(Modifier.height(6.dp))
-    Text(stringResource(R.string.translate_display_hint))
-    Spacer(Modifier.height(4.dp))
-    Text(stringResource(R.string.translate_press_hint), style = MaterialTheme.typography.bodySmall)
-    Spacer(Modifier.height(10.dp))
-    val modes = mapOf("originalOnly" to stringResource(R.string.translate_original),
-        "chineseOnly" to stringResource(R.string.translate_translation), "bilingual" to stringResource(R.string.translate_bilingual))
-    for ((kind, title) in listOf("title" to R.string.translate_title, "category" to R.string.translate_category,
-        "tag" to R.string.translate_tag)) {
-        Box(Modifier.testTag("mode-$kind")) {
-            DisplaySegments(title, modes, options.mode(kind)) { next ->
-                save(options.copy(modes = options.modes + (kind to next)))
+    PreferenceGroup {
+        SettingsDropdown(R.string.translate_target_title, mapOf("" to stringResource(R.string.translate_follow)) + languages,
+            options.target, R.string.translate_target_hint) { save(options.copy(target = it)) }
+    }
+    PreferenceGroup(R.string.translate_display) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(R.string.translate_display_hint), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.translate_press_hint), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        val modes = mapOf("originalOnly" to stringResource(R.string.translate_original),
+            "chineseOnly" to stringResource(R.string.translate_translation), "bilingual" to stringResource(R.string.translate_bilingual))
+        for ((kind, title) in listOf("title" to R.string.translate_title, "category" to R.string.translate_category,
+            "tag" to R.string.translate_tag)) {
+            PreferenceDivider()
+            Box(Modifier.testTag("mode-$kind")) {
+                DisplaySegments(title, modes, options.mode(kind)) { next ->
+                    save(options.copy(modes = options.modes + (kind to next)))
+                }
             }
         }
     }
-    HorizontalDivider(Modifier.padding(top = 8.dp, bottom = 16.dp))
-    Text(stringResource(R.string.translate_auto), style = MaterialTheme.typography.titleMedium)
-    Spacer(Modifier.height(6.dp))
-    Text(stringResource(R.string.translate_auto_hint))
-    Spacer(Modifier.height(4.dp))
-    for (kind in kinds) {
-        val checked = kind in options.automatic
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("automatic-$kind")
-            .toggleable(checked, role = Role.Checkbox) { enabled ->
-                val next = if (enabled) options.automatic + kind else options.automatic - kind
-                save(options.copy(automatic = next))
-            }, verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked, onCheckedChange = null)
-            Spacer(Modifier.width(16.dp))
-            Text(label(kind))
+    PreferenceGroup(R.string.translate_auto) {
+        Text(stringResource(R.string.translate_auto_hint), Modifier.padding(16.dp),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        for (kind in kinds) {
+            PreferenceDivider()
+            val checked = kind in options.automatic
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("automatic-$kind")
+                .toggleable(checked, role = Role.Switch) { enabled ->
+                    val next = if (enabled) options.automatic + kind else options.automatic - kind
+                    save(options.copy(automatic = next))
+                }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(label(kind), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                Switch(checked, onCheckedChange = null)
+            }
         }
     }
 }
@@ -271,7 +269,7 @@ private fun CatalogLink(service: Translations, open: () -> Unit) {
             listOf(rows.size, rows.count { it.builtIn != null }, rows.count { it.learned != null }, rows.count { it.user != null })
         }
     }
-    Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(vertical = 12.dp),
+    Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Icon(Icons.Outlined.AutoStories, null)
         Column(Modifier.weight(1f)) {

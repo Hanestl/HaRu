@@ -5,12 +5,17 @@ import kotlinx.coroutines.ensureActive
 
 // Shared by detail, card menus and library actions. Only parsed state is retained,
 // never the source document, forms, or expanded reply threads.
-internal class HanimeInteractionCache(private val capacity: Int = 48) {
+internal class HanimeInteractionCache(
+    private val capacity: Int = 48,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+) {
     class Session(val owner: String?)
     private var session = Session(null)
     private var sequence = 0L
     private class Slot<T : Any> {
         var value: T? = null
+        var loadedAt = 0L
+        fun fresh(now: Long): T? = value?.takeIf { now - loadedAt in 0L until INTERACTION_FRESH_MS }
         var published = 0L
     }
     private class Entry {
@@ -32,11 +37,13 @@ internal class HanimeInteractionCache(private val capacity: Int = 48) {
         if (session !== expected) requireLogin()
     }
 
+    @Synchronized fun clear() = entries.clear()
+
     @Synchronized fun buttons(owner: String?, id: String) =
-        if (session.owner == owner) entries[id]?.buttons?.value else null
+        if (session.owner == owner) entries[id]?.buttons?.fresh(clock()) else null
 
     @Synchronized fun comments(owner: String?, id: String) =
-        if (session.owner == owner) entries[id]?.comments?.value else null
+        if (session.owner == owner) entries[id]?.comments?.fresh(clock()) else null
 
     suspend fun loadButtons(expected: Session, id: String, fetch: suspend () -> Actions) =
         read(expected, id, Entry::buttons, fetch)
@@ -63,6 +70,7 @@ internal class HanimeInteractionCache(private val capacity: Int = 48) {
             // Return the winner to the caller too: an old response must not roll back the UI.
             if (request > slot.published) {
                 slot.value = result
+                slot.loadedAt = clock()
                 slot.published = request
             }
             return slot.value ?: rejected()

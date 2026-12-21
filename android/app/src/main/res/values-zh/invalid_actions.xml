@@ -1,0 +1,9 @@
+<resources>
+    <string name="invalid_recheck">重新检查</string>
+    <string name="invalid_uncertain">暂时无法确认公开状态，可打开视频详情重试。</string>
+    <string name="invalid_still_gone">该视频仍然不可用。</string>
+    <string name="invalid_copy_title">复制标题</string>
+    <string name="invalid_copy_link">复制原链接</string>
+    <string name="invalid_folders">管理收藏</string>
+    <string name="invalid_play_local">播放已下载视频</string>
+</resources>

@@ -2,6 +2,7 @@ package com.hanestl.flule34.account
 
 import com.hanestl.flule34.R
 import com.hanestl.flule34.Video
+import com.hanestl.flule34.translate.TranslationQuery
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
@@ -148,12 +149,13 @@ internal data class PlaylistFilter(
     // History order reflects viewing activity, not publication dates or raw view counts.
     fun historyLocalFilter() = if (historyPageOrder == null) this else copy(order = PlaylistOrder.SOURCE)
 
-    private inline fun forEachMatch(source: List<Video>, needDuration: Boolean, emit: (Video, Long?) -> Unit) {
+    private inline fun forEachMatch(source: List<Video>, translations: TranslationQuery?,
+                                    needDuration: Boolean, emit: (Video, Long?) -> Unit) {
         val term = query.trim()
         val durationFilter = custom.active || length != PlaylistLength.ANY
         for (video in source) {
             if ((video.rating ?: 0) < minRating || (video.ratingVotes ?: 0) < minVotes) continue
-            if (term.isNotEmpty() && !video.title.contains(term, ignoreCase = true)) continue
+            if (term.isNotEmpty() && !(translations?.matches(video) ?: video.title.contains(term, ignoreCase = true))) continue
             val seconds = if (durationFilter || needDuration) video.seconds() else null
             if (custom.active) {
                 if (!custom.includes(seconds)) continue
@@ -162,41 +164,41 @@ internal data class PlaylistFilter(
         }
     }
 
-    fun hasEnoughMatches(source: List<Video>, minimum: Int = 8): Boolean {
+    fun hasEnoughMatches(source: List<Video>, minimum: Int = 8, translations: TranslationQuery? = null): Boolean {
         if (minimum <= 0) return true
         if (!active || source.size < minimum) return source.size >= minimum
         var count = 0
-        forEachMatch(source, needDuration = false) { _, _ -> if (++count == minimum) return true }
+        forEachMatch(source, translations, needDuration = false) { _, _ -> if (++count == minimum) return true }
         return false
     }
 
     private inline fun <K : Comparable<K>> sortedMatches(
-        source: List<Video>, descending: Boolean = false, key: (Video, Long?) -> K,
+        source: List<Video>, translations: TranslationQuery?, descending: Boolean = false, key: (Video, Long?) -> K,
     ): List<Video> {
         val keyed = ArrayList<Pair<Video, K>>()
-        forEachMatch(source, order == PlaylistOrder.LONGEST) { video, seconds ->
+        forEachMatch(source, translations, order == PlaylistOrder.LONGEST) { video, seconds ->
             keyed.add(video to key(video, seconds))
         }
         if (descending) keyed.sortByDescending { it.second } else keyed.sortBy { it.second }
         return keyed.map { it.first }
     }
 
-    fun select(source: List<Video>): List<Video> {
+    fun select(source: List<Video>, translations: TranslationQuery? = null): List<Video> {
         if (!active) return source
         return when (order) {
-            PlaylistOrder.TITLE -> sortedMatches(source) { video, _ -> video.title.lowercase() }
-            PlaylistOrder.VIEWS -> sortedMatches(source, descending = true) { video, _ -> video.viewCount() ?: -1L }
-            PlaylistOrder.LONGEST -> sortedMatches(source, descending = true) { _, seconds -> seconds ?: -1L }
+            PlaylistOrder.TITLE -> sortedMatches(source, translations) { video, _ -> video.title.lowercase() }
+            PlaylistOrder.VIEWS -> sortedMatches(source, translations, descending = true) { video, _ -> video.viewCount() ?: -1L }
+            PlaylistOrder.LONGEST -> sortedMatches(source, translations, descending = true) { _, seconds -> seconds ?: -1L }
             PlaylistOrder.NEWEST, PlaylistOrder.OLDEST -> {
                 val now = System.currentTimeMillis() / 1000
-                sortedMatches(source) { video, _ ->
+                sortedMatches(source, translations) { video, _ ->
                     val age = publishedAge(video.publishedLabel, now)
                     if (age == null) Long.MAX_VALUE else if (order == PlaylistOrder.OLDEST) -age else age
                 }
             }
             PlaylistOrder.SOURCE, PlaylistOrder.RATING, PlaylistOrder.VOTES -> {
                 val matches = ArrayList<Video>()
-                forEachMatch(source, needDuration = false) { video, _ -> matches.add(video) }
+                forEachMatch(source, translations, needDuration = false) { video, _ -> matches.add(video) }
                 if (order == PlaylistOrder.RATING) matches.sortByDescending { it.rating ?: -1 }
                 if (order == PlaylistOrder.VOTES) matches.sortByDescending { it.ratingVotes ?: -1 }
                 matches

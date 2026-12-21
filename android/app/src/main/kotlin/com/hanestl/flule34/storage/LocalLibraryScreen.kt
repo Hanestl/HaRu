@@ -5,30 +5,23 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.runtime.saveable.listSaver
-import androidx.compose.foundation.lazy.grid.items as gridItems
 import com.hanestl.flule34.feed.FeedTile
 import com.hanestl.flule34.feed.PreviewDialog
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.outlined.CreateNewFolder
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
 import com.hanestl.flule34.account.PlaylistFilter
 import com.hanestl.flule34.account.PlaylistOrder
 import com.hanestl.flule34.account.PlaylistLength
@@ -67,7 +60,6 @@ internal fun LocalLibraryScreen(
     val app = context.applicationContext as HaruApp
     val libraryRevision by store.libraryRevision.collectAsState()
     val scope = rememberCoroutineScope()
-    var historyTab by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var order by rememberSaveable { mutableStateOf(LibraryOrder.MODIFIED) }
     var libraries by remember { mutableStateOf(emptyList<LocalLibrary>()) }
@@ -77,16 +69,14 @@ internal fun LocalLibraryScreen(
     var menu by remember { mutableStateOf(false) }
     var edit by remember { mutableStateOf<LocalLibrary?>(null) }
     var deleting by remember { mutableStateOf<LocalLibrary?>(null) }
-    var clearing by remember { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf<LocalLibrary?>(null) }
     val selected = libraries.firstOrNull { it.id == opened }
-    val history = remember(historyTab, refresh) { LocalPages<HistoryEntry>() }
     val overviewState = rememberLazyListState()
 
     fun mutate(error: Int = R.string.storage_error, block: suspend () -> Unit) {
         scope.launch {
             try {
                 block()
-                if (historyTab) refresh++
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -107,15 +97,13 @@ internal fun LocalLibraryScreen(
             Toast.makeText(context, R.string.storage_exported, Toast.LENGTH_SHORT).show()
         }
     }
-    BackHandler(opened != null || historyTab) { selectLibrary(null); historyTab = false }
-    LaunchedEffect(opened, historyTab, refresh, libraryRevision) {
+    BackHandler(opened != null) { selectLibrary(null) }
+    LaunchedEffect(opened, refresh, libraryRevision) {
         loading = true
         failed = false
         try {
-            if (!historyTab) {
-                libraries = store.loadLibraries()
-                if (opened != null && libraries.none { it.id == opened }) selectLibrary(null)
-            }
+            libraries = store.loadLibraries()
+            if (opened != null && libraries.none { it.id == opened }) selectLibrary(null)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -126,14 +114,14 @@ internal fun LocalLibraryScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        if (!historyTab && opened == null) {
+        if (opened == null) {
             val visible = remember(libraries, query, order) {
                 val matches = libraries.filter { it.name.contains(query.trim(), ignoreCase = true) }
                 when (order) {
                     LibraryOrder.MODIFIED -> matches
                     LibraryOrder.CREATED -> matches.sortedByDescending { it.id }
                     LibraryOrder.NAME -> matches.sortedBy { it.name.lowercase() }
-                }
+                }.sortedByDescending { it.isDefault }
             }
             if (loading && libraries.isEmpty()) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -150,10 +138,6 @@ internal fun LocalLibraryScreen(
                         Box {
                             IconButton({ focusManager.clearFocus(); menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.storage_menu)) }
                             DropdownMenu(menu, { menu = false }) {
-                                DropdownMenuItem(text = { Text(stringResource(R.string.storage_history)) }, onClick = {
-                                    menu = false
-                                    historyTab = true
-                                })
                                 DropdownMenuItem(text = { Text(stringResource(R.string.storage_import_json)) }, onClick = {
                                     menu = false
                                     importer.launch(arrayOf("application/json", "text/plain"))
@@ -170,78 +154,24 @@ internal fun LocalLibraryScreen(
                     loading -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     failed -> item { Retry { refresh++ } }
                     visible.isEmpty() -> item {
-                        Column(Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally) {
-                            if (query.isBlank()) {
-                                Icon(Icons.Outlined.VideoLibrary, null, Modifier.size(56.dp))
-                                Spacer(Modifier.height(16.dp))
-                                Text(stringResource(R.string.storage_no_libraries), style = MaterialTheme.typography.titleLarge,
-                                    textAlign = TextAlign.Center)
-                                Spacer(Modifier.height(8.dp))
-                                Text(stringResource(R.string.storage_empty_hint), textAlign = TextAlign.Center)
-                            } else Text(stringResource(R.string.libscope_no_results), textAlign = TextAlign.Center)
+                        if (query.isBlank()) ShelfEmpty(Icons.Outlined.VideoLibrary, R.string.storage_no_libraries,
+                            R.string.storage_empty_hint)
+                        else NoMatches(R.string.libscope_no_results) {
+                            focusManager.clearFocus()
+                            query = ""
                         }
                     }
                     else -> items(visible, key = { it.id }) { library ->
                         LibraryCard(library, { focusManager.clearFocus(); selectLibrary(library.id) },
-                            { edit = library }, { deleting = library })
+                            { edit = library }, { deleting = library }, { clearing = library })
                     }
                 }
             }
         } else {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (historyTab) {
-                    IconButton({ historyTab = false }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.storage_back))
-                    }
-                    Text(stringResource(R.string.storage_history), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    IconButton({ clearing = true }, enabled = history.rows.isNotEmpty()) {
-                        Icon(Icons.Default.DeleteSweep, stringResource(R.string.storage_clear))
-                    }
-                }
-            }
-            var filter by rememberSaveable(opened, stateSaver = libraryFilterSaver) { mutableStateOf(PlaylistFilter()) }
-            if (!historyTab) LocalLibraryHeader(selected?.name.orEmpty(), filter, { selectLibrary(null) }) { filter = it }
-            if (historyTab) {
-                val state = rememberLazyListState()
-                history.Content({ state.firstVisibleItemIndex }, R.string.storage_empty, { it.video.storageId },
-                    load = { limit, _, last ->
-                        if (app.prefs.getBoolean("rememberPlaybackProgress", true)) store.history(limit, after = last)
-                        else emptyList()
-                    }) { rows, footer ->
-                    TopLazyColumn(state = state) {
-                        items(rows, key = { it.video.storageId }) { entry ->
-                            StoredRow(entry.video, onVideo, { mutate { store.removeHistory(entry.video) } })
-                            if (entry.durationMs > 0) LinearProgressIndicator(
-                                progress = { (entry.positionMs.toFloat() / entry.durationMs).coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-                        }
-                        if (footer != null) item { footer() }
-                    }
-                }
-            } else {
-                val gridState = key(opened, filter) { rememberLazyGridState() }
-                if (loading || failed) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        if (loading) CircularProgressIndicator() else Retry { refresh++ }
-                    }
-                } else if (selected != null) {
-                    val source = remember(selected.id, refresh, libraryRevision, filter.active) {
-                        LocalVideoSource(store, selected.id, loadVideos)
-                    }
-                    val pages = remember(source, filter) { LocalPages<Video>() }
-                    val empty = if (selected.count == 0) R.string.storage_library_empty else R.string.storage_library_no_match
-                    pages.Content({ gridState.firstVisibleItemIndex }, empty, { it.storageId },
-                        load = { limit, offset, _ -> source.page(filter, limit, offset) }) { rows, footer ->
-                        LocalVideoGrid(rows, LayoutColumns.VIDEO.read(app.prefs), app.prefs.getBoolean("blurThumbnails", false),
-                            app.prefs.getBoolean("preview", true), onVideo, state = gridState, footer = footer) { video ->
-                            mutate {
-                                store.removeFromLibrary(selected.id, video)
-                                Toast.makeText(context, R.string.storage_removed_from, Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    }
-                }
+            key(opened) {
+                FolderContent(opened, selected, libraries, store, libraryRevision, refresh, loading, failed,
+                    loadVideos, onVideo, back = { selectLibrary(null) }, retry = { refresh++ },
+                    rename = { edit = it }, clear = { clearing = it }, delete = { deleting = it })
             }
         }
     }
@@ -250,19 +180,23 @@ internal fun LocalLibraryScreen(
             if (library.id == 0L) store.createLibrary(name) else store.renameLibrary(library.id, name)
         }
     }
-    if (clearing || deleting != null) {
-        val target = deleting
-        val dismiss = { clearing = false; deleting = null }
+    (clearing ?: deleting)?.let { target ->
+        val clear = clearing != null
+        val dismiss = { clearing = null; deleting = null }
         AlertDialog(onDismissRequest = dismiss, title = {
-            Text(if (target == null) stringResource(R.string.storage_clear)
-                else stringResource(R.string.storage_confirm, target.name))
+            Text(stringResource(if (clear) R.string.folder_clear_confirm else R.string.storage_confirm, target.name))
         }, text = {
-            Text(stringResource(if (target == null) R.string.storage_wipe else R.string.storage_delete_hint))
+            Text(stringResource(if (clear) R.string.folder_clear_hint else R.string.storage_delete_hint))
         }, confirmButton = {
             TextButton({
                 dismiss()
-                mutate { if (target == null) store.clearHistory() else store.deleteLibrary(target.id) }
-            }) { Text(stringResource(if (target == null) R.string.storage_clear else R.string.storage_delete)) }
+                mutate {
+                    if (clear) store.clearFolder(target.id) else {
+                        store.deleteLibrary(target.id)
+                        if (opened == target.id) selectLibrary(null)
+                    }
+                }
+            }) { Text(stringResource(if (clear) R.string.folder_clear else R.string.storage_delete)) }
         }, dismissButton = {
             TextButton(dismiss) { Text(stringResource(R.string.storage_cancel)) }
         })
@@ -271,7 +205,13 @@ internal fun LocalLibraryScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun LocalLibraryHeader(title: String, filter: PlaylistFilter, back: () -> Unit, update: (PlaylistFilter) -> Unit) {
+internal fun LocalLibraryHeader(
+    title: String, filter: PlaylistFilter, back: () -> Unit,
+    site: Site? = null, onSite: ((Site?) -> Unit)? = null,
+    searchable: Boolean = true,
+    tools: @Composable () -> Unit = {}, play: (@Composable () -> Unit)? = null,
+    update: (PlaylistFilter) -> Unit,
+) {
     val focus = LocalFocusManager.current
     var show by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -280,27 +220,33 @@ internal fun LocalLibraryHeader(title: String, filter: PlaylistFilter, back: () 
         }
         Text(title, Modifier.weight(1f).padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        IconButton({ focus.clearFocus(); show = true }) {
+        if (searchable) IconButton({ focus.clearFocus(); show = true }) {
+            val count = filter.activeCount + if (site == null) 0 else 1
             BadgedBox(badge = {
-                if (filter.activeCount > 0) Badge { Text(filter.activeCount.toString()) }
+                if (count > 0) Badge { Text(count.toString()) }
             }) { Icon(Icons.Default.Tune, stringResource(R.string.feed_filter)) }
         }
+        tools()
     }
-    LibrarySearchField(filter.query, R.string.libscope_search_library,
-        Modifier.fillMaxWidth().padding(16.dp, 12.dp, 16.dp, 6.dp), clearLabel = R.string.feed_clear,
-    ) { update(filter.copy(query = it)) }
+    if (searchable) ShelfSearchRow {
+        LibrarySearchField(filter.query, R.string.libscope_search_library, Modifier.weight(1f),
+            clearLabel = R.string.feed_clear) { update(filter.copy(query = it)) }
+        play?.invoke()
+    }
     if (show) LibraryVideoFiltersSheet(filter, R.string.storage_filter_title, R.string.storage_recent,
-        fullOptions = true, dismiss = { show = false }, update = update)
+        fullOptions = true, site = site, onSite = onSite, dismiss = { show = false }, update = update)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LibraryVideoFiltersSheet(
     filter: PlaylistFilter, title: Int, sourceLabel: Int, fullOptions: Boolean, history: Boolean = false,
+    site: Site? = null, onSite: ((Site?) -> Unit)? = null,
     dismiss: () -> Unit, update: (PlaylistFilter) -> Unit,
 ) {
     var draft by rememberSaveable(stateSaver = libraryFilterSaver) { mutableStateOf(filter) }
     var custom by rememberSaveable { mutableStateOf(false) }
+    var draftSite by rememberSaveable { mutableStateOf(site) }
     ModalBottomSheet(onDismissRequest = dismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp, 8.dp, 20.dp, 20.dp),
@@ -345,6 +291,12 @@ internal fun LibraryVideoFiltersSheet(
             }
             if (fullOptions && bounds.active) TextButton({ custom = true }) { Text(stringResource(R.string.playlist_custom)) }
             val any = stringResource(R.string.feed_all)
+            if (onSite != null) {
+                val sites = mapOf("" to any) + Site.entries.associate { it.name to it.label }
+                field(R.string.folder_site, sites, draftSite?.name.orEmpty()) { value ->
+                    draftSite = Site.entries.find { it.name == value }
+                }
+            }
             field(R.string.feed_rating, listOf(0, 70, 80, 90, 95).associate {
                 it.toString() to if (it == 0) any else "$it%"
             }, draft.minRating.toString()) { draft = draft.copy(minRating = it.toInt()) }
@@ -352,8 +304,8 @@ internal fun LibraryVideoFiltersSheet(
                 it.toString() to if (it == 0) any else stringResource(R.string.storage_votes, it)
             }, draft.minVotes.toString()) { draft = draft.copy(minVotes = it.toInt()) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton({ draft = draft.resetFilters() }) { Text(stringResource(R.string.feed_reset)) }
-                Button({ update(draft); dismiss() }) { Text(stringResource(R.string.feed_apply)) }
+                TextButton({ draft = draft.resetFilters(); draftSite = null }) { Text(stringResource(R.string.feed_reset)) }
+                Button({ onSite?.invoke(draftSite); update(draft); dismiss() }) { Text(stringResource(R.string.feed_apply)) }
             }
         }
     }
@@ -382,10 +334,9 @@ private fun LibrarySearch(query: String, update: (String) -> Unit, order: Librar
                           more: @Composable () -> Unit) {
     val focus = LocalFocusManager.current
     var expanded by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    ShelfSearchRow(inset = false) {
         LibrarySearchField(query, R.string.libscope_search, Modifier.weight(1f),
             clearLabel = R.string.feed_clear, update = update)
-        Spacer(Modifier.width(8.dp))
         Box {
             IconButton({ focus.clearFocus(); expanded = true }) {
                 Icon(Icons.AutoMirrored.Filled.Sort, stringResource(R.string.feed_sort))
@@ -403,7 +354,7 @@ private fun LibrarySearch(query: String, update: (String) -> Unit, order: Librar
 }
 
 @Composable
-private fun LibraryCard(library: LocalLibrary, open: () -> Unit, rename: () -> Unit, delete: () -> Unit) {
+private fun LibraryCard(library: LocalLibrary, open: () -> Unit, rename: () -> Unit, delete: () -> Unit, clear: () -> Unit) {
     val focus = LocalFocusManager.current
     var expanded by remember { mutableStateOf(false) }
     Card(onClick = open, modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
@@ -411,14 +362,19 @@ private fun LibraryCard(library: LocalLibrary, open: () -> Unit, rename: () -> U
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.VideoLibrary, null)
-            Text(library.name, Modifier.weight(1f).padding(horizontal = 16.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Icon(if (library.isDefault) Icons.Default.Favorite else Icons.Outlined.VideoLibrary, null)
+            Text(library.name, Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 6.dp),
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(library.count.toString(), style = MaterialTheme.typography.labelLarge)
             Box {
                 IconButton({ focus.clearFocus(); expanded = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.libscope_more_actions)) }
                 DropdownMenu(expanded, { expanded = false }) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.storage_rename)) }, onClick = { expanded = false; rename() })
-                    DropdownMenuItem(text = { Text(stringResource(R.string.storage_delete)) }, onClick = { expanded = false; delete() })
+                    if (!library.isDefault) {
+                        DropdownMenuItem(text = { Text(stringResource(R.string.storage_rename)) }, onClick = { expanded = false; rename() })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.storage_delete)) }, onClick = { expanded = false; delete() })
+                    }
+                    DropdownMenuItem(text = { Text(stringResource(R.string.folder_clear)) }, enabled = library.count > 0,
+                        onClick = { expanded = false; clear() })
                 }
             }
         }
@@ -428,39 +384,17 @@ private fun LibraryCard(library: LocalLibrary, open: () -> Unit, rename: () -> U
 @Composable
 internal fun LocalVideoGrid(
     videos: List<Video>, columns: Int, hidden: Boolean, preview: Boolean,
-    onVideo: (Video) -> Unit, state: LazyGridState = rememberLazyGridState(),
-    footer: (@Composable () -> Unit)? = null, remove: (Video) -> Unit,
+    onVideo: (Video) -> Unit, state: LazyStaggeredGridState = rememberLazyStaggeredGridState(),
+    footer: (@Composable () -> Unit)? = null, checkCovers: Boolean = false, remove: (Video) -> Unit,
 ) {
-    val count = columns.coerceIn(1, 2)
     var target by remember { mutableStateOf<Video?>(null) }
-    TopLazyGrid(GridCells.Fixed(count), Modifier.fillMaxSize(), state = state,
-        contentPadding = PaddingValues(start = 8.dp, top = 6.dp, end = 8.dp, bottom = 48.dp)) {
-        gridItems(videos, key = { it.storageId }) { video ->
-            Box(Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
-                FeedTile(video, hidden, preview, open = { onVideo(video) }, showPreview = { target = video },
-                    compact = count == 2, onVideo = onVideo, removeFromLibrary = { remove(video) })
-            }
-        }
-        if (footer != null) item(span = { GridItemSpan(maxLineSpan) }) { footer() }
+    VideoMasonry(videos, columns, state = state, bottom = 48.dp, footer = footer) { video, compact ->
+        FeedTile(video, hidden, preview, open = { onVideo(video) }, showPreview = { target = video },
+            compact = compact, onVideo = onVideo, removeFromLibrary = { remove(video) },
+            folderGrid = if (checkCovers) state else null)
     }
     target?.let { video ->
         PreviewDialog(app(), video, { target = null }) { target = null; onVideo(video) }
-    }
-}
-
-@Composable
-private fun StoredRow(video: Video, onVideo: (Video) -> Unit, remove: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        VideoRow(video, onVideo, Modifier.weight(1f))
-        IconButton(remove) { Icon(Icons.Default.Close, stringResource(R.string.storage_remove)) }
-    }
-}
-
-@Composable
-internal fun Retry(reload: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(stringResource(R.string.storage_error))
-        TextButton(reload) { Text(stringResource(R.string.storage_retry)) }
     }
 }
 
@@ -526,97 +460,4 @@ internal fun NameDialog(original: String, dismiss: () -> Unit, hint: Int? = null
         }, dismissButton = {
             TextButton(dismiss, enabled = !busy) { Text(stringResource(R.string.storage_cancel)) }
         })
-}
-
-@Composable
-fun LibraryPicker(video: Video, store: LocalStore = app().store, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val resources = androidx.compose.ui.platform.LocalResources.current
-    fun notify(name: String, removed: Boolean) {
-        val message = if (removed) R.string.storage_taken_out else R.string.storage_added_to
-        Toast.makeText(context, resources.getString(message, name), Toast.LENGTH_SHORT).show()
-    }
-    key(video.storageId) {
-        LibrarySelection(onDismiss, load = {
-            val rows = store.libraries()
-            rows to if (rows.isEmpty()) emptySet() else store.libraryIds(video)
-        }, create = { name ->
-            store.createLibraryWithVideo(name, video)
-            notify(name, false)
-        }, choose = { library, contained ->
-            if (contained) store.removeFromLibrary(library.id, video) else store.addToLibrary(library.id, video)
-            notify(library.name, contained)
-        })
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun LibrarySelection(
-    dismiss: () -> Unit, load: suspend () -> Pair<List<LocalLibrary>, Set<Long>>,
-    create: suspend (String) -> Unit, choose: suspend (LocalLibrary, Boolean) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    var rows by remember { mutableStateOf<List<LocalLibrary>?>(null) }
-    var contained by remember { mutableStateOf(emptySet<Long>()) }
-    var creating by rememberSaveable { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    var attempt by remember { mutableIntStateOf(0) }
-    var saving by remember { mutableStateOf(false) }
-    if (creating) {
-        NameDialog("", dismiss, hint = R.string.storage_example, save = create)
-        return
-    }
-    LaunchedEffect(attempt) {
-        failed = false
-        try {
-            val (libraries, ids) = load()
-            contained = ids
-            rows = libraries
-            creating = libraries.isEmpty()
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) { failed = true }
-    }
-    if (rows == null && !failed) return
-    ModalBottomSheet(onDismissRequest = { if (!saving) dismiss() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = {
-            it != SheetValue.Hidden || !saving
-        })) {
-        Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-            Text(stringResource(R.string.storage_choose), Modifier.padding(20.dp, 4.dp, 20.dp, 12.dp),
-                style = MaterialTheme.typography.titleLarge)
-            if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (failed) {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Retry { rows = null; attempt++ }
-                }
-            } else LazyColumn {
-                items(rows.orEmpty(), key = { it.id }) { library ->
-                    val included = library.id in contained
-                    ListItem(headlineContent = { Text(library.name) },
-                        leadingContent = { Icon(Icons.Outlined.VideoLibrary, null) },
-                        trailingContent = { if (included) Icon(Icons.Default.CheckCircle, null) },
-                        modifier = Modifier.semantics { selected = included }.clickable(enabled = !saving) {
-                            if (saving) return@clickable
-                            saving = true
-                            scope.launch {
-                                try {
-                                    choose(library, included)
-                                    dismiss()
-                                } catch (cancel: CancellationException) {
-                                    throw cancel
-                                } catch (_: Exception) { failed = true }
-                                finally { saving = false }
-                            }
-                        })
-                }
-                item {
-                    ListItem(headlineContent = { Text(stringResource(R.string.libscope_create)) },
-                        leadingContent = { Icon(Icons.Outlined.CreateNewFolder, null) },
-                        modifier = Modifier.clickable(enabled = !saving) { creating = true })
-                }
-            }
-        }
-    }
 }

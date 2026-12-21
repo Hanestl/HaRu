@@ -1,6 +1,7 @@
 <resources>
     <string name="signin_web_title">Hanime 官网登录</string>
-    <string name="signin_web_hint">支持 Google 一键登入或官网邮箱密码登录，登录完成后会自动返回。</string>
+    <string name="signin_web_hint">仅在 Hanime 官网表单填入一次，请确认后手动登录。Google 登录不填充。</string>
+    <string name="signin_web_fill_note">网页登录仅向 Hanime 官网填入已填好的邮箱和密码，需手动提交。Google 登录不填充。</string>
     <string name="signin_form_r34_title">登录 Rule34Video</string>
     <string name="signin_form_hanime_title">登录 Hanime</string>
     <string name="signin_form_email">注册邮箱</string>

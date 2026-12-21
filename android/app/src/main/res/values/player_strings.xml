@@ -8,7 +8,6 @@
     <string name="player_pause">Pause</string>
     <string name="player_lock">Lock controls</string>
     <string name="player_unlock">Unlock controls</string>
-    <string name="player_loop">Repeat video</string>
     <string name="player_speed">Playback speed</string>
     <string name="player_quality">Quality</string>
     <string name="player_full">Full screen</string>
@@ -18,7 +17,6 @@
     <string name="queue_start">Play from here</string>
     <string name="queue_previous">Previous video</string>
     <string name="queue_next">Next video</string>
-    <string name="queue_order">In order</string>
     <string name="queue_all">Repeat list</string>
     <string name="queue_load_failed">Could not load this video.</string>
     <string name="queue_last">This is the last video in the playlist.</string>

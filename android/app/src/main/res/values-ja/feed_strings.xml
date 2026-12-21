@@ -64,7 +64,6 @@
     <string name="feed_search_empty">一致する動画は見つかりませんでした。</string>
     <string name="feed_scope_total">%1$s 動画</string>
     <string name="feed_scope_empty">関連する%1$sが見つかりません。</string>
-    <string name="feed_more">さらに読み込む</string>
     <string name="feed_verify">サイトで認証</string>
     <string name="feed_top">先頭へ</string>
     <string name="feed_unavailable">プレビューできません</string>

@@ -21,12 +21,15 @@ import com.hanestl.flule34.*
 import com.hanestl.flule34.R
 import com.hanestl.flule34.downloads.DownloadsScreen
 import com.hanestl.flule34.storage.LocalLibraryScreen
+import com.hanestl.flule34.storage.LocalShelf
+import com.hanestl.flule34.storage.LocalShelfScreen
 import kotlinx.coroutines.launch
 
 @Composable
 internal fun LibraryScopes(
     values: Map<String, *>, open: (Video) -> Unit, openDownloadSettings: () -> Unit,
     account: @Composable (Site) -> Unit = { AccountScreen(it, open) },
+    shelf: @Composable (LocalShelf, Boolean) -> Unit = { item, active -> LocalShelfScreen(item, open, active = active) },
     downloads: @Composable () -> Unit = { DownloadsScreen(open, openDownloadSettings) },
     library: @Composable (Long?, (Long?) -> Unit) -> Unit = { id, select -> LocalLibraryScreen(open, id, select) },
 ) {
@@ -87,7 +90,7 @@ internal fun LibraryScopes(
                     else -> LocalScope(
                         opened = { opened },
                         select = { if (selected == "local") opened = it },
-                        library = library, downloads = downloads,
+                        shelf = shelf, library = library, downloads = downloads,
                     )
                 }
             }
@@ -95,13 +98,20 @@ internal fun LibraryScopes(
     }
 }
 
+private enum class LocalTab(val title: Int) {
+    HISTORY(R.string.libscope_history), FAVORITES(R.string.storage_libraries),
+    LATER(R.string.local_shelf_later), DOWNLOADS(R.string.libscope_downloads),
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LocalScope(
     opened: () -> Long?, select: (Long?) -> Unit,
+    shelf: @Composable (LocalShelf, Boolean) -> Unit,
     library: @Composable (Long?, (Long?) -> Unit) -> Unit, downloads: @Composable () -> Unit,
 ) {
-    val pager = rememberPagerState { 2 }
+    val pages = LocalTab.entries
+    val pager = rememberPagerState { pages.size }
     val scope = rememberCoroutineScope()
     val source = opened()
     val detail = source != null
@@ -109,7 +119,7 @@ private fun LocalScope(
     var switching by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         if (!detail) PrimaryTabRow(pager.currentPage, containerColor = MaterialTheme.colorScheme.background) {
-            listOf(R.string.storage_libraries, R.string.libscope_downloads).forEachIndexed { index, label ->
+            pages.forEachIndexed { index, tab ->
                 Tab(selected = pager.currentPage == index,
                     selectedContentColor = MaterialTheme.colorScheme.primary,
                     unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -121,17 +131,23 @@ private fun LocalScope(
                                 finally { switching = false }
                             }
                         }
-                    },
-                    text = { Text(stringResource(label)) })
+                    }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(tab.title), Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+                }
             }
         }
         HorizontalPager(state = pager, userScrollEnabled = !detail, modifier = Modifier.weight(1f)) { index ->
-            if (index == 0) {
-                library(source) { next ->
-                    val canOpen = !switching && !pager.isScrollInProgress && pager.currentPage == 0
+            val active = pager.currentPage == index
+            when (pages[index]) {
+                LocalTab.HISTORY -> shelf(LocalShelf.BROWSE, active)
+                LocalTab.LATER -> shelf(LocalShelf.LATER, active)
+                LocalTab.DOWNLOADS -> downloads()
+                LocalTab.FAVORITES -> library(source) { next ->
+                    val canOpen = !switching && !pager.isScrollInProgress && pager.currentPage == index
                     if (opened() == source && (next == null || canOpen)) select(next)
                 }
-            } else downloads()
+            }
         }
     }
 }

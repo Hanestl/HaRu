@@ -40,7 +40,7 @@ internal suspend fun LocalStore.readBackup(resolver: ContentResolver, uri: Uri):
         val streaming = STREAM_HEADER.all { input.read() == it.code }
         input.reset()
         if (!streaming) importLibraries(input.readLibraryArchive())
-        else libraryTransaction<Int>(changed = { it > 0 }) { db -> db.restoreRecords(input) }
+        else libraryTransaction<Int>(changed = { it > 0 }) { db -> db.restoreRecords(input, defaultFolderName) }
     }
 }
 
@@ -54,13 +54,13 @@ private class RecordReader(input: Reader) : FilterReader(input) {
     }
 }
 
-private fun SQLiteDatabase.restoreRecords(input: Reader): Int {
+private fun SQLiteDatabase.restoreRecords(input: Reader, defaultName: String): Int {
     val source = RecordReader(input)
     val reader = JsonReader(source)
     reader.beginObject()
     require(reader.nextName() == "version" && reader.nextInt() == 2 && reader.nextName() == "records")
     reader.beginArray()
-    val names = ImportNames(this, bundled = false)
+    val names = ImportNames(this, defaultName)
     var libraryId: Long? = null
     var imported = 0
     while (reader.hasNext()) {
@@ -144,8 +144,9 @@ private fun JSONObject.entry(): ContentValues {
     return fields
 }
 
-private class ImportNames(db: SQLiteDatabase, private val bundled: Boolean) {
+private class ImportNames(db: SQLiteDatabase, defaultName: String) {
     private val used = db.rows("SELECT normalized_name FROM local_libraries") { it.getString(0) }.toHashSet()
+        .apply { add(defaultName.lowercase()) }
     private val next = mutableMapOf<String, Int>()
 
     fun reserve(base: String): String {
@@ -153,11 +154,7 @@ private class ImportNames(db: SQLiteDatabase, private val bundled: Boolean) {
         if (used.add(key)) return base
         var n = next[key] ?: 1
         while (true) {
-            val candidate = when {
-                !bundled -> "$base (${n + 1})"
-                n == 1 -> "$base（精选）"
-                else -> "$base（精选 $n）"
-            }
+            val candidate = "$base (${n + 1})"
             n++
             if (used.add(candidate.lowercase())) {
                 next[key] = n
@@ -185,8 +182,17 @@ internal suspend fun LocalStore.importLibraries(json: String, bundled: Boolean =
         require(version is Int && version > 0)
         val keys = mutableSetOf<String>()
         val libraries = root.getJSONArray("libraries").objects()
-        libraryTransaction<Int>(changed = { it > 0 }) { db ->
-            val names by lazy { ImportNames(db, bundled) }
+        libraryTransaction<Pair<Int, Boolean>>(changed = { it.first > 0 || it.second }) { db ->
+            val names by lazy { ImportNames(db, defaultFolderName) }
+            // One migration in the same transaction as the seed import. Renaming back
+            // to the original name must not cause the suffix to reappear on launch.
+            val upgradeNames = bundled && db.insertWithOnConflict("curated_library_seeds", null,
+                ContentValues().apply {
+                    put("seed_key", ":haru:folder-names-v1")
+                    put("pack_version", 1)
+                    put("dismissed", 1)
+                }, SQLiteDatabase.CONFLICT_IGNORE) != -1L
+            var renamed = false
             var imported = 0
             for (library in libraries) {
                 val key = library.required("key")
@@ -195,6 +201,17 @@ internal suspend fun LocalStore.importLibraries(json: String, bundled: Boolean =
                 val prior = if (bundled) db.rows("""
                     SELECT pack_version,dismissed FROM curated_library_seeds WHERE seed_key=?
                 """, key) { it.getInt(0) to it.getInt(1) }.firstOrNull() else null
+                if (upgradeNames) {
+                    val original = db.rows("""
+                        SELECT id FROM local_libraries WHERE seed_key=? AND name=? AND is_default=0
+                    """, key, name) { it.getLong(0) }.singleOrNull()
+                    if (original != null) {
+                        val initial = names.reserve(bundledFolderName(name))
+                        db.execSQL("UPDATE local_libraries SET name=?, normalized_name=? WHERE id=?",
+                            arrayOf<Any>(initial, initial.lowercase(), original))
+                        renamed = true
+                    }
+                }
                 if (prior != null && (prior.first >= version || prior.second != 0)) continue
                 val seen = mutableSetOf<String>()
                 val known = if (bundled) db.existingIds(key, name) else emptySet()
@@ -204,7 +221,11 @@ internal suspend fun LocalStore.importLibraries(json: String, bundled: Boolean =
                     id !in known
                 }
                 if (!bundled || videos.isNotEmpty()) {
-                    val base = if (prior == null) name else "$name（内置新增 v$version）"
+                    val base = when {
+                        !bundled -> name
+                        prior == null -> bundledFolderName(name)
+                        else -> bundledFolderName("$name（内置新增 v$version）")
+                    }
                     val id = db.newLibrary(names.reserve(base), key.takeIf { bundled && prior == null })
                     for (video in videos.asReversed()) {
                         video.put("library_id", id)
@@ -216,8 +237,8 @@ internal suspend fun LocalStore.importLibraries(json: String, bundled: Boolean =
                     INSERT OR REPLACE INTO curated_library_seeds(seed_key,pack_version) VALUES (?,?)
                 """, arrayOf<Any>(key, version))
             }
-            imported
-        }
+            imported to renamed
+        }.first
     }
 
 private val archiveTextFields = textFields + mapOf("id" to "video_id", "title" to "title", "slug" to "slug")
@@ -225,7 +246,7 @@ private val archiveTextFields = textFields + mapOf("id" to "video_id", "title" t
 // The string API remains bounded for callers that explicitly request a legacy manifest.
 internal suspend fun LocalStore.exportLibraries(): String = transaction { db ->
     buildString {
-        db.writeArchive(streaming = false) { part ->
+        db.writeArchive(defaultFolderName, streaming = false) { part ->
             require(part.length <= LIBRARY_ARCHIVE_CHARS - length)
             append(part)
         }
@@ -244,7 +265,7 @@ internal suspend fun LocalStore.writeBackup(resolver: ContentResolver, uri: Uri,
                 try {
                     snapshot.bufferedWriter().use { output ->
                         var remaining = LIBRARY_ARCHIVE_CHARS
-                        db.writeArchive(streaming = false) { part ->
+                        db.writeArchive(defaultFolderName, streaming = false) { part ->
                             if (part.length > remaining) throw NeedsStream()
                             remaining -= part.length
                             output.write(part)
@@ -252,7 +273,7 @@ internal suspend fun LocalStore.writeBackup(resolver: ContentResolver, uri: Uri,
                     }
                 } catch (_: NeedsStream) {
                     snapshot.bufferedWriter().use { output ->
-                        db.writeArchive(streaming = true) { part ->
+                        db.writeArchive(defaultFolderName, streaming = true) { part ->
                             require(part.length <= LIBRARY_ARCHIVE_CHARS)
                             output.write(part)
                         }
@@ -268,12 +289,17 @@ internal suspend fun LocalStore.writeBackup(resolver: ContentResolver, uri: Uri,
         }
     }
 
-private fun SQLiteDatabase.writeArchive(streaming: Boolean, emit: (String) -> Unit) {
+private fun SQLiteDatabase.writeArchive(defaultName: String, streaming: Boolean, emit: (String) -> Unit) {
     emit(if (streaming) STREAM_HEADER else """{"version":1,"libraries":[""")
-    rawQuery("SELECT id,name FROM local_libraries ORDER BY id", null).use { libraries ->
+    // A nonempty default folder exports like an ordinary folder. Imports can never claim system identity.
+    rawQuery("""
+        SELECT id,name,is_default FROM local_libraries AS l
+        WHERE is_default=0 OR EXISTS (SELECT 1 FROM local_library_videos WHERE library_id=l.id)
+        ORDER BY id
+    """, null).use { libraries ->
         while (libraries.moveToNext()) {
             val id = libraries.getLong(0)
-            val name = libraries.getString(1)
+            val name = if (libraries.getInt(2) == 1) defaultName else libraries.getString(1)
             require(name.isNotBlank())
             if (!libraries.isFirst) emit(",")
             if (streaming) emit(JSONObject().put("name", name).toString())

@@ -1,0 +1,9 @@
+<resources>
+    <string name="invalid_recheck">再確認</string>
+    <string name="invalid_uncertain">公開状態を確認できません。動画の詳細から再試行してください。</string>
+    <string name="invalid_still_gone">この動画はまだ視聴できません。</string>
+    <string name="invalid_copy_title">タイトルをコピー</string>
+    <string name="invalid_copy_link">元のリンクをコピー</string>
+    <string name="invalid_folders">お気に入りを管理</string>
+    <string name="invalid_play_local">ダウンロードした動画を再生</string>
+</resources>

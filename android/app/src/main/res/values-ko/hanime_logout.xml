@@ -1,0 +1,5 @@
+<resources>
+    <string name="hanime_logout_unconfirmed">Hanime 로그아웃을 확인할 수 없습니다</string>
+    <string name="hanime_logout_explanation">자동 로그인은 꺼졌습니다. 다시 시도하거나 이 기기에서만 로그아웃하세요. 사이트 세션은 계속 유효할 수 있습니다. 저장한 계정과 비밀번호는 유지됩니다.</string>
+    <string name="hanime_logout_device">이 기기에서만 로그아웃</string>
+</resources>

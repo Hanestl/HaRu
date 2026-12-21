@@ -64,7 +64,6 @@
     <string name="feed_search_empty">没有找到符合条件的视频。</string>
     <string name="feed_scope_total">%1$s 个视频</string>
     <string name="feed_scope_empty">没有找到相关%1$s。</string>
-    <string name="feed_more">加载更多</string>
     <string name="feed_verify">前往站点验证</string>
     <string name="feed_top">回到顶部</string>
     <string name="feed_unavailable">预览不可用</string>

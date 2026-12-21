@@ -1,0 +1,30 @@
+<resources>
+    <string name="local_shelf_later">나중에 볼 동영상</string>
+    <string name="local_shelf_browse">기록</string>
+    <string name="local_shelf_all">전체 사이트</string>
+    <string name="local_shelf_search">제목, 작성자 또는 ID로 검색</string>
+    <string name="local_shelf_select">동영상 선택</string>
+    <string name="local_shelf_selected">%1$d개 선택됨</string>
+    <string name="local_shelf_clear">목록 비우기</string>
+    <string name="local_shelf_clear_title">두 사이트의 ‘%1$s’ 목록을 비울까요?</string>
+    <string name="local_shelf_remove_title">‘%2$s’에서 ‘%1$s’ 동영상을 삭제할까요?</string>
+    <string name="local_shelf_batch_title">‘%2$s’에서 선택한 %1$d개 항목을 삭제할까요?</string>
+    <string name="local_shelf_remove_hint">이 기기의 해당 목록만 변경됩니다. 재생 위치, 다운로드 및 웹사이트 데이터에는 영향이 없습니다.</string>
+    <string name="local_shelf_today">오늘</string>
+    <string name="local_shelf_yesterday">어제</string>
+    <string name="local_shelf_empty_browse">아직 기록이 없습니다</string>
+    <string name="local_shelf_empty_later">나중에 보도록 저장한 동영상이 여기에 표시됩니다.</string>
+    <string name="local_shelf_any">전체</string>
+    <string name="local_shelf_completed">시청 완료</string>
+    <string name="local_shelf_unfinished">시청 미완료</string>
+    <string name="local_shelf_browsed">방문만 함</string>
+    <string name="local_shelf_unplayed">시청 전</string>
+    <string name="local_shelf_progress">%1$d%% 시청</string>
+    <string name="local_shelf_mark">시청 완료로 표시</string>
+    <string name="local_shelf_unmark">시청 미완료로 표시</string>
+    <string name="local_shelf_mark_private">시청 완료로 표시하려면 시크릿 모드를 끄고 재생 위치 저장을 켜세요.</string>
+    <string name="local_shelf_clear_finished">시청 완료 항목 지우기</string>
+    <string name="local_shelf_clear_finished_title">두 사이트에서 시청 완료한 동영상을 나중에 볼 동영상 목록에서 모두 삭제할까요?</string>
+    <string name="local_shelf_history_remove_hint">해당 동영상의 기기 재생 위치와 시청 완료 표시도 삭제됩니다. 즐겨찾기와 나중에 볼 동영상 목록에서는 삭제되지 않습니다.</string>
+    <string name="local_shelf_mark_options">시청 상태 변경</string>
+</resources>

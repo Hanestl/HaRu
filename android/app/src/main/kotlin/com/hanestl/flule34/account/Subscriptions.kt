@@ -2,6 +2,8 @@ package com.hanestl.flule34.account
 
 import com.hanestl.flule34.*
 import com.hanestl.flule34.R
+import com.hanestl.flule34.translate.TranslationQuery
+import com.hanestl.flule34.translate.rememberTranslationQuery
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -39,14 +41,17 @@ private fun rememberSubscriptionGridState(
     pages: ShelfPages, tasks: Tasks, active: Boolean, count: Int, columns: Int,
 ): LazyGridState {
     val state = rememberLazyGridState()
-    val ready = active && pages.number > 0 && !pages.end && !pages.needsSubscriptionRefill && !tasks.busy && tasks.error == 0
-    LaunchedEffect(state, pages, ready, pages.number, count, columns) {
+    val prefetch = app().prefs.getBoolean("prefetch", true)
+    val ready = active && pagingForeground() && pages.number > 0 && !pages.end && !pages.needsSubscriptionRefill &&
+        !tasks.busy && tasks.error == 0
+    LaunchedEffect(state, pages, ready, pages.number, count, columns, prefetch) {
         if (!ready) return@LaunchedEffect
         snapshotFlow {
             val layout = state.layoutInfo
             // Wait for this page to be measured: header, authors, full-width footer.
             val last = layout.visibleItemsInfo.lastOrNull()?.index
-            layout.totalItemsCount == count + 2 && last != null && last >= count - 2 * columns
+            val trigger = if (prefetch) count - 2 * columns else count + 1
+            layout.totalItemsCount == count + 2 && last != null && last >= trigger
         }.first { it }
         pages.requestNext(tasks)
     }
@@ -56,6 +61,18 @@ private fun rememberSubscriptionGridState(
 @Composable
 private fun SubscriptionProgress(tasks: Tasks) {
     if (tasks.busy && !tasks.refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
+}
+
+// Only category subscriptions carry a translatable directory key. Do not treat a
+// same-named author, playlist or channel as a category, or a slug as a video ID.
+internal fun visibleRuleSubscriptions(items: List<CollectionItem>, query: String,
+                                      translations: TranslationQuery): List<CollectionItem> {
+    val term = query.trim()
+    if (term.isEmpty()) return items
+    return items.filter { item ->
+        item.name.contains(term, ignoreCase = true) || (item.path.startsWith("/categories/") &&
+            translations.matches(Site.R34, "category", item.name, item.path.removePrefix("/categories/").trimEnd('/')))
+    }
 }
 
 internal fun visibleHanimeArtists(items: List<CollectionItem>, query: String, byName: Boolean): List<CollectionItem> {
@@ -147,7 +164,8 @@ internal fun SubscriptionBrowser(
     var checkedSources by remember(items, cache) { mutableStateOf<Int?>(null) }
     val needsPages = query.isNotBlank() || order != SubscriptionOrder.ADDED
     var extraPages by rememberSaveable(needsPages) { mutableIntStateOf(0) }
-    val autoLoad = active && needsPages && extraPages < 5 && !pages.end && !pages.needsSubscriptionRefill
+    val foreground = active && pagingForeground()
+    val autoLoad = foreground && needsPages && extraPages < 5 && !pages.end && !pages.needsSubscriptionRefill
     LaunchedEffect(autoLoad, pages.number, tasks.busy, tasks.error) {
         if (autoLoad && pages.number > 0 && !tasks.busy && tasks.error == 0) {
             delay(250)
@@ -157,8 +175,8 @@ internal fun SubscriptionBrowser(
             }
         }
     }
-    LaunchedEffect(active, order, items, autoLoad, failed.isEmpty(), cache) {
-        if (!active || order != SubscriptionOrder.UPDATED || autoLoad) return@LaunchedEffect
+    LaunchedEffect(foreground, order, items, autoLoad, failed.isEmpty(), cache) {
+        if (!foreground || order != SubscriptionOrder.UPDATED || autoLoad) return@LaunchedEffect
         val session = cache?.open()
         val now = System.currentTimeMillis() / 1000
         if (session != null) {
@@ -205,7 +223,8 @@ internal fun SubscriptionBrowser(
             failed = failed + missed
         } finally { checkedSources = null }
     }
-    val matches = items.filter { it.name.contains(query.trim(), ignoreCase = true) }
+    val translations = rememberTranslationQuery(query)
+    val matches = remember(items, query, translations) { visibleRuleSubscriptions(items, query, translations) }
     val visible = when (order) {
         SubscriptionOrder.ADDED -> matches
         SubscriptionOrder.NAME -> matches.sortedBy { it.name.lowercase() }
@@ -261,22 +280,36 @@ private fun List<Video>.minOfOrNullPublishedAge(now: Long): Long? =
     mapNotNull { publishedAge(it.publishedLabel, now) }.minOrNull()
 
 @Composable
-private fun subscriptionImage(
-    item: CollectionItem, avatars: SubscriptionAvatars?, state: LazyGridState, active: Boolean,
-): String {
-    if (item.image.isNotBlank() || avatars == null) return item.image
-    var image by remember(item.path, avatars) { mutableStateOf(avatars.cached(item.path).orEmpty()) }
-    if (active && image.isEmpty()) {
-        LaunchedEffect(item.path, avatars, state) {
-            // A grid can precompose rows that never become visible during a fling.
+private fun SubscriptionAvatar(
+    item: CollectionItem, avatars: SubscriptionAvatars, state: LazyGridState, active: Boolean,
+    diameter: Int, icon: androidx.compose.ui.graphics.vector.ImageVector,
+) = key(item.path, item.image, avatars, avatars.generation) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val pixels = with(androidx.compose.ui.platform.LocalDensity.current) { diameter.dp.roundToPx() }
+    val generation = remember { avatars.generation }
+    var image by remember { mutableStateOf(avatars.cached(item.path) ?: item.image) }
+    var broken by remember { mutableStateOf<String?>(null) }
+    if (active) {
+        LaunchedEffect(state, broken) {
+            // Precomposition during a fling must not fetch profiles. The old bitmap stays visible
+            // until the refreshed URL has also been decoded successfully by the same image loader.
             delay(200)
             snapshotFlow {
                 !state.isScrollInProgress && state.layoutInfo.visibleItemsInfo.any { it.key == item.id }
             }.first { it }
-            image = avatars.resolve(item)
+            val resolved = avatars.resolve(item, broken, generation) { url ->
+                val request = siteAvatarRequest(context, Site.R34, url, cacheOnDisk = persistentAvatar(url))
+                    .newBuilder().size(pixels).build()
+                coil3.SingletonImageLoader.get(context).execute(request) is coil3.request.SuccessResult
+            }
+            if (resolved.isNotBlank() && generation == avatars.generation) image = resolved
         }
     }
-    return image
+    val requested = image
+    val cacheOnDisk = remember(requested) { persistentAvatar(requested) }
+    SiteAvatar(Site.R34, requested, diameter, icon, cacheOnDisk = cacheOnDisk, onImageError = {
+        if (image == requested && broken == null) broken = requested
+    })
 }
 
 @Composable
@@ -311,11 +344,10 @@ internal fun SubscriptionGrid(
                 Row((if (compact) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
                     .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 10.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    val diameter = if (compact) 38 else 44
-                    val image = if (kind == "models" || kind == "members") {
-                        subscriptionImage(item, avatars, state, active)
-                    } else item.image
-                    SiteAvatar(Site.R34, image, diameter, icon)
+                    val diameter = subscriptionAvatarDp(compact)
+                    if ((kind == "models" || kind == "members") && avatars != null) {
+                        SubscriptionAvatar(item, avatars, state, active, diameter, icon)
+                    } else SiteAvatar(Site.R34, item.image, diameter, icon)
                     Spacer(Modifier.width(if (compact) 9.dp else 12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(item.name, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)

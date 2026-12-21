@@ -20,6 +20,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.hanestl.flule34.translate.TranslatedContent
+import com.hanestl.flule34.translate.rememberTranslationQuery
 import com.hanestl.flule34.*
 import com.hanestl.flule34.R
 import com.hanestl.flule34.network.DiscoveryItem
@@ -33,16 +34,25 @@ internal fun Directory(app: HaruApp, state: FeedState, site: Site, verify: () ->
         val lang = language()
         val sections = listOf(Triple(stringResource(R.string.feed_sort), "sort", HanimeOptions.sort), Triple(stringResource(R.string.feed_category), "genre", HanimeOptions.genre.drop(1)),
             Triple(stringResource(R.string.feed_tag), "tags[]", HanimeOptions.tags), Triple(stringResource(R.string.feed_brands), "brands[]", HanimeOptions.brands))
+        val text = state.directoryText.trim()
+        val translated = rememberTranslationQuery(text)
+        val filtered = remember(translated, text, lang) {
+            sections.map { (title, key, options) ->
+                val kind = when (key) { "genre" -> "category"; "tags[]" -> "tag"; else -> "" }
+                Triple(title, key, options.filter { option ->
+                    option.matches(text) || kind.isNotEmpty() && translated.matches(site, kind, option.value)
+                })
+            }
+        }
         TopLazyColumn(Modifier.fillMaxSize(), state = state.hanDirectoryScroll, contentPadding = PaddingValues(horizontal = 14.dp)) {
-            sections.forEach { (title, key, options) ->
-                val matches = options.filter { it.matches(state.directoryText.trim()) }
+            filtered.forEach { (title, key, matches) ->
                 if (matches.isNotEmpty()) item { Label(title) }
                 items(matches) { option ->
                     ListItem(headlineContent = { Text(option.label(lang)) }, leadingContent = { Icon(Icons.Default.Tag, null) },
                         modifier = Modifier.clickable { state.openDirectorySearch(key, option.value) })
                 }
             }
-            if (sections.none { (_, _, list) -> list.any { it.matches(state.directoryText.trim()) } }) item { Text(stringResource(R.string.feed_empty)) }
+            if (filtered.all { it.third.isEmpty() }) item { Text(stringResource(R.string.feed_empty)) }
         }
         return
     }
@@ -97,25 +107,32 @@ private fun RankingTile(icon: androidx.compose.ui.graphics.vector.ImageVector, t
     }
 }
 
-internal class DirectoryCache {
+internal class DirectoryCache(private val disk: PageSnapshotStore? = PageSnapshots.store) {
+    private var generation = disk?.generation
     private var source: Pair<String, Int>? = null
     private var directory = DirectoryPage()
-    private var suggestion: Pair<String, DirectoryPage>? = null
+    private var suggestion: Pair<Pair<String, List<String>>, DirectoryPage>? = null
 
-    fun get(section: String, text: String, revision: Int): DirectoryPage {
+    fun get(section: String, text: String, revision: Int, aliases: List<String> = emptyList()): DirectoryPage {
         val key = section to revision
-        if (source != key) {
+        if (source != key || generation != disk?.generation || directory.expiredAtTop()) {
+            val verified = source != null && source?.second != revision
             source = key
-            directory = DirectoryPage()
+            generation = disk?.generation
+            directory = DirectoryPage(disk, disk?.directoryKey(section), !verified)
             suggestion = null
         }
         if (section == "channel" || text.isBlank()) return directory
-        return suggestion?.takeIf { it.first == text }?.second
-            ?: DirectoryPage().also { suggestion = text to it }
+        val query = text to aliases
+        return suggestion?.takeIf { it.first == query }?.second
+            ?: DirectoryPage().also { suggestion = query to it }
     }
 }
 
-internal class DirectoryPage {
+internal class DirectoryPage(
+    private val disk: PageSnapshotStore? = null, private val slot: String? = null,
+    restore: Boolean = true, private val clock: () -> Long = System::currentTimeMillis,
+) {
     val scroll = androidx.compose.foundation.lazy.LazyListState()
     var results by mutableStateOf<List<DiscoveryItem>>(emptyList())
         private set
@@ -124,8 +141,22 @@ internal class DirectoryPage {
     var more by mutableStateOf(true)
         private set
 
-    fun restart() {
-        results = emptyList()
+    private var loadedAt: Long? = null
+    private val generation = disk?.generation ?: 0L
+    init {
+        if (restore) disk?.lookup(slot, DIRECTORY_LIFETIME)?.let { saved ->
+            results = saved.directory
+            page = 2
+            more = !saved.end
+            loadedAt = saved.saved
+        }
+    }
+
+    fun expiredAtTop() = loadedAt?.let { clock() - it !in 0L until DIRECTORY_LIFETIME } == true &&
+        !scroll.canScrollBackward
+
+    fun restart(keepVisible: Boolean = false) {
+        if (!keepVisible) results = emptyList()
         page = 1
         more = true
     }
@@ -150,6 +181,10 @@ internal class DirectoryPage {
         more = paged && additions.isNotEmpty()
         results = previous + additions
         page = index + 1
+        if (index == 1) {
+            loadedAt = clock()
+            disk?.save(slot, PageHead(directory = results, end = !more), generation)
+        }
     }
 }
 
@@ -163,14 +198,16 @@ internal fun DirectoryResults(app: HaruApp, state: FeedState, section: String, t
     val kind = if (section == "rank") "model" else section
     val query = if (kind == "channel") "" else text.trim()
     val search = query.isNotEmpty()
-    if (search && query.length < 2) {
+    val translated = rememberTranslationQuery(query)
+    val aliases = translated.aliases(site = Site.R34, kind = kind).take(2)
+    if (search && query.length < 2 && aliases.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(stringResource(R.string.feed_minchars)) }
         return
     }
-    key(section, query, state.verificationRevision) {
+    key(section, query, state.verificationRevision, aliases) {
         val data = remember {
             val cache = if (section == "rank") state.artistCache else state.directoryCache
-            cache.get(section, query, state.verificationRevision)
+            cache.get(section, query, state.verificationRevision, aliases)
         }
         val scroll = data.scroll
         val local = if (kind == "channel") text else ""
@@ -181,12 +218,14 @@ internal fun DirectoryResults(app: HaruApp, state: FeedState, section: String, t
         var refreshing by remember { mutableStateOf(false) }
         LaunchedEffect(revision) {
             issue = null
-            if (refreshing) data.restart()
+            if (refreshing) data.restart(keepVisible = true)
             if (search && revision == 0) delay(300)
             snapshotFlow { scroll.layoutInfo.visibleItemsInfo.lastOrNull()?.index to data.page }.collect { (last, index) ->
                 if (issue != null || !data.more || (index > 1 && (last ?: 0) < data.results.size - 3)) return@collect
                 try {
-                    val incoming = latestFetch(kind, query, index)
+                    val incoming = if (search) translatedSuggestions(query, kind, aliases) { term, group ->
+                        latestFetch(group, term, index)
+                    } else latestFetch(kind, query, index)
                     ensureActive()
                     data.accept(index, incoming, paged = !search && kind != "channel")
                 } catch (e: Exception) {

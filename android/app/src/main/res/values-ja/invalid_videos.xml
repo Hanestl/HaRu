@@ -1,0 +1,14 @@
+<resources>
+    <string name="invalid_badge">視聴不可</string>
+    <string name="invalid_title">この動画は視聴できません</string>
+    <string name="invalid_detail">%1$s で以前、動画が見つかりませんでした。再試行して確認できます。ダウンロード済みのファイルには影響しません。</string>
+    <string name="invalid_manage">視聴できない動画の確認と整理</string>
+    <string name="invalid_count">このフォルダの %1$d 件のうち %2$d 件が視聴不可</string>
+    <string name="invalid_scope">視聴できない動画はこのフォルダからのみ削除します。他のフォルダ、後で見る、ダウンロード、サイトのお気に入りは残ります。</string>
+    <string name="invalid_network">絞り込み対象外も含め、フォルダ全体をサイトに問い合わせます。通信エラーやログイン・認証要求は視聴不可とみなしません。</string>
+    <string name="invalid_scan">フォルダ全体を確認</string>
+    <string name="invalid_checked">%2$d 件中 %1$d 件を確認・%3$d 件は判定保留</string>
+    <string name="invalid_stopped">判定できない状態が続いたため確認を停止しました。後でお試しください。</string>
+    <string name="invalid_clean">視聴不可の %1$d 件を削除</string>
+    <string name="invalid_done">このフォルダから %1$d 件を削除しました</string>
+</resources>

@@ -18,6 +18,9 @@ import okhttp3.OkHttpClient
 class HaruApp : Application(), SingletonImageLoader.Factory {
     val prefs: SharedPreferences by lazy { getSharedPreferences("haru", MODE_PRIVATE) }
     val store by lazy { LocalStore(this) }
+    internal val playbackCache by lazy { com.hanestl.flule34.player.PlaybackCache(this) }
+    internal val profileSnapshots by lazy { ProfileSnapshots(this, appScope) }
+    internal val cacheMaintenance by lazy { CacheMaintenance(this) }
     internal val downloadSlots = DownloadSlots { parallelism }
     internal val idlePreloader = IdlePreloader()
     internal val foregroundLoads = ForegroundLoads()
@@ -25,10 +28,25 @@ class HaruApp : Application(), SingletonImageLoader.Factory {
     val client: OkHttpClient by lazy { createClient(this).newBuilder().eventListener(foregroundLoads).build() }
     internal val preloadClient by lazy {
         client.newBuilder().dispatcher(preloadDispatcher).eventListener(okhttp3.EventListener.NONE)
+            .retryOnConnectionFailure(false)
+            .addInterceptor { chain ->
+                val response = chain.proceed(chain.request())
+                // Background reads must not retry a rate limit or treat a challenge as an empty page.
+                if (response.code == 429 || response.code == 403 ||
+                    response.header("cf-mitigated").equals("challenge", true)) {
+                    response.close()
+                    throw com.hanestl.flule34.network.HttpFailure(if (response.code == 429) 429 else 403,
+                        com.hanestl.flule34.network.retryAfterMs(response.header("Retry-After")))
+                }
+                response
+            }
             .callTimeout(12, java.util.concurrent.TimeUnit.SECONDS).build()
     }
-    val api by lazy { SiteApi(client) }
-    internal val subscriptionAvatars by lazy { com.hanestl.flule34.account.SubscriptionAvatars(client) }
+    val api by lazy { SiteApi(client, VideoAvailability.index) }
+    internal val subscriptionAvatars by lazy {
+        com.hanestl.flule34.account.SubscriptionAvatars(client, java.io.File(cacheDir, "subscription-avatars-v1"))
+    }
+    internal val subscriptionAvatarPreloader by lazy { com.hanestl.flule34.account.SubscriptionAvatarPreloader(this) }
     internal val diagnostics by lazy { DiagnosticLog(java.io.File(noBackupFilesDir, "diagnostics")) }
     internal fun logEvent(event: DiagnosticEvent, status: Int = 0) {
         appScope.launch(Dispatchers.IO) {
@@ -53,8 +71,15 @@ class HaruApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         appScope.launch {
-            withContext(Dispatchers.IO) { importSettings() }
+            withContext(Dispatchers.IO) {
+                importSettings()
+                PageSnapshots.initialize(this@HaruApp)
+                profileSnapshots.restore()
+                VideoAvailability.initialize(this@HaruApp)
+                subscriptionAvatars.restore()
+            }
             logEvent(DiagnosticEvent.START)
+            playbackCache.start()
             ready.value = true
             restoreDownloads(this@HaruApp)
         }

@@ -79,9 +79,10 @@ internal fun DiagnosticReportPage(
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 HelpInfo(Icons.Outlined.PrivacyTip, R.string.support_privacy, stringResource(R.string.diag_privacy))
-                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                    for ((label, value) in entries) {
+                PreferenceGroup {
+                    for ((index, item) in entries.withIndex()) {
+                        val (label, value) = item
+                        if (index > 0) PreferenceDivider()
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Text(label, style = MaterialTheme.typography.bodyMedium)
                             SelectionContainer {
@@ -91,7 +92,7 @@ internal fun DiagnosticReportPage(
                         }
                     }
                 }
-                Button(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), onClick = {
+                Button(modifier = Modifier.fillMaxWidth(), onClick = {
                     val result = try {
                         copy(entries.joinToString("\n") { (label, value) -> "$label: $value" })
                         copied
@@ -103,6 +104,8 @@ internal fun DiagnosticReportPage(
                     Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                     Text(stringResource(R.string.diag_copy))
                 }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                DiagnosticLogPanel()
             }
             SnackbarHost(messages, Modifier.align(androidx.compose.ui.Alignment.BottomCenter))
         }
@@ -145,8 +148,6 @@ internal fun DiagnosticLogPanel() {
             }
         }
     }
-    Text(stringResource(R.string.diag_group), style = MaterialTheme.typography.titleMedium)
-    Spacer(Modifier.height(8.dp))
     val measured = size
     val summary = when {
         measured != null -> stringResource(R.string.diag_size, Formatter.formatFileSize(app, measured))
@@ -154,7 +155,7 @@ internal fun DiagnosticLogPanel() {
         else -> null
     }
     val colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp)) {
+    PreferenceGroup(R.string.diag_group) {
         ListItem(colors = colors, leadingContent = { Icon(Icons.AutoMirrored.Outlined.Article, null) },
             headlineContent = { Text(stringResource(R.string.diag_local)) },
             supportingContent = { Column {

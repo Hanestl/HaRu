@@ -1,0 +1,17 @@
+<resources>
+    <string name="privacy_preferences">历史记录与偏好</string>
+    <string name="privacy_credentials">登录信息管理</string>
+    <string name="privacy_cleanup">清理本机数据</string>
+    <string name="privacy_login_empty">未保存登录信息</string>
+    <string name="privacy_visits">浏览历史</string>
+    <string name="privacy_queries">搜索历史</string>
+    <string name="privacy_progress">播放进度</string>
+    <string name="privacy_clear_progress_hint">清空本机播放进度和已看完标记？此操作不会更改记录偏好。</string>
+    <string name="privacy_never">不记录</string>
+    <string name="privacy_signed_in">仅登录时</string>
+    <string name="privacy_signed_out">仅未登录时</string>
+    <string name="privacy_always">始终记录</string>
+    <string name="privacy_count">%1$d 条</string>
+    <string name="privacy_cleanup_scope">搜索历史仅统计当前账号和未登录时的记录。清理不影响收藏夹、稍后再看、下载文件和网站历史。</string>
+    <string name="privacy_prefetch_hint">预取列表下一页。播放稳定时，不带登录信息预读下一条公开视频的开头。可能增加流量。</string>
+</resources>

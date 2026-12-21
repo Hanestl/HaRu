@@ -1,0 +1,7 @@
+<resources>
+    <string name="shelves_preset_name">%1$s (기본 제공)</string>
+    <string name="shelves_status">시청 상태</string>
+    <string name="shelves_source">사이트</string>
+    <string name="shelves_manage">관리</string>
+    <string name="shelves_mark">표시</string>
+</resources>

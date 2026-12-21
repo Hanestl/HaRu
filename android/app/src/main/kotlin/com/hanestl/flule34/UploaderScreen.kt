@@ -74,13 +74,17 @@ internal fun UploaderScreen(uploader: Uploader, open: (Video) -> Unit, back: () 
     var verify by remember { mutableStateOf(false) }
     fun signedIn() = sessionActive?.invoke() ?: !app.prefs.getString("account_R34_id", null).isNullOrBlank()
     fun refresh() = tasks.launchRead { profile = loadProfile?.invoke() ?: app.api.uploaderProfile(uploader.id) }
+    val active by rememberUpdatedState(pagingResumed())
     fun subscription() {
         if (!signedIn()) return
         subscriptions.launchRead {
-            subscribed = lookup.next { page -> api.page(Shelf.FOLLOWING, page).items }[path]
+            subscribed = lookup.resolve({ active && signedIn() }) { page -> api.page(Shelf.FOLLOWING, page).items }[path]
         }
     }
-    LaunchedEffect(uploader) { refresh(); subscription() }
+    LaunchedEffect(uploader) { refresh() }
+    LaunchedEffect(uploader, active) {
+        if (active && subscribed == null && subscriptions.error == 0) subscription()
+    }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.haru_go_back)) }
@@ -119,7 +123,7 @@ internal fun UploaderScreen(uploader: Uploader, open: (Video) -> Unit, back: () 
                     else if (subscribed == true) OutlinedButton(toggle) { Text(stringResource(R.string.uploader_subscribed)) }
                     else if (signedIn() && subscribed == null) {
                         if (subscriptions.error == 0) TextButton(toggle) {
-                            Text(stringResource(if (lookup.hasMore) R.string.account_more else R.string.account_retry))
+                    Text(stringResource(R.string.account_retry))
                         }
                     } else Button(toggle) { Text(stringResource(R.string.account_follow)) }
                 }

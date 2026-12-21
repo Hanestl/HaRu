@@ -1,0 +1,9 @@
+<resources>
+    <string name="invalid_recheck">Check again</string>
+    <string name="invalid_uncertain">Could not verify public availability. Open the video to retry with your current access.</string>
+    <string name="invalid_still_gone">This video is still unavailable.</string>
+    <string name="invalid_copy_title">Copy title</string>
+    <string name="invalid_copy_link">Copy original link</string>
+    <string name="invalid_folders">Manage favorites</string>
+    <string name="invalid_play_local">Play downloaded video</string>
+</resources>

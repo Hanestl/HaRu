@@ -1,0 +1,13 @@
+<resources>
+    <string name="device_favorite">Favorite</string>
+    <string name="device_favorited">Favorited</string>
+    <string name="device_later">Watch later</string>
+    <string name="device_later_added">Added</string>
+    <string name="device_later_remove">Remove from Watch later</string>
+    <string name="device_add_folders">Add to folders</string>
+    <string name="device_site_login">Sign in to use site actions</string>
+    <string name="device_selection">Selected: %1$d</string>
+    <string name="device_no_folders">No folders found</string>
+    <string name="device_folder_edit">Rename %1$s</string>
+    <string name="device_later_retry">Retry loading Watch later</string>
+</resources>

@@ -1,0 +1,7 @@
+<resources>
+    <string name="shelves_preset_name">%1$s (Preloaded)</string>
+    <string name="shelves_status">Watch status</string>
+    <string name="shelves_source">Site</string>
+    <string name="shelves_manage">Manage</string>
+    <string name="shelves_mark">Mark</string>
+</resources>

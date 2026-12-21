@@ -67,23 +67,18 @@ internal fun ProviderPanel(service: Translations, providers: List<Provider>, vie
             catch (_: Exception) { error = failed } finally { saving = false }
         }
     }
-    HorizontalDivider(Modifier.padding(vertical = 16.dp))
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.translate_provider), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        FilledTonalButton(onClick = { editing = Provider(); error = "" }, enabled = !saving) {
-            Icon(Icons.Default.Add, null)
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.translate_new))
-        }
-    }
-    Spacer(Modifier.height(6.dp))
-    Text(stringResource(R.string.translate_fallback), style = MaterialTheme.typography.bodySmall)
-    Text(stringResource(R.string.translate_privacy), style = MaterialTheme.typography.bodySmall)
-    OperationError(error)
-    Spacer(Modifier.height(12.dp))
-    if (providers.isEmpty()) {
-        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp)) {
-            Text(stringResource(R.string.translate_no_services), Modifier.padding(16.dp))
+    PreferenceGroup(R.string.translate_provider) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.translate_fallback), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.translate_privacy), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OperationError(error)
+            if (providers.isEmpty()) Text(stringResource(R.string.translate_no_services))
+            FilledTonalButton(modifier = Modifier.fillMaxWidth(), onClick = { editing = Provider(); error = "" }, enabled = !saving) {
+                Icon(Icons.Default.Add, null)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.translate_new))
+            }
         }
     }
     val context = LocalContext.current

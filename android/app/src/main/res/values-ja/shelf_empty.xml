@@ -1,0 +1,12 @@
+<resources>
+    <string name="empty_history_off_hint">履歴を有効にすると、開いた動画をこの端末で後から探せます。</string>
+    <string name="empty_history_on_hint">開いた動画がここに表示されます。</string>
+    <string name="empty_history_enable">閲覧履歴を有効にする</string>
+    <string name="empty_history_private">シークレットモード中</string>
+    <string name="empty_history_private_hint">この端末には新しい閲覧履歴や再生位置は保存されません。</string>
+    <string name="empty_later_title">「後で見る」は空です</string>
+    <string name="empty_downloads_hint">動画の詳細画面からダウンロードすると、オフラインで視聴できます。</string>
+    <string name="empty_folder_hint">端末のお気に入りからこのフォルダを選んで動画を追加できます。</string>
+    <string name="empty_clear_filters">絞り込みを解除</string>
+    <string name="empty_load_failed">一覧を読み込めませんでした</string>
+</resources>

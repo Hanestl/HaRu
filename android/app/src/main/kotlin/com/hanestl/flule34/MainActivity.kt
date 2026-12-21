@@ -3,7 +3,6 @@ package com.hanestl.flule34
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Bundle
-import android.view.MotionEvent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import androidx.activity.ComponentActivity
@@ -31,30 +30,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        idleWindow.update { it.copy(resumed = true, focused = hasWindowFocus(), revision = it.revision + 1) }
+        idleWindow.value = IdleWindow(resumed = true, focused = hasWindowFocus())
     }
 
     override fun onPause() {
-        idleWindow.update { it.copy(resumed = false, touching = false) }
+        idleWindow.value = IdleWindow()
         super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        idleWindow.update { it.copy(focused = hasFocus, touching = false, revision = it.revision + 1) }
-    }
-
-    override fun onUserInteraction() {
-        super.onUserInteraction()
-        idleWindow.update { it.copy(revision = it.revision + 1) }
-    }
-
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> idleWindow.update { it.copy(touching = true) }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> idleWindow.update { it.copy(touching = false) }
-        }
-        return super.dispatchTouchEvent(ev)
+        idleWindow.update { it.copy(focused = hasFocus) }
     }
 
     override fun attachBaseContext(base: Context) {
@@ -67,6 +53,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         prepareLegacyFocusRoot()
         enableEdgeToEdge()
+        window.allowCameraArea()
         lifecycleScope.launch {
             val app = application as HaruApp
             app.ready.first { it }

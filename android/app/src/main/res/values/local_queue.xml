@@ -1,0 +1,9 @@
+<resources>
+    <string name="local_queue_play_all">Play all</string>
+    <string name="local_queue_play_from">Play all from here</string>
+    <string name="local_queue_missing">This video is no longer in the list.</string>
+    <string name="local_queue_unavailable">No playable videos remain in this direction.</string>
+    <string name="local_queue_invalid">Unavailable</string>
+    <string name="local_queue_empty">No videos to play.</string>
+    <string name="local_queue_failed">Unable to load the local queue. Please try again.</string>
+</resources>

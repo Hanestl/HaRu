@@ -6,7 +6,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.LibraryAdd
+import com.hanestl.flule34.downloads.downloadable
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.ThumbUpAlt
@@ -42,7 +42,6 @@ import com.hanestl.flule34.feed.FeedTile
 import com.hanestl.flule34.feed.PreviewDialog
 import com.hanestl.flule34.feed.searchMetadata
 import com.hanestl.flule34.player.PlaybackPauseHandle
-import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import kotlin.math.roundToInt
@@ -72,20 +71,18 @@ internal fun decodeVideo(data: String) = JSONArray(data).run {
 
 @Composable
 fun VideoGrid(videos: List<Video>, onVideo: (Video) -> Unit, modifier: Modifier = Modifier) {
-    TopLazyGrid(GridCells.Fixed(LayoutColumns.VIDEO.read(app().prefs)), modifier) {
-        items(videos.size) { index ->
-            val video = videos[index]
-            Column(Modifier.clickable { onVideo(video) }.padding(8.dp)) {
-                Cover(video, Modifier.fillMaxWidth())
-                Spacer(Modifier.height(6.dp))
-                TranslatedText(video.title, maxLines = 2, video = video, onClick = { onVideo(video) })
-            }
+    VideoMasonry(videos, LayoutColumns.VIDEO.read(app().prefs), modifier) { video, compact ->
+        Column(Modifier.clickable { onVideo(video) }) {
+            Cover(video, Modifier.fillMaxWidth())
+            Spacer(Modifier.height(6.dp))
+            TranslatedText(video.title, maxLines = if (compact) Int.MAX_VALUE else 2,
+                video = video, onClick = { onVideo(video) })
         }
     }
 }
 
 @Composable
-private fun Cover(video: Video, modifier: Modifier) {
+internal fun Cover(video: Video, modifier: Modifier) {
     val blur = app().prefs.getBoolean("blurThumbnails", false)
     Box(modifier.aspectRatio(16f / 9).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
         if (!blur || android.os.Build.VERSION.SDK_INT >= 31) {
@@ -95,6 +92,7 @@ private fun Cover(video: Video, modifier: Modifier) {
         if (video.duration.isNotBlank()) Text(video.duration,
             Modifier.align(Alignment.BottomEnd).padding(4.dp).background(Color.Black.copy(alpha = .66f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
             color = Color.White, style = MaterialTheme.typography.labelSmall)
+        InvalidBadge(video, Modifier.align(Alignment.TopStart))
     }
 }
 
@@ -116,27 +114,40 @@ internal fun DetailRequest(
     video: Video, back: () -> Unit, cached: () -> Detail?, load: suspend (refresh: Boolean) -> Detail,
     content: @Composable (Detail, @Composable () -> Unit) -> Unit,
 ) {
-    var detail by remember(video) { mutableStateOf(cached()) }
+    val unavailable = isUnavailable(video)
+    var detail by remember(video) { mutableStateOf(if (unavailable) null else cached()) }
     var issue by remember(video) { mutableStateOf<LoadIssue?>(null) }
     var verify by remember(video) { mutableStateOf(false) }
     var retry by remember(video) { mutableIntStateOf(0) }
+    var checking by remember(video) { mutableStateOf(true) }
     val retryLoad: () -> Unit = {
-        if (issue != null) {
+        if (!checking && (issue != null || unavailable)) {
+            checking = true
             issue = null
             retry++
         }
     }
     LaunchedEffect(video, retry) {
-        try { detail = load(retry != 0) }
+        if (retry == 0 && unavailable) {
+            checking = false
+            return@LaunchedEffect
+        }
+        try { detail = load(retry != 0 || unavailable) }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             issue = e.loadIssue()
             verify = detail == null && issue == LoadIssue.VERIFY
+        } finally {
+            checking = false
         }
     }
     if (verify) VerificationDialog(video.site, { verify = false }, { verify = false; retryLoad() })
     val data = detail
     val failure = issue
+    if (unavailable) {
+        InvalidDetail(video, if (checking) null else failure ?: LoadIssue.GENERIC, back, retryLoad, { verify = true })
+        return
+    }
     if (data == null) {
         if (failure == null) DetailLoading(video, back) else DetailLoadError(failure.messageId, back, retryLoad)
         return
@@ -153,6 +164,20 @@ internal fun VideoDetail(video: Video, open: (Video) -> Unit, back: () -> Unit,
                          openUploader: (Uploader) -> Unit, openCollection: (DiscoveryItem) -> Unit,
                          search: (String, String) -> Unit) {
     val app = app()
+    // Per navigation entry: preloading, recomposition, rotation and popping back are not new visits.
+    var entered by rememberSaveable(video.site, video.id) { mutableStateOf(false) }
+    LaunchedEffect(video.site, video.id) {
+        if (entered) return@LaunchedEffect
+        entered = true
+        if (!app.prefs.canRecordVisit()) return@LaunchedEffect
+        try {
+            app.store.recordVisit(video) { app.prefs.canRecordVisit() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // A local history failure must not prevent opening the video.
+        }
+    }
     DetailRequest(video, back, cached = { app.api.cachedDetail(video) }, load = { refresh ->
         if (refresh) app.api.refreshDetail(video) else app.api.detail(video)
     }) { data, feedback ->
@@ -176,9 +201,7 @@ private fun VideoDetailContent(
     val playback = remember(data.video.site, data.video.id) { PlaybackPauseHandle() }
     var target by remember(data.video) { mutableStateOf<Video?>(null) }
     val openRelated: (Video) -> Unit = { entry -> playback.pause(); open(entry) }
-    DetailInteractions(data, open, localActions = {
-        DetailLocalActions(data) { picker = true }
-    }) { actions, comments, subscription, marks, collectionAction ->
+    DetailInteractions(data, open) { actions, comments, subscription, marks, collectionAction ->
         DetailBody(data, grid, back, comments, playback) {
             DetailOverview(grid, data.related, columns, app.prefs.getBoolean("blurThumbnails", false),
                 app.prefs.getBoolean("preview", true), openRelated, { target = it }) {
@@ -191,9 +214,9 @@ private fun VideoDetailContent(
                     }
                 }
                 item(span = StaggeredGridItemSpan.FullLine) {
-                    DetailActionRow {
+                    Column {
+                        DetailLocalActions(data, share = { context.shareVideo(data.video, video.url) }) { picker = true }
                         actions()
-                        DetailShareAction { context.shareVideo(data.video, video.url) }
                     }
                 }
                 item(span = StaggeredGridItemSpan.FullLine) { VideoDescription(data) }
@@ -218,21 +241,21 @@ private fun VideoDetailContent(
 }
 
 @Composable
-internal fun DetailLocalActions(data: Detail, pickLibrary: () -> Unit) {
-    DownloadButton(data)
-    OutlinedButton(pickLibrary, contentPadding = ActionPadding) {
-        Icon(Icons.Outlined.LibraryAdd, null, Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(stringResource(R.string.vdetail_local))
-    }
-}
-
-@Composable
-internal fun DetailShareAction(share: () -> Unit) {
-    OutlinedButton(share, contentPadding = ActionPadding) {
-        Icon(Icons.Outlined.Share, null, Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(stringResource(R.string.haru_share))
+internal fun DetailLocalActions(data: Detail, share: () -> Unit, pickLibrary: () -> Unit) {
+    val actions = rememberDeviceActions(data.video)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("detail-device")) {
+        ActionGroupTitle()
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LocalTile("favorite", actions.favoriteIcon, actions.favoriteLabel, actions.favorite, action = pickLibrary)
+            LocalTile("later", actions.laterIcon, actions.laterLabel, actions.later == true,
+                enabled = !actions.busy && (actions.later != null || actions.failed),
+                loading = actions.busy, action = actions.toggleLater)
+            DownloadButton(data) { download ->
+                LocalTile("download", Icons.Default.Download, R.string.downloads_add,
+                    enabled = data.streams.any { it.downloadable }, action = download)
+            }
+            LocalTile("share", Icons.Outlined.Share, R.string.haru_share, action = share)
+        }
     }
 }
 
@@ -287,7 +310,7 @@ internal fun DetailOverview(
                 }
                 items(related.size) { index ->
                     val entry = related[index]
-                    Box(Modifier.padding(horizontal = if (compact) 2.dp else 16.dp, vertical = 2.dp)) {
+                    Box(Modifier.padding(horizontal = if (compact) 2.dp else 16.dp, vertical = if (compact) 3.dp else 2.dp)) {
                         FeedTile(entry, hidden, preview, { open(entry) }, { showPreview(entry) },
                             compact = compact, onVideo = open)
                     }
@@ -316,22 +339,25 @@ private fun LoadingBlock(modifier: Modifier, radius: Int) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DetailLoading(video: Video, back: () -> Unit) {
+    val card = remember(video) { PageSnapshots.fillMissing(video) }
     val blur = app().prefs.getBoolean("blurThumbnails", false)
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).background(Color.Black)) {
-            if (video.thumbnail.isNotBlank() && (!blur || android.os.Build.VERSION.SDK_INT >= 31)) {
-                AsyncImage(video.thumbnail, null, Modifier.matchParentSize().then(if (blur) Modifier.blur(24.dp) else Modifier),
+            if (card.thumbnail.isNotBlank() && (!blur || android.os.Build.VERSION.SDK_INT >= 31)) {
+                AsyncImage(card.thumbnail, null, Modifier.matchParentSize().then(if (blur) Modifier.blur(24.dp) else Modifier),
                     contentScale = ContentScale.Crop)
             }
             Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .38f)))
-            CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+            if (com.hanestl.flule34.player.delayedPlayerIndicator(true)) {
+                CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+            }
             IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.haru_go_back), tint = Color.White) }
         }
         DetailTabs(null) {}
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, top = 16.dp, end = 16.dp)) {
-            if (video.title.isNotBlank()) Text(video.title.trim(), style = MaterialTheme.typography.headlineSmall)
+            if (card.title.isNotBlank()) Text(card.title.trim(), style = MaterialTheme.typography.headlineSmall)
             else LoadingBlock(Modifier.fillMaxWidth().height(24.dp), 6)
-            VideoStats(video, loading = true)
+            VideoStats(card, loading = true)
             Spacer(Modifier.height(20.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 repeat(4) { LoadingBlock(Modifier.size(84.dp, 38.dp), 19) }

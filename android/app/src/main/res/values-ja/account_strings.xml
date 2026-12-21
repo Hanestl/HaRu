@@ -36,7 +36,6 @@
     <string name="account_lists">再生リスト</string>
     <string name="account_login">ログイン</string>
     <string name="account_logout">ログアウト</string>
-    <string name="account_more">さらに表示</string>
     <string name="account_new">新しい再生リスト</string>
     <string name="rule_list_name">名前</string>
     <string name="rule_list_description">説明（任意）</string>

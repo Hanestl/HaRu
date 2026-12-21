@@ -1,0 +1,13 @@
+<resources>
+    <string name="folder_clear">폴더 비우기</string>
+    <string name="folder_clear_confirm">‘%1$s’을 비울까요?</string>
+    <string name="folder_clear_hint">다른 폴더, 다운로드, 기록과 사이트 즐겨찾기에는 영향이 없습니다.</string>
+    <string name="folder_site">사이트</string>
+    <string name="folder_manage">동영상 관리</string>
+    <string name="folder_all_results">결과 전체 선택</string>
+    <string name="folder_deselect">전체 선택 해제</string>
+    <string name="folder_copy">폴더에 추가</string>
+    <string name="folder_move">이동…</string>
+    <string name="folder_move_count">동영상 %1$d개 이동할 폴더 선택</string>
+    <string name="folder_remove_count">이 폴더에서 동영상 %1$d개를 제거할까요?</string>
+</resources>

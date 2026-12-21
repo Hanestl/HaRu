@@ -75,12 +75,15 @@ class TranslationTest {
         assertTrue(titleSuggestions(entries, Site.R34, ZH, "  ").isEmpty())
     }
 
-    @Test fun titlesStayWithinSiteLanguageAndLimitAndSkipMissingRoutes() {
+    @Test fun titlesStayWithinSiteLanguageAndLimitAndUseNumericHanimeRoutes() {
         val term = Term(HANIME, ZH, "title", "55")
         val layer = Layer("北方", "", slug = "watch?v=55")
         val entries = listOf(Entry(term, user = layer), Entry(term.copy(target = "ja"), user = layer),
             Entry(term.copy(kind = "tag"), learned = layer), Entry(term.copy(canonical = "56"), user = layer.copy(slug = null)))
-        val hit = titleSuggestions(entries, Site.HANIME, ZH, "北").single()
+        val hits = titleSuggestions(entries, Site.HANIME, ZH, "北")
+        assertEquals(listOf("55", "56"), hits.map { it.video.id })
+        assertEquals("${Site.HANIME.base}/watch?v=56", hits.last().video.url)
+        val hit = hits.first()
         assertEquals("55", hit.video.title)
         assertEquals("${Site.HANIME.base}/watch?v=55", hit.video.url)
         assertTrue(titleSuggestions(entries, Site.R34, ZH, "北").isEmpty())

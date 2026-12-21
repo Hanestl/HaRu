@@ -1,0 +1,11 @@
+<resources>
+    <string name="device_private_mode">Private browsing</string>
+    <string name="device_private_hint">Pause local browsing, search and playback records until turned off. Websites may still record your activity.</string>
+    <string name="device_record_visits">Save browsing history on this device</string>
+    <string name="device_visits_hint">Record videos when you open their details, even without playing. Turning this off keeps existing entries.</string>
+    <string name="device_clear_visits">Clear local browsing history</string>
+    <string name="device_clear_visits_hint">Remove visits from both sites on this device? Playback positions and website history will not change.</string>
+    <string name="device_clear_search">%1$s · Signed out</string>
+    <string name="device_search_scope">Only searches saved while signed out of this site will be deleted. This cannot be undone.</string>
+    <string name="device_history_paused">History is paused in private browsing.</string>
+</resources>

@@ -4,6 +4,7 @@ import androidx.compose.foundation.ScrollIndicatorState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.lazy.staggeredgrid.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material3.Icon
@@ -13,7 +14,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hanestl.flule34.storage.storageId
 import kotlinx.coroutines.launch
 
 @Composable
@@ -58,6 +61,29 @@ internal fun TopLazyGrid(
 ) {
     Box(modifier) {
         LazyVerticalGrid(columns, Modifier.fillMaxSize(), state, contentPadding, content = content)
+        ScrollToTop(state.scrollIndicatorState) { state.animateScrollToItem(0) }
+    }
+}
+
+// Stable cross-site keys anchor both browsing and selection. Keep the footer below both lanes.
+@Composable
+internal fun VideoMasonry(
+    videos: List<Video>, columns: Int, modifier: Modifier = Modifier,
+    state: LazyStaggeredGridState = rememberLazyStaggeredGridState(),
+    bottom: Dp = 20.dp, footer: (@Composable () -> Unit)? = null,
+    card: @Composable (Video, Boolean) -> Unit,
+) {
+    val count = columns.coerceIn(1, 2)
+    val gap = if (count == 2) 6.dp else 12.dp
+    Box(modifier.fillMaxSize()) {
+        LazyVerticalStaggeredGrid(StaggeredGridCells.Fixed(count), Modifier.fillMaxSize(), state = state,
+            contentPadding = PaddingValues(start = gap, top = gap, end = gap, bottom = bottom),
+            horizontalArrangement = Arrangement.spacedBy(gap), verticalItemSpacing = gap) {
+            items(videos, key = { it.storageId }) { video -> card(video, count == 2) }
+            if (footer != null) item(span = StaggeredGridItemSpan.FullLine) {
+                Column(Modifier.fillMaxWidth()) { footer() }
+            }
+        }
         ScrollToTop(state.scrollIndicatorState) { state.animateScrollToItem(0) }
     }
 }

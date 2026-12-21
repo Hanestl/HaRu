@@ -1,0 +1,14 @@
+<resources>
+    <string name="invalid_badge">재생 불가</string>
+    <string name="invalid_title">재생할 수 없는 동영상</string>
+    <string name="invalid_detail">이전에 %1$s에서 이 동영상을 찾을 수 없었습니다. 다시 시도하여 확인하세요. 다운로드한 파일에는 영향이 없습니다.</string>
+    <string name="invalid_manage">재생 불가 동영상 확인 및 정리</string>
+    <string name="invalid_count">이 폴더에 총 %1$d개 · 재생 불가 %2$d개</string>
+    <string name="invalid_scope">재생할 수 없는 동영상은 현재 폴더에서만 삭제됩니다. 다른 폴더, 나중에 볼 동영상, 다운로드 및 사이트 즐겨찾기는 유지됩니다.</string>
+    <string name="invalid_network">필터로 숨긴 항목을 포함해 폴더 전체를 사이트에서 확인하므로 데이터가 사용됩니다. 네트워크 오류나 로그인·인증 요청은 재생 불가로 표시하지 않습니다.</string>
+    <string name="invalid_scan">폴더 전체 확인</string>
+    <string name="invalid_checked">%2$d개 중 %1$d개 확인 · %3$d개 확인 불가</string>
+    <string name="invalid_stopped">연속으로 확인할 수 없어 중지했습니다. 나중에 다시 시도하세요.</string>
+    <string name="invalid_clean">재생 불가 %1$d개 삭제</string>
+    <string name="invalid_done">이 폴더에서 %1$d개 삭제함</string>
+</resources>

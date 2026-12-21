@@ -64,7 +64,6 @@
     <string name="feed_search_empty">일치하는 동영상을 찾을 수 없습니다.</string>
     <string name="feed_scope_total">%1$s 동영상</string>
     <string name="feed_scope_empty">관련 %1$s을(를) 찾을 수 없습니다.</string>
-    <string name="feed_more">더 보기</string>
     <string name="feed_verify">사이트에서 인증</string>
     <string name="feed_top">맨 위로</string>
     <string name="feed_unavailable">미리보기 불가</string>

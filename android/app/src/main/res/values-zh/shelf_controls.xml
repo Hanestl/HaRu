@@ -1,0 +1,7 @@
+<resources>
+    <string name="shelves_preset_name">%1$s（预置）</string>
+    <string name="shelves_status">观看状态</string>
+    <string name="shelves_source">站点</string>
+    <string name="shelves_manage">管理</string>
+    <string name="shelves_mark">标记</string>
+</resources>

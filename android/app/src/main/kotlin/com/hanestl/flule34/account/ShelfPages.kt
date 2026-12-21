@@ -4,6 +4,7 @@ import androidx.compose.runtime.*
 import com.hanestl.flule34.R
 import com.hanestl.flule34.Site
 import com.hanestl.flule34.Video
+import com.hanestl.flule34.translate.TranslationQuery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -176,13 +177,13 @@ internal class ShelfPages(
         }
     }
 
-    fun searchMore(tasks: Tasks, filter: PlaylistFilter) {
+    fun searchMore(tasks: Tasks, filter: PlaylistFilter, translations: TranslationQuery? = null) {
         if (number == 0 || end || needsRefill || tasks.busy || tasks.error != 0) return
-        tasks.launchRead(pageRead(number + 1, filter))
+        tasks.launchRead(pageRead(number + 1, filter, translations))
     }
 
     // Only video feeds fill short pages. Playlist shelves batch the whole directory inside load().
-    fun pageRead(first: Int, filter: PlaylistFilter?): suspend () -> Unit {
+    fun pageRead(first: Int, filter: PlaylistFilter?, translations: TranslationQuery? = null): suspend () -> Unit {
         // Tasks reuses this block on retry, including after a partial refresh.
         var next = first
         return read@{
@@ -193,18 +194,33 @@ internal class ShelfPages(
             }
             do {
                 load(next)
-                next++
+                next = number + 1 // A completed in-flight read can restore an entire range.
                 if (filter == null || end || next >= first + 3) break
                 val videos = content.videos
-                val enough = if (videos.size < 128) filter.hasEnoughMatches(videos)
-                    else withContext(Dispatchers.Default) { filter.hasEnoughMatches(videos) }
+                val enough = if (videos.size < 128) filter.hasEnoughMatches(videos, translations = translations)
+                    else withContext(Dispatchers.Default) { filter.hasEnoughMatches(videos, translations = translations) }
             } while (!enough)
         }
     }
 
+    // An author page can contain only other artists. Permit gaps without repeatedly
+    // following a site that serves the same filtered page forever.
+    private var emptyArtistPages = 0
+
     suspend fun load(n: Int) {
         require(n == 1 || !needsRefill && n == number + 1)
-        if (n == 1) entry = cacheKey?.let(cache::begin)
+        if (n == 1 && cacheKey != null) {
+            val first = if (number == 0) cache.initialRead(cacheKey) else cache.begin(cacheKey)
+            entry = first
+            if (first.loadedAt != null) {
+                content = first.content
+                number = first.number
+                end = first.end
+                clearRemovals()
+                if (playlistSite != null && !end) revalidate()
+                return
+            }
+        }
         if (playlistSite != null) {
             require(n == 1)
             // Publish only a complete directory, so a failed refresh leaves the old rows intact.
@@ -237,7 +253,9 @@ internal class ShelfPages(
         val visible = if (removedVideos.isEmpty()) batch
             else batch.copy(videos = batch.videos.filterNot { it.id in removedVideos })
         val merged = previous.append(visible)
-        end = !batch.filteredOut && merged == previous
+        if (n == 1 || !batch.filteredOut) emptyArtistPages = 0
+        if (batch.filteredOut) emptyArtistPages++
+        end = merged == previous && (!batch.filteredOut || emptyArtistPages >= 5)
         content = merged
         number = n
         publish(refresh = n == 1)
@@ -248,6 +266,7 @@ internal class ShelfPages(
 internal fun rememberShelfPages(tasks: Tasks, initialFilter: PlaylistFilter? = null,
                                playlistSite: Site? = null, cacheKey: ShelfKey? = null,
                                active: Boolean = true, queue: PlaylistQueue? = null,
+                               translations: TranslationQuery? = null,
                                fetch: suspend (Int) -> Page): ShelfPages {
     val latestFetch by rememberUpdatedState(fetch)
     val pages = remember(playlistSite, cacheKey, queue) {
@@ -263,7 +282,7 @@ internal fun rememberShelfPages(tasks: Tasks, initialFilter: PlaylistFilter? = n
     LaunchedEffect(pages, read) {
         if (read && pages.needsRead()) {
             if (pages.number > 0) tasks.launchRead { pages.revalidate() }
-            else tasks.launchRead(pages.pageRead(1, initialFilter))
+            else tasks.launchRead(pages.pageRead(1, initialFilter, translations))
         }
     }
     return pages

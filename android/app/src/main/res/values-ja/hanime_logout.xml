@@ -1,0 +1,5 @@
+<resources>
+    <string name="hanime_logout_unconfirmed">Hanime のログアウトを確認できません</string>
+    <string name="hanime_logout_explanation">自動ログインはオフになりました。再試行するか、この端末のみでログアウトできます。サイトのセッションが残る場合があります。保存したアカウントとパスワードは保持されます。</string>
+    <string name="hanime_logout_device">この端末のみログアウト</string>
+</resources>

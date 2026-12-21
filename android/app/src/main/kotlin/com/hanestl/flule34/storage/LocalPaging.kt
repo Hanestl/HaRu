@@ -5,15 +5,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import com.hanestl.flule34.Video
+import com.hanestl.flule34.Site
 import com.hanestl.flule34.account.PlaylistFilter
 import com.hanestl.flule34.account.PlaylistLength
 import com.hanestl.flule34.account.PlaylistOrder
+import com.hanestl.flule34.translate.TranslationQuery
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,24 +24,36 @@ private const val PAGE_SIZE = 48
 internal class LocalVideoSource(
     private val store: LocalStore, private val libraryId: Long,
     private val loadVideos: (suspend LocalStore.(Long) -> List<Video>)? = null,
+    private val site: Site? = null,
 ) {
     private var source: List<Video>? = null
-    private var selection: Pair<PlaylistFilter, List<String>>? = null
+    private class Selection(val filter: PlaylistFilter, val translations: TranslationQuery?, val ids: List<String>)
+    private var selection: Selection? = null
 
-    suspend fun page(filter: PlaylistFilter, limit: Int, offset: Int): List<Video> {
+    // Use exactly the same predicate and order as the paged grid, not its loaded prefix.
+    suspend fun all(filter: PlaylistFilter, translations: TranslationQuery? = null) =
+        page(filter, Int.MAX_VALUE, 0, translations)
+
+    private fun List<Video>.withinSite() = if (site == null) this else filter { it.site == site }
+
+    suspend fun page(filter: PlaylistFilter, limit: Int, offset: Int, translations: TranslationQuery? = null): List<Video> {
         require(limit > 0 && offset >= 0)
         if (loadVideos != null) {
             val all = source ?: loadVideos.invoke(store, libraryId).also { source = it }
-            return withContext(Dispatchers.Default) { filter.select(all).drop(offset).take(limit) }
+            return withContext(Dispatchers.Default) {
+                filter.select(all.withinSite(), translations).drop(offset).take(limit)
+            }
         }
-        if (!filter.active) return store.videos(libraryId, limit, offset)
-        if (filter.query.isBlank() && filter.length == PlaylistLength.ANY && !filter.custom.active &&
+        if (site == null && !filter.active) return store.videos(libraryId, limit, offset)
+        if (site == null && filter.query.isBlank() && filter.length == PlaylistLength.ANY && !filter.custom.active &&
             filter.order in listOf(PlaylistOrder.SOURCE, PlaylistOrder.RATING, PlaylistOrder.VOTES)) {
             return store.filteredVideos(libraryId, filter, limit, offset, keysOnly = false)
         }
-        val ids = selection?.takeIf { it.first == filter }?.second ?: run {
+        val ids = selection?.takeIf { it.filter == filter && it.translations === translations }?.ids ?: run {
             val keys = store.filteredVideos(libraryId, filter, Int.MAX_VALUE, 0, keysOnly = true)
-            withContext(Dispatchers.Default) { filter.select(keys).map { it.storageId } }.also { selection = filter to it }
+            withContext(Dispatchers.Default) {
+                filter.select(keys.withinSite(), translations).map { it.storageId }
+            }.also { selection = Selection(filter, translations, it) }
         }
         val start = offset.coerceAtMost(ids.size)
         return store.videosById(libraryId, ids.subList(start, start + minOf(limit, ids.size - start)))
@@ -58,8 +70,9 @@ internal class LocalPages<T> {
 
     @Composable
     fun Content(
-        firstVisible: () -> Int, emptyMessage: Int, keyOf: (T) -> String,
+        firstVisible: () -> Int, keyOf: (T) -> String,
         load: suspend (limit: Int, offset: Int, last: T?) -> List<T>,
+        empty: @Composable () -> Unit,
         content: @Composable (List<T>, (@Composable () -> Unit)?) -> Unit,
     ) {
         // On return from playback, restore enough rows before measuring the lazy layout.
@@ -95,7 +108,7 @@ internal class LocalPages<T> {
                 when {
                     failed -> Retry { advance() }
                     loading -> CircularProgressIndicator()
-                    else -> Text(stringResource(emptyMessage))
+                    else -> empty()
                 }
             }
         } else {

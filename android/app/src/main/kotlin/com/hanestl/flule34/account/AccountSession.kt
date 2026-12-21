@@ -20,6 +20,14 @@ internal class AccountSession {
         if (expected !== current || expected.owner != owner()) rejected()
     }
 
+    // Carry an unconfirmed sign-out across the prompt. A new login (even for the same
+    // owner) or any intervening transition invalidates both retry and local confirmation.
+    @Synchronized fun pendingLogout(expected: Token, owner: () -> String?): Token {
+        check(expected, owner)
+        current = Token(expected.owner)
+        return current
+    }
+
     // Publish identity and invalidate account-scoped caches under the same generation check.
     @Synchronized fun publish(expected: Token, owner: () -> String?, id: String?, renew: Boolean = false,
                               update: () -> Unit) {
@@ -31,9 +39,10 @@ internal class AccountSession {
 
     // Retire old reads as soon as login/logout starts. A concurrent transition must not be
     // queued for a different owner; the caller can explicitly try again after completion.
-    suspend fun <T> transition(owner: () -> String?, block: suspend (Token) -> T): T {
+    suspend fun <T> transition(owner: () -> String?, expected: Token? = null, block: suspend (Token) -> T): T {
         val token = synchronized(this) {
             if (changing) rejected()
+            if (expected != null) check(expected, owner)
             current = Token(owner())
             changing = true
             current

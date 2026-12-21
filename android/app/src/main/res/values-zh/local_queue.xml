@@ -1,0 +1,9 @@
+<resources>
+    <string name="local_queue_play_all">播放全部</string>
+    <string name="local_queue_play_from">从此处开始播放全部</string>
+    <string name="local_queue_missing">此视频已不在当前列表中。</string>
+    <string name="local_queue_unavailable">此方向没有更多可播放的视频。</string>
+    <string name="local_queue_invalid">已失效</string>
+    <string name="local_queue_empty">列表中没有视频。</string>
+    <string name="local_queue_failed">无法读取本机播放队列，请重试。</string>
+</resources>

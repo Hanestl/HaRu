@@ -1,0 +1,14 @@
+<resources>
+    <string name="invalid_badge">已失效</string>
+    <string name="invalid_title">视频已失效</string>
+    <string name="invalid_detail">%1$s 此前已确认该视频不可用。可以重试检查是否恢复，不影响已下载的文件。</string>
+    <string name="invalid_manage">检查与清理失效视频</string>
+    <string name="invalid_count">当前收藏夹共 %1$d 个视频，已确认失效 %2$d 个</string>
+    <string name="invalid_scope">仅从当前收藏夹移除已确认失效的视频，不影响其他收藏夹、稍后再看、下载文件和网站收藏。</string>
+    <string name="invalid_network">检查会联网访问整个收藏夹中的视频详情，包括筛选隐藏的项目。网络异常、需要登录或验证时不会标记失效。</string>
+    <string name="invalid_scan">检查整个收藏夹</string>
+    <string name="invalid_checked">已检查 %1$d/%2$d，%3$d 个暂时无法确认</string>
+    <string name="invalid_stopped">连续多次无法确认，已停止检查。请稍后再试。</string>
+    <string name="invalid_clean">清理失效视频（%1$d）</string>
+    <string name="invalid_done">已从当前收藏夹移除 %1$d 个视频</string>
+</resources>

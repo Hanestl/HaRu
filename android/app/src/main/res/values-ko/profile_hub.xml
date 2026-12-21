@@ -10,9 +10,9 @@
     <string name="hub_hanime_subscribers">%1$s 구독자</string>
     <string name="hub_r34_account">Rule34Video 계정</string>
     <string name="hub_hanime_account">하니메 계정</string>
-    <string name="hub_appearance">표시 설정</string>
+    <string name="hub_appearance">모양 및 레이아웃</string>
     <string name="hub_playback">재생 설정</string>
-    <string name="hub_content">콘텐츠 설정</string>
+    <string name="hub_content">콘텐츠 및 로딩</string>
     <string name="hub_privacy">개인정보 보호 및 데이터</string>
     <string name="hub_translation">번역 설정</string>
     <string name="hub_public_page">웹사이트 프로필</string>
@@ -47,6 +47,6 @@
     <string name="hub_messages_hint">웹사이트 메시지 센터 열기</string>
     <string name="hub_profile_retry">데이터를 불러오지 못했습니다. 다시 시도</string>
     <string name="hub_logout_title">%1$s에서 로그아웃할까요?</string>
-    <string name="hub_logout_hint">이 기기에서 %1$s 계정을 로그아웃합니다. 다른 사이트의 계정, 다운로드 및 로컬 라이브러리는 유지됩니다.</string>
+    <string name="hub_logout_hint">이 기기에서 %1$s 계정을 로그아웃합니다. 다른 사이트의 계정, 다운로드 및 기기 즐겨찾기 폴더는 유지됩니다.</string>
     <string name="hub_logout_action">로그아웃</string>
 </resources>

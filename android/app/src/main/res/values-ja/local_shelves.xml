@@ -1,0 +1,30 @@
+<resources>
+    <string name="local_shelf_later">後で見る</string>
+    <string name="local_shelf_browse">履歴</string>
+    <string name="local_shelf_all">すべてのサイト</string>
+    <string name="local_shelf_search">タイトル・作者・ID で検索</string>
+    <string name="local_shelf_select">動画を選択</string>
+    <string name="local_shelf_selected">%1$d 件選択中</string>
+    <string name="local_shelf_clear">リストを空にする</string>
+    <string name="local_shelf_clear_title">両サイトの「%1$s」を空にしますか？</string>
+    <string name="local_shelf_remove_title">「%2$s」から「%1$s」を削除しますか？</string>
+    <string name="local_shelf_batch_title">「%2$s」から選択した %1$d 件を削除しますか？</string>
+    <string name="local_shelf_remove_hint">この端末のリストのみが変更されます。再生位置、ダウンロード、サイトのデータは変わりません。</string>
+    <string name="local_shelf_today">今日</string>
+    <string name="local_shelf_yesterday">昨日</string>
+    <string name="local_shelf_empty_browse">履歴はまだありません</string>
+    <string name="local_shelf_empty_later">「後で見る」に追加した動画がここに表示されます。</string>
+    <string name="local_shelf_any">すべて</string>
+    <string name="local_shelf_completed">視聴済み</string>
+    <string name="local_shelf_unfinished">未完了</string>
+    <string name="local_shelf_browsed">閲覧のみ</string>
+    <string name="local_shelf_unplayed">未視聴</string>
+    <string name="local_shelf_progress">%1$d%% 再生</string>
+    <string name="local_shelf_mark">視聴済みにする</string>
+    <string name="local_shelf_unmark">未完了にする</string>
+    <string name="local_shelf_mark_private">視聴済みにするにはプライベートブラウジングをオフにし、再生位置の記録をオンにしてください。</string>
+    <string name="local_shelf_clear_finished">視聴済みを削除</string>
+    <string name="local_shelf_clear_finished_title">両サイトの視聴済み動画を「後で見る」からすべて削除しますか？</string>
+    <string name="local_shelf_history_remove_hint">この端末に保存した対象動画の再生位置と視聴済みの記録も削除します。お気に入りや「後で見る」の動画は削除されません。</string>
+    <string name="local_shelf_mark_options">視聴状況を変更</string>
+</resources>

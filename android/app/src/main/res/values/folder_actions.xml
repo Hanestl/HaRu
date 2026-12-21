@@ -1,0 +1,13 @@
+<resources>
+    <string name="folder_clear">Clear folder</string>
+    <string name="folder_clear_confirm">Clear “%1$s”?</string>
+    <string name="folder_clear_hint">Other folders, downloads, history and website favorites will not change.</string>
+    <string name="folder_site">Site</string>
+    <string name="folder_manage">Manage videos</string>
+    <string name="folder_all_results">Select all results</string>
+    <string name="folder_deselect">Deselect all</string>
+    <string name="folder_copy">Add to folders</string>
+    <string name="folder_move">Move to…</string>
+    <string name="folder_move_count">Move selected videos (%1$d) to…</string>
+    <string name="folder_remove_count">Remove selected videos (%1$d) from this folder?</string>
+</resources>

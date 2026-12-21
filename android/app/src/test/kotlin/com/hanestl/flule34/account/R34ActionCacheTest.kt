@@ -7,6 +7,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class R34ActionCacheTest {
+    @Test fun membershipExpiresAndClearingRetiresAnOlderRead() = runTest {
+        val before = cache.beginShelf(owner)
+        cache.listed(owner, before, listOf(video))
+        time = INTERACTION_FRESH_MS - 1
+        assertEquals(true, buttons().favorite)
+        time++
+        assertNull(buttons().favorite)
+        read { control(false) }
+        assertEquals(false, buttons().favorite)
+        time += INTERACTION_FRESH_MS
+        assertEquals(R34Buttons(), buttons())
+        assertTrue(runCatching { read { cache.clear(); control(true) } }.isFailure)
+        assertEquals(R34Buttons(), buttons())
+    }
+
     private var time = 0L
     private val cache = R34Favorites(capacity = 2, nowMillis = { time })
     private val video = Video(Site.R34, "42", "Example", "/video/42/example/")

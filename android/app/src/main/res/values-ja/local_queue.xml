@@ -1,0 +1,9 @@
+<resources>
+    <string name="local_queue_play_all">すべて再生</string>
+    <string name="local_queue_play_from">ここからすべて再生</string>
+    <string name="local_queue_missing">この動画は現在のリストにありません。</string>
+    <string name="local_queue_unavailable">この方向に再生できる動画はありません。</string>
+    <string name="local_queue_invalid">再生不可</string>
+    <string name="local_queue_empty">再生する動画がありません。</string>
+    <string name="local_queue_failed">端末の再生キューを読み込めませんでした。もう一度お試しください。</string>
+</resources>

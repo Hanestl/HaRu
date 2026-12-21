@@ -2,15 +2,120 @@ package com.hanestl.flule34.account
 
 import com.hanestl.flule34.ProfileSlot
 import com.hanestl.flule34.Site
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ShelfCacheTest {
     private var now = 0L
     private val cache = ShelfCache(capacity = 2) { now }
     private val key = ShelfKey(Site.R34, "session:42", Shelf.FOLLOWING)
     private fun page(id: String) = Page(items = listOf(CollectionItem(id, id, "/$id/")))
+
+    @Test fun foregroundAndOtherReadersUseOneRunningPreloadWithoutOwningIt() = runTest {
+        val release = CompletableDeferred<Page>()
+        var calls = 0
+        val warm = launch(start = CoroutineStart.UNDISPATCHED) {
+            cache.preload(key) { calls++; release.await() }
+        }
+        cache.preload(key) { error("A duplicate preload must not start") }
+        fun visit() = async(start = CoroutineStart.UNDISPATCHED) {
+            val pages = ShelfPages(cacheKey = key, cache = cache) { n -> calls++; page("$n") }
+            pages.pageRead(1, null)()
+            pages
+        }
+        val leaving = visit()
+        val first = visit()
+        val second = visit()
+        leaving.cancelAndJoin()
+        assertTrue(warm.isActive && first.isActive && second.isActive)
+        release.complete(page("warm"))
+        val visible = first.await()
+        assertEquals(page("warm"), visible.content)
+        assertSame(visible.content, second.await().content)
+        assertFalse(visible.needsRead())
+        assertEquals(1, calls)
+        visible.load(1) // explicit refresh still bypasses the warm result
+        assertEquals(page("1"), visible.content)
+        assertEquals(2, calls)
+    }
+
+    @Test fun inFlightPlaylistDirectoryFetchesOnlyRemainingPagesOnBothSites() = runTest {
+        for (site in Site.entries) {
+            val k = key.copy(site = site, shelf = Shelf.PLAYLISTS)
+            val release = CompletableDeferred<Page>()
+            launch(start = CoroutineStart.UNDISPATCHED) { cache.preload(k) { release.await() } }
+            val calls = mutableListOf<Int>()
+            val pages = ShelfPages(site, k, cache) { n ->
+                calls += n
+                if (n == 2) page("tail") else Page()
+            }
+            val read = async(start = CoroutineStart.UNDISPATCHED) { pages.load(1) }
+            release.complete(page("head"))
+            read.await()
+            assertEquals(listOf(2, 3), calls)
+            assertEquals(page("head").append(page("tail")), pages.content)
+            assertTrue(pages.end && !pages.needsRead())
+        }
+    }
+
+    @Test fun waitingForAnIdleReadIsBoundedAndLateCompletionCannotOverwriteForeground() = runTest {
+        val release = CompletableDeferred<Page>()
+        val warm = launch(start = CoroutineStart.UNDISPATCHED) { cache.preload(key) { release.await() } }
+        val pages = ShelfPages(cacheKey = key, cache = cache) { page("foreground") }
+        pages.load(1)
+        assertEquals(2_500L, testScheduler.currentTime)
+        release.complete(page("late"))
+        warm.join()
+        assertEquals(page("foreground"), cache.lookup(key)?.content)
+        assertFalse(pages.needsRead())
+    }
+
+    @Test fun cancelledOrFailedPreloadsReleaseWaitersImmediatelyForForegroundRetry() = runTest {
+        for (cancel in listOf(true, false)) {
+            val release = CompletableDeferred<Page>()
+            val warm = launch(start = CoroutineStart.UNDISPATCHED) {
+                try { cache.preload(key) { release.await() } } catch (_: java.io.IOException) { }
+            }
+            val pages = ShelfPages(cacheKey = key, cache = cache) { page("retry") }
+            val read = async(start = CoroutineStart.UNDISPATCHED) { pages.load(1) }
+            if (cancel) warm.cancelAndJoin() else release.completeExceptionally(java.io.IOException())
+            read.await()
+            assertEquals(0L, testScheduler.currentTime)
+            assertEquals(page("retry"), pages.content)
+            cache.invalidate(key.site)
+        }
+    }
+
+    @Test fun oldSessionCannotAdoptOrPublishAfterInvalidationAndOtherKeysNeverWait() = runTest {
+        val isolated = ShelfCache()
+        val release = CompletableDeferred<Page>()
+        val warm = launch(start = CoroutineStart.UNDISPATCHED) { isolated.preload(key) { release.await() } }
+        val previous = ShelfPages(cacheKey = key, cache = isolated) { error("Old session must not retry") }
+        val old = launch(start = CoroutineStart.UNDISPATCHED) { previous.load(1) }
+        for (other in listOf(key.copy(owner = "new:42"), key.copy(owner = "session:17"),
+                key.copy(site = Site.HANIME), key.copy(id = "child", path = "/child/"))) {
+            val independent = ShelfPages(cacheKey = other, cache = isolated) { page("other") }
+            independent.load(1)
+            assertEquals("other", independent.content.items.single().id)
+        }
+        isolated.invalidate(key.site)
+        // Simulate a same-ID account renewal before the old waiter gets scheduled.
+        isolated.preload(key) { page("replacement") }
+        old.join()
+        assertTrue(old.isCancelled && previous.content.empty)
+        assertEquals(0L, testScheduler.currentTime)
+        release.complete(page("late"))
+        warm.join()
+        assertEquals(page("replacement"), isolated.lookup(key)?.content)
+    }
 
     @Test fun restoredQueueRetainsEditedRangeWithoutAdoptingAnotherShelfOrCacheToken() = runTest {
         val list = key.copy(shelf = Shelf.PLAYLISTS, id = "list")

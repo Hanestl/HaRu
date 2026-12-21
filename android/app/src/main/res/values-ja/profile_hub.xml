@@ -10,9 +10,9 @@
     <string name="hub_hanime_subscribers">%1$s 人の購読者</string>
     <string name="hub_r34_account">Rule34Video アカウント</string>
     <string name="hub_hanime_account">ハニメアカウント</string>
-    <string name="hub_appearance">表示設定</string>
+    <string name="hub_appearance">外観とレイアウト</string>
     <string name="hub_playback">再生設定</string>
-    <string name="hub_content">コンテンツ設定</string>
+    <string name="hub_content">コンテンツと読み込み</string>
     <string name="hub_privacy">プライバシーとデータ</string>
     <string name="hub_translation">翻訳設定</string>
     <string name="hub_public_page">サイト上のプロフィール</string>
@@ -47,6 +47,6 @@
     <string name="hub_messages_hint">サイトのメッセージセンターを開く</string>
     <string name="hub_profile_retry">データを読み込めませんでした。再試行</string>
     <string name="hub_logout_title">%1$s からログアウトしますか？</string>
-    <string name="hub_logout_hint">この端末で %1$s からログアウトします。もう一方のアカウント、ダウンロード、ローカルライブラリには影響しません。</string>
+    <string name="hub_logout_hint">この端末で %1$s からログアウトします。もう一方のアカウント、ダウンロード、お気に入りフォルダには影響しません。</string>
     <string name="hub_logout_action">ログアウト</string>
 </resources>

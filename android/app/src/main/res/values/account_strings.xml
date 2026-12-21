@@ -36,7 +36,6 @@
     <string name="account_lists">Playlists</string>
     <string name="account_login">Login</string>
     <string name="account_logout">Sign out</string>
-    <string name="account_more">Load more</string>
     <string name="account_new">New playlist</string>
     <string name="rule_list_name">Name</string>
     <string name="rule_list_description">Description (optional)</string>

@@ -1,8 +1,12 @@
 package com.hanestl.flule34.account
 
+import com.hanestl.flule34.PageSnapshotStore
 import com.hanestl.flule34.Site
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal const val ACCOUNT_CACHE_MS = 120_000L
 internal const val SHELF_CACHE_MS = 30 * 60_000L
@@ -45,9 +49,29 @@ internal class ShelfCache(private val capacity: Int = 32, private val clock: () 
         val loadedAt: Long? = null,
     )
 
+    @Volatile internal var snapshots: PageSnapshotStore? = null
     private val entries = LinkedHashMap<ShelfKey, Entry>(capacity, .75f, true)
+    private class Pending(val token: Entry) {
+        val done = CompletableDeferred<Unit>()
+        var published: Entry? = null
+    }
+    private val pending = mutableMapOf<ShelfKey, Pending>()
 
-    @Synchronized fun lookup(key: ShelfKey): Entry? = entries[key]?.takeIf { it.number > 0 }
+    @Synchronized fun lookup(key: ShelfKey): Entry? {
+        if (key !in entries) snapshots?.shelf(key, clock())?.let { saved ->
+            begin(key)
+            entries[key] = saved
+        }
+        return entries[key]?.takeIf { it.number > 0 }
+    }
+
+    // Observe publication time only. Navigation owns the random session key; never expose
+    // account data or offer a way to fetch content across cache partitions.
+    @androidx.annotation.VisibleForTesting
+    @Synchronized internal fun firstPageStamp(site: Site, shelf: Shelf): Long? =
+        entries.entries.singleOrNull { (key, _) ->
+            key.site == site && key.shelf == shelf && key.id == null && key.path == null
+        }?.value?.loadedAt
 
     // A retained page may refresh after its old snapshot was invalidated or evicted.
     @Synchronized fun isCurrent(key: ShelfKey, token: Entry) = entries[key] === token
@@ -57,20 +81,48 @@ internal class ShelfCache(private val capacity: Int = 32, private val clock: () 
 
     // Never replace a retained range or extend its TTL from just the first page.
     suspend fun preload(key: ShelfKey, fetch: suspend () -> Page) {
-        val token = synchronized(this) {
-            if (lookup(key) != null) return
+        val request = synchronized(this) {
+            if (lookup(key) != null || key in pending) return
+            Pending(begin(key)).also { pending[key] = it }
+        }
+        try {
+            val batch = fetch()
+            val first = Page().append(batch)
+            currentCoroutineContext().ensureActive()
+            publish(key, request.token, first, 1, first.empty && !batch.filteredOut, refresh = true)
+        } finally {
+            synchronized(this) { if (pending[key] === request) pending.remove(key) }
+            // A failed or cancelled producer releases the reader to try its own foreground request.
+            request.done.complete(Unit)
+        }
+    }
+
+    // For the first visible read only. Return a fresh snapshot or atomically take the write
+    // token for a foreground fetch. A cancelled reader never cancels the preload or its peers.
+    suspend fun initialRead(key: ShelfKey): Entry {
+        val request = synchronized(this) {
+            lookup(key)?.takeIf { fresh(key, it) }?.let { return it }
+            pending[key] ?: return begin(key)
+        }
+        withTimeoutOrNull(2_500L) { request.done.await() }
+        currentCoroutineContext().ensureActive()
+        return synchronized(this) {
+            // A new login can reuse the same owner and key before this waiter resumes.
+            request.published?.takeIf { isCurrent(key, it) && fresh(key, it) }?.let { return it }
+            if (!isCurrent(key, request.token)) throw CancellationException("Shelf read superseded")
             begin(key)
         }
-        val batch = fetch()
-        val first = Page().append(batch)
-        currentCoroutineContext().ensureActive()
-        publish(key, token, first, 1, first.empty && !batch.filteredOut, refresh = true)
     }
 
     @Synchronized fun begin(key: ShelfKey): Entry {
         val entry = entries[key]?.copy(loadedAt = null) ?: Entry()
         entries[key] = entry
-        if (entries.size > capacity) entries.remove(entries.keys.first())
+        pending.remove(key)?.done?.complete(Unit)
+        if (entries.size > capacity) {
+            val oldest = entries.keys.first()
+            entries.remove(oldest)
+            pending.remove(oldest)?.done?.complete(Unit)
+        }
         return entry
     }
 
@@ -80,11 +132,15 @@ internal class ShelfCache(private val capacity: Int = 32, private val clock: () 
         if (entries[key] !== expected) return null
         val next = Entry(content, number, end, if (refresh) clock() else expected.loadedAt)
         entries[key] = next
+        pending[key]?.published = next
+        if (refresh) snapshots?.saveShelf(key, next)
         return next
     }
 
     @Synchronized fun invalidate(site: Site, shelf: Shelf? = null) {
+        snapshots?.invalidate(site, shelf)
         entries.keys.removeAll { it.site == site && (shelf == null || it.shelf == shelf) }
+        for (key in pending.keys.filterNot(entries::containsKey)) pending.remove(key)?.done?.complete(Unit)
     }
 }
 

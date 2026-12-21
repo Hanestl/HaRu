@@ -1,0 +1,6 @@
+<resources>
+    <string name="queue_panel_info">동영상 정보</string>
+    <string name="queue_panel_list">재생목록 (%1$d)</string>
+    <string name="queue_panel_previous">이전</string>
+    <string name="queue_panel_next">다음</string>
+</resources>

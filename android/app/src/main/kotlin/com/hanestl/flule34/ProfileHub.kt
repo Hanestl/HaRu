@@ -42,6 +42,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.ImageRequest
@@ -52,6 +54,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal val Site.fullName get() = if (this == Site.R34) "Rule34Video" else "Hanime"
 internal val Site.accountTitle get() = if (this == Site.R34) R.string.hub_r34_account else R.string.hub_hanime_account
@@ -86,11 +90,27 @@ private val profileCardShape = RoundedCornerShape(16.dp)
 @Composable
 private fun profileCardColors() = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
 
-internal fun siteAvatarRequest(context: android.content.Context, site: Site, url: String): ImageRequest {
+internal fun siteAvatarRequest(
+    context: android.content.Context, site: Site, url: String, cacheOnDisk: Boolean = true,
+    photoVersion: Long = 0L, profileOwner: String? = null,
+): ImageRequest {
     val address = url.trim()
     val image = address.toHttpUrlOrNull()
     val host = site.base.removePrefix("https://")
-    val request = ImageRequest.Builder(context).data(address).crossfade(120)
+    val request = ImageRequest.Builder(context).data(address).crossfade(if (profileOwner == null) 120 else 0)
+    if (profileOwner != null) {
+        if (cacheOnDisk && publicProfileAvatar(site, address)) {
+            val key = profileImageKey(site, profileOwner, address, photoVersion)
+            request.memoryCacheKey(key).diskCacheKey(key)
+        } else {
+            request.memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
+                .diskCachePolicy(coil3.request.CachePolicy.DISABLED)
+        }
+    } else if (!cacheOnDisk) request.diskCachePolicy(coil3.request.CachePolicy.DISABLED)
+    else if (photoVersion != 0L) {
+        val key = "profile:${site.name}:$photoVersion:$address"
+        request.memoryCacheKey(key).diskCacheKey(key)
+    }
     if (image != null && image.isHttps && (image.host == host || image.host.endsWith(".$host") ||
         (site == Site.HANIME && image.host == "vdownload.hembed.com"))) {
         request.httpHeaders(NetworkHeaders.Builder().set("Referer", site.base + "/").build())
@@ -98,8 +118,18 @@ internal fun siteAvatarRequest(context: android.content.Context, site: Site, url
     return request.build()
 }
 
+internal fun profileImageKey(site: Site, owner: String, url: String, version: Long): String {
+    val identity = "${site.name}:$owner:$version:$url"
+    return "profile:" + java.security.MessageDigest.getInstance("SHA-256")
+        .digest(identity.toByteArray()).toHexString()
+}
+
 @Composable
-internal fun SiteAvatar(site: Site, url: String?, diameter: Int, fallback: ImageVector) {
+internal fun SiteAvatar(
+    site: Site, url: String?, diameter: Int, fallback: ImageVector,
+    cacheOnDisk: Boolean = true, photoVersion: Long = 0L, onImageError: (() -> Unit)? = null,
+    profileOwner: String? = null,
+) {
     @Composable fun placeholder() {
         Box(Modifier.fillMaxSize().testTag("site-avatar-fallback"), contentAlignment = Alignment.Center) {
             Icon(fallback, null,
@@ -107,30 +137,59 @@ internal fun SiteAvatar(site: Site, url: String?, diameter: Int, fallback: Image
         }
     }
     Surface(Modifier.size(diameter.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
-        if (url.isNullOrBlank()) placeholder()
+        if (site == Site.HANIME && profileOwner != null && cacheOnDisk &&
+            (url.isNullOrBlank() || hanimeMediaAvatar(url))) {
+            val cache = app().profileSnapshots.avatars
+            val saved = cache.current(profileOwner)
+            var shown by remember(profileOwner, url, photoVersion, cache.revision) {
+                mutableStateOf<android.graphics.Bitmap?>(null)
+            }
+            LaunchedEffect(profileOwner, url, photoVersion) {
+                if (!url.isNullOrBlank()) shown = cache.refresh(profileOwner, url, photoVersion)
+            }
+            val image = saved ?: shown
+            if (image == null) placeholder()
+            else Image(image.asImageBitmap(), contentDescription = null,
+                modifier = Modifier.fillMaxSize().testTag("profile-avatar-image"), contentScale = ContentScale.Crop)
+        } else if (url.isNullOrBlank()) placeholder()
         else {
             val context = LocalContext.current
-            val request = remember(context, site, url) { siteAvatarRequest(context, site, url) }
+            val request = remember(context, site, url, cacheOnDisk, photoVersion, profileOwner) {
+                siteAvatarRequest(context, site, url, cacheOnDisk, photoVersion, profileOwner)
+            }
             SubcomposeAsyncImage(model = request, contentDescription = null, modifier = Modifier.fillMaxSize(),
+                onError = { onImageError?.invoke() },
                 contentScale = ContentScale.Crop, loading = { placeholder() }, error = { placeholder() })
         }
     }
 }
 
-@Composable
-private fun HubTile(label: Int, icon: ImageVector, onClick: () -> Unit) {
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-        shape = profileCardShape, colors = profileCardColors()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Icon(icon, null)
-            Text(stringResource(label), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            Icon(Icons.Default.ChevronRight, null)
-        }
+internal class ProfileSlot(
+    val id: String?, cached: ProfileSummary? = null,
+    val cacheAvatar: Boolean = true,
+    refreshAvatar: Boolean = false,
+    private val publish: (Profile, Long) -> Unit = { _, _ -> },
+    private val wall: () -> Long = System::currentTimeMillis,
+    private val validOwner: () -> Boolean = { true },
+    private val clock: () -> Long = ::accountClockMs,
+) {
+    // A cold-start summary is sufficient for the hub, but never for detailed statistics.
+    private var summaryAt: Long? = cached?.checked?.takeUnless { refreshAvatar }
+    var photoVersion by mutableLongStateOf(cached?.photoVersion ?: 0L)
+        private set
+    fun freshSummary() = summaryAt?.let { wall() - it in 0L until PROFILE_SUMMARY_MS } == true
+    fun photoChanged() {
+        photoVersion = maxOf(wall(), photoVersion + 1L)
+        member?.let { publish(it, photoVersion) }
+        invalidate()
     }
-}
 
-internal class ProfileSlot(val id: String?, private val clock: () -> Long = ::accountClockMs) {
+    fun renamed(name: String) {
+        val owner = id ?: return
+        invalidate()
+        update((member ?: Profile(owner, owner)).copy(name = name.trim()))
+    }
+
     private var nextRead = 0L
     private var latestDetails = 0L
     private var latestCount = 0L
@@ -142,23 +201,76 @@ internal class ProfileSlot(val id: String?, private val clock: () -> Long = ::ac
 
     fun invalidate() {
         // Preserve visible data but reject responses started before the explicit refresh.
+        generation++
+        val waiting = pending
+        pending = null
+        waiting?.complete(Unit)
         latestDetails = beginRead()
         latestCount = latestDetails
+        summaryAt = null
         detailsAt = null
         countAt = null
     }
 
+    internal val readRevision get() = nextRead
     fun beginRead(): Long = ++nextRead
 
-    suspend fun preload(current: () -> Boolean, load: suspend () -> Profile?) {
-        if (id == null || freshDetails() || !current()) return
-        val read = beginRead()
-        val fresh = load()
-        currentCoroutineContext().ensureActive()
-        if (read == nextRead && current() && fresh?.id == id) update(fresh, read)
+    // A warm nickname is independent of the two-minute detail and public count snapshots.
+    fun ready(site: Site) = freshSummary() && freshDetails() && (site != Site.HANIME || freshCount())
+    fun refreshIn(site: Site): Long {
+        fun remaining(at: Long?): Long = at?.let { clock() - it }
+            ?.takeIf { it in 0L until ACCOUNT_CACHE_MS }?.let { ACCOUNT_CACHE_MS - it } ?: 0L
+        val details = remaining(detailsAt)
+        return if (site == Site.HANIME) minOf(details, remaining(countAt)) else details
     }
 
-    var member by mutableStateOf<Profile?>(null)
+    // The UI and the idle worker access this slot on Main. Never share a pending read
+    // across edits, account generations or window cancellation. Waiters retry on failure.
+    private var pending: CompletableDeferred<Unit>? = null
+    private var generation = 0L
+    val warmKey = Any()
+
+    suspend fun preload(current: () -> Boolean, subscribers: (suspend (String) -> Long?)? = null,
+                        load: suspend () -> Profile?) {
+        if (pending != null) return
+        readProfile(false, current, subscribers, load)
+    }
+
+    suspend fun readProfile(
+        summaryOnly: Boolean, current: () -> Boolean = { true },
+        subscribers: (suspend (String) -> Long?)? = null, load: suspend () -> Profile?,
+    ) {
+        val owner = id ?: return
+        val expected = generation
+        fun needsMember() = !freshSummary() || (!summaryOnly && !freshDetails())
+        fun needed() = needsMember() || subscribers != null && !freshCount()
+        if (!validOwner() || !current() || !needed()) return
+        pending?.let { withTimeoutOrNull(3_000L) { it.await() } }
+        currentCoroutineContext().ensureActive()
+        if (generation != expected || !validOwner() || !current() || !needed()) return
+        val completion = CompletableDeferred<Unit>()
+        pending = completion
+        val read = beginRead()
+        fun valid() = read == nextRead && validOwner() && current() && pending === completion
+        try {
+            if (needsMember()) {
+                val fresh = load()
+                currentCoroutineContext().ensureActive()
+                if (!valid() || fresh?.id != owner) return
+                update(fresh, read)
+            }
+            if (subscribers != null && !freshCount() && valid()) {
+                val count = subscribers(owner)
+                currentCoroutineContext().ensureActive()
+                if (count != null && valid()) updateSubscriberCount(owner, count, read)
+            }
+        } finally {
+            if (pending === completion) pending = null
+            completion.complete(Unit)
+        }
+    }
+
+    var member by mutableStateOf(if (id != null && cached != null) Profile(id, cached.name, cached.avatar) else null)
         private set
 
     private fun Profile.isPlaceholder() = this == Profile(id, id, subscriberCount = subscriberCount)
@@ -175,13 +287,21 @@ internal class ProfileSlot(val id: String?, private val clock: () -> Long = ::ac
         }
         latestDetails = read
         detailsAt = clock()
+        val known = member
+        val merged = if ((fresh.name == id || fresh.name.isBlank()) && known != null)
+            fresh.copy(name = known.name, avatar = fresh.avatar.ifBlank { known.avatar }) else fresh
+        // A partial response may carry counters but must not make a stale nickname fresh.
+        if (fresh.name.isNotBlank() && fresh.name != id) {
+            summaryAt = wall()
+            publish(merged, photoVersion)
+        }
         // The public subscriber count can arrive separately from the member details.
         if (fresh.subscriberCount != null && read >= latestCount) {
             latestCount = read
             countAt = clock()
-            member = fresh
+            member = merged
         } else {
-            member = fresh.copy(subscriberCount = member?.subscriberCount)
+            member = merged.copy(subscriberCount = known?.subscriberCount)
         }
     }
 
@@ -195,11 +315,27 @@ internal class ProfileSlot(val id: String?, private val clock: () -> Long = ::ac
 }
 
 @Composable
-internal fun rememberProfileSlots(values: Map<String, *>): Map<Site, ProfileSlot> {
+internal fun rememberProfileSlots(
+    values: Map<String, *>, snapshots: ProfileSnapshots = app().profileSnapshots,
+): Map<Site, ProfileSlot> {
     val slots = mutableMapOf<Site, ProfileSlot>()
+    val privateMode = values[PRIVATE_MODE] == true
     for (site in Site.entries) {
         val id = (values["account_${site.name}_id"] as? String)?.takeIf { it.isNotBlank() }
-        slots[site] = remember(site, id) { ProfileSlot(id) }
+        val generation = snapshots.revision(site)
+        val avatarRevision = if (site == Site.HANIME) snapshots.avatars.revision else 0
+        slots[site] = remember(site, id, generation, privateMode, snapshots, avatarRevision) {
+            val cached = if (privateMode || id == null) null else snapshots.summary(site, id)
+            // The cached name may outlive the corresponding thumbnail. A private image URL
+            // is never in the summary, so request a fresh profile only when the pixels are missing.
+            val missing = site == Site.HANIME && id != null && !privateMode &&
+                cached?.avatar.isNullOrBlank() && !snapshots.avatars.fresh(id)
+            ProfileSlot(id, cached, cacheAvatar = !privateMode, refreshAvatar = missing, publish = { profile, version ->
+                if (!privateMode) snapshots.publish(site, generation, profile, version)
+            }, validOwner = {
+                snapshots.revision(site) == generation
+            })
+        }
     }
     return slots
 }
@@ -215,67 +351,80 @@ internal fun ProfileHub(
     val currentSlots by rememberUpdatedState(slots)
     fun acceptsTap() = loginSite == null && isCurrent()
     fun openTile(route: String) { if (acceptsTap()) navigate(route) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp, 24.dp, 16.dp, 28.dp)) {
-        for (site in Site.entries) {
-            val slot = slots.getValue(site)
-            val id = slot.id
-            key(site, id) {
-                if (id != null) {
-                    val api = accountApi(site)
-                    LaunchedEffect(api, slot) {
-                        if (slot.freshDetails()) return@LaunchedEffect
-                        val read = slot.beginRead()
-                        try { slot.update(loadProfile(api), read) }
-                        catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { /* Keep the known identity when offline. */ }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        PreferenceGroup(R.string.prefs_accounts) {
+            for (site in Site.entries) {
+                if (site != Site.entries.first()) PreferenceDivider()
+                val slot = slots.getValue(site)
+                val id = slot.id
+                key(site, id) {
+                    if (id != null) {
+                        val api = accountApi(site)
+                        LaunchedEffect(api, slot) {
+                            try { slot.readProfile(summaryOnly = true) { loadProfile(api) } }
+                            catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { /* Keep the known identity when offline. */ }
+                        }
                     }
-                }
-                AccountSummary(site, id, slot.member) {
-                    // Both card clicks can arrive before the sheet intercepts input.
-                    if (acceptsTap() && currentSlots[site] === slot) {
-                        if (id == null) loginSite = site else navigate("account/${site.name}")
+                    AccountSummary(site, id, slot.member, slot.photoVersion, slot.cacheAvatar) {
+                        // Both card clicks can arrive before the sheet intercepts input.
+                        if (acceptsTap() && currentSlots[site] === slot) {
+                            if (id == null) loginSite = site else navigate("account/${site.name}")
+                        }
                     }
-                }
-                if (loginSite == site && id == null) {
-                    fun close() { if (loginSite == site) loginSite = null }
-                    DisposableEffect(site) { onDispose { close() } }
-                    LoginDialog(site, ::close, ::close)
+                    if (loginSite == site && id == null) {
+                        fun close() { if (loginSite == site) loginSite = null }
+                        DisposableEffect(site) { onDispose { close() } }
+                        LoginDialog(site, ::close, ::close)
+                    }
                 }
             }
-            Spacer(Modifier.height(if (site == Site.R34) 12.dp else 28.dp))
         }
-        HubTile(R.string.libscope_downloads, Icons.Outlined.Downloading) { openTile("downloads") }
-        for (group in SettingsGroup.entries) {
-            if (group == SettingsGroup.Privacy) {
-                HubTile(R.string.hub_translation, Icons.Outlined.Translate) { openTile("translations") }
+        PreferenceGroup(R.string.prefs_app) {
+            for (group in listOf(SettingsGroup.Display, SettingsGroup.Playback, SettingsGroup.Content)) {
+                PreferenceAction(stringResource(group.title), group.icon) { openTile(group.route) }
+                PreferenceDivider()
             }
-            HubTile(group.title, group.icon) { openTile(group.route) }
+            PreferenceAction(stringResource(R.string.downloads_settings), Icons.Outlined.Downloading) { openTile("download-settings") }
+            PreferenceDivider()
+            PreferenceAction(stringResource(R.string.hub_translation), Icons.Outlined.Translate) { openTile("translations") }
+        }
+        PreferenceGroup(R.string.prefs_other) {
+            PreferenceAction(stringResource(SettingsGroup.Privacy.title), SettingsGroup.Privacy.icon) {
+                openTile(SettingsGroup.Privacy.route)
+            }
+            PreferenceDivider()
+            PreferenceAction(stringResource(SettingsGroup.About.title), SettingsGroup.About.icon, BuildConfig.VERSION_NAME) {
+                openTile(SettingsGroup.About.route)
+            }
         }
     }
 }
 
 @Composable
-internal fun AccountSummary(site: Site, id: String?, profile: Profile?, onClick: () -> Unit) {
+internal fun AccountSummary(site: Site, id: String?, profile: Profile?, photoVersion: Long = 0L,
+                            cacheAvatar: Boolean = true, onClick: () -> Unit) {
     val name = site.fullName
     val current = profile?.takeIf { id != null && it.id == id }
-    Card(onClick = onClick, shape = profileCardShape, colors = profileCardColors(),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("profile-${site.name}")
-        .semantics { contentDescription = name }) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 24.dp),
+    Surface(onClick = onClick, color = Color.Transparent,
+        modifier = Modifier.fillMaxWidth().testTag("profile-${site.name}")
+            .semantics { contentDescription = name }) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            SiteAvatar(site, current?.avatar, 72, if (id == null) Icons.Outlined.PersonOutline else Icons.Default.Person)
-            Spacer(Modifier.width(16.dp))
+            SiteAvatar(site, current?.avatar, 48, if (id == null) Icons.Outlined.PersonOutline else Icons.Default.Person,
+                cacheOnDisk = cacheAvatar, photoVersion = photoVersion, profileOwner = id)
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 val title = if (id == null) stringResource(R.string.hub_signed_out)
                     else current?.name?.takeUnless { it.isBlank() || it == id } ?: stringResource(site.accountTitle)
-                Text(title, style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.height(4.dp))
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(2.dp))
                 val subtitle = if (id != null) stringResource(R.string.hub_user_id, id)
                     else stringResource(if (site == Site.R34) R.string.hub_r34_sync else R.string.hub_hanime_sync)
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.width(8.dp))
-            BrandMark(site, size = 26)
+            BrandMark(site, size = 24)
         }
     }
 }
@@ -298,41 +447,41 @@ private fun SignedOutProfile(site: Site) {
 }
 
 @Composable
-internal fun ProfileDetails(site: Site, slot: ProfileSlot, back: () -> Unit) {
+internal fun ProfileDetails(
+    site: Site, slot: ProfileSlot,
+    readMember: suspend (AccountApi) -> Profile? = { it.profile() },
+    back: () -> Unit,
+) {
     var leaving by remember(site) { mutableStateOf(false) }
     val id = slot.id
     if (id == null) {
         if (leaving) LaunchedEffect(Unit) { back() } else SignedOutProfile(site)
         return
     }
-    key(site, id) {
+    key(site, slot) {
         val api = accountApi(site)
         val publicApi = app().api
         val tasks = rememberTasks()
+        val writes = rememberTasks()
         var page by remember { mutableStateOf<String?>(null) }
         var logout by remember { mutableStateOf(false) }
+        var pendingLogout by remember { mutableStateOf<AccountSession.Token?>(null) }
         var pulling by remember { mutableStateOf(false) }
         var reading by remember { mutableStateOf(true) }
         var background by remember { mutableStateOf(slot.hasCachedDetails()) }
         fun load() {
-            if (slot.freshDetails() && (site != Site.HANIME || slot.freshCount())) return
+            if (slot.ready(site)) return
             tasks.launchRead {
                 try {
                     reading = true
-                    val read = slot.beginRead()
-                    if (!slot.freshDetails()) {
-                        val fresh = api.profile()?.takeIf { it.id == id }
-                        slot.update(requireNotNull(fresh), read)
-                    }
-                    if (site == Site.HANIME && !slot.freshCount()) {
-                        try {
-                            val count = publicApi.hanimeSubscribers(id)
-                            if (count != null) slot.updateSubscriberCount(id, count, read)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: java.io.IOException) {
-                            // Public statistics are optional; keep the confirmed account details.
+                    val subscribers: (suspend (String) -> Long?)? = if (site == Site.HANIME) {
+                        { owner ->
+                            try { publicApi.hanimeSubscribers(owner) }
+                            catch (e: java.io.IOException) { null } // Optional public count.
                         }
+                    } else null
+                    slot.readProfile(summaryOnly = false, subscribers = subscribers) {
+                        requireNotNull(readMember(api)?.takeIf { it.id == id })
                     }
                 } finally { pulling = false }
             }
@@ -361,7 +510,8 @@ internal fun ProfileDetails(site: Site, slot: ProfileSlot, back: () -> Unit) {
                 scope.launch {
                     val message = try {
                         api.updateAvatar(id, uri)
-                        refresh()
+                        slot.photoChanged()
+                        load()
                         avatarUpdated
                     } catch (e: CancellationException) {
                         throw e
@@ -388,9 +538,10 @@ internal fun ProfileDetails(site: Site, slot: ProfileSlot, back: () -> Unit) {
             }
         }
         Box(Modifier.fillMaxSize()) {
-            ProfileDetailBody(site, id, slot.member, pulling, tasks.busy || uploading,
+            ProfileDetailBody(site, id, slot.member, pulling, writes.busy || uploading,
+                photoVersion = slot.photoVersion, cacheAvatar = slot.cacheAvatar,
                 onRefresh = {
-                    if (!tasks.busy && !uploading) {
+                    if (!tasks.busy && !writes.busy && !uploading) {
                         background = false
                         pulling = true
                         refresh()
@@ -399,6 +550,7 @@ internal fun ProfileDetails(site: Site, slot: ProfileSlot, back: () -> Unit) {
                 open = { page = it }, onLogout = { logout = true }, onEdit = { editing = true },
                 onAvatar = chooseAvatar, onPassword = { changingPassword = true }) {
                 if (uploading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else if (!reading) writes.Status(site, refresh)
                 else if (!pulling) ProfileLoadStatus(site, tasks, reading, background, refresh)
             }
             SnackbarHost(notices, Modifier.align(Alignment.BottomCenter))
@@ -410,7 +562,10 @@ internal fun ProfileDetails(site: Site, slot: ProfileSlot, back: () -> Unit) {
                 scope.launch { notices.showSnackbar(passwordUpdated) }
             })
         if (editing && site == Site.HANIME) HanimeProfileEditor(
-            load = { api.loadProfileEdit(id) }, save = { api.saveProfileEdit(id, it) },
+            load = { api.loadProfileEdit(id) }, save = { edit ->
+                api.saveProfileEdit(id, edit)
+                slot.renamed(edit.name)
+            },
             dismiss = { editing = false }, saved = {
                 editing = false
                 refresh()
@@ -420,13 +575,20 @@ internal fun ProfileDetails(site: Site, slot: ProfileSlot, back: () -> Unit) {
             val close = { page = null; background = false; refresh() }
             OfficialPage(site, path, false, close, close)
         }
-        if (logout) ProfileLogoutDialog(site, { logout = false }) {
+        fun signOut(localOnly: Boolean = false) {
+            val pending = pendingLogout
+            pendingLogout = null
             logout = false
-            tasks.launchTask {
+            slot.invalidate()
+            writes.launchTask {
                 reading = false
                 leaving = true
                 try {
-                    api.logout()
+                    val choice = api.logout(id, pending, localOnly)
+                    if (choice != null) {
+                        leaving = false
+                        pendingLogout = choice
+                    }
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (error: Exception) {
@@ -435,6 +597,9 @@ internal fun ProfileDetails(site: Site, slot: ProfileSlot, back: () -> Unit) {
                 }
             }
         }
+        if (logout) ProfileLogoutDialog(site, { logout = false }) { signOut() }
+        if (pendingLogout != null) HanimeLogoutChoice(
+            dismiss = { pendingLogout = null }, retry = { signOut() }, localOnly = { signOut(localOnly = true) })
     }
 }
 
@@ -581,6 +746,20 @@ internal fun ProfileLoadStatus(
 }
 
 @Composable
+internal fun HanimeLogoutChoice(dismiss: () -> Unit, retry: () -> Unit, localOnly: () -> Unit) {
+    AlertDialog(onDismissRequest = dismiss,
+        title = { Text(stringResource(R.string.hanime_logout_unconfirmed)) },
+        text = { Text(stringResource(R.string.hanime_logout_explanation)) },
+        dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(android.R.string.cancel)) } },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = localOnly) { Text(stringResource(R.string.hanime_logout_device)) }
+                Button(onClick = retry) { Text(stringResource(R.string.account_retry)) }
+            }
+        })
+}
+
+@Composable
 internal fun ProfileLogoutDialog(site: Site, dismiss: () -> Unit, confirm: () -> Unit) {
     AlertDialog(onDismissRequest = dismiss,
         title = { Text(stringResource(R.string.hub_logout_title, site.fullName)) },
@@ -596,6 +775,7 @@ internal fun ProfileDetailBody(
     onRefresh: () -> Unit, open: (String) -> Unit, onLogout: () -> Unit,
     onEdit: () -> Unit = { open("/user/$id/edit") }, onAvatar: () -> Unit = { open("/user/$id/edit") },
     onPassword: () -> Unit = { open("/user/$id/edit") },
+    photoVersion: Long = 0L, cacheAvatar: Boolean = true,
     status: @Composable () -> Unit,
 ) {
     val member = profile?.takeIf { it.id == id }
@@ -603,7 +783,8 @@ internal fun ProfileDetailBody(
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             Card(Modifier.fillMaxWidth().padding(bottom = 8.dp), shape = profileCardShape, colors = profileCardColors()) {
                 Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    SiteAvatar(site, member?.avatar, 76, Icons.Default.Person)
+                    SiteAvatar(site, member?.avatar, 76, Icons.Default.Person,
+                        cacheOnDisk = cacheAvatar, photoVersion = photoVersion, profileOwner = id)
                     Spacer(Modifier.height(14.dp))
                     val name = member?.name?.takeUnless { it.isBlank() || it == id }
                     Text(name ?: stringResource(site.accountTitle),
@@ -622,46 +803,34 @@ internal fun ProfileDetailBody(
                 }
             }
             @Composable fun link(title: Int, hint: Int, icon: ImageVector, path: String?) {
-                Card(onClick = { if (path == null) onEdit() else open(path) }, enabled = path != null || !busy,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    shape = profileCardShape, colors = profileCardColors()) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Icon(icon, null)
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(title), style = MaterialTheme.typography.bodyLarge)
-                            Text(stringResource(hint), style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Icon(if (path == null) Icons.Default.ChevronRight else Icons.AutoMirrored.Outlined.OpenInNew, null)
-                    }
+                PreferenceAction(stringResource(title), icon, stringResource(hint), enabled = path != null || !busy,
+                    trailing = if (path == null) Icons.Default.ChevronRight else Icons.AutoMirrored.Outlined.OpenInNew) {
+                    if (path == null) onEdit() else open(path)
                 }
             }
-            if (site == Site.HANIME) {
-                link(R.string.hub_edit_account, R.string.hub_hanime_edit, Icons.Outlined.ManageAccounts, null)
-                @Composable fun action(title: Int, icon: ImageVector, click: () -> Unit) {
-                    Card(onClick = click, enabled = !busy, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        shape = profileCardShape, colors = profileCardColors()) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Icon(icon, null)
-                            Text(stringResource(title), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                            Icon(Icons.Default.ChevronRight, null)
-                        }
-                    }
+            PreferenceGroup {
+                if (site == Site.HANIME) {
+                    link(R.string.hub_edit_account, R.string.hub_hanime_edit, Icons.Outlined.ManageAccounts, null)
+                    PreferenceDivider()
+                    PreferenceAction(stringResource(R.string.hub_avatar_change), Icons.Outlined.Image, enabled = !busy, click = onAvatar)
+                    PreferenceDivider()
+                    PreferenceAction(stringResource(R.string.hub_password), Icons.Outlined.Password, enabled = !busy, click = onPassword)
+                    PreferenceDivider()
+                    link(R.string.hub_public_page, R.string.hub_hanime_public, Icons.Outlined.PersonOutline, "/user/$id")
+                } else {
+                    link(R.string.hub_public_page, R.string.hub_r34_public, Icons.Outlined.PersonOutline, "/members/$id/")
+                    PreferenceDivider()
+                    link(R.string.hub_edit, R.string.hub_edit_hint, Icons.Outlined.Edit, "/edit-profile/")
+                    PreferenceDivider()
+                    link(R.string.hub_email, R.string.hub_email_hint, Icons.Outlined.AlternateEmail, "/change-email/")
+                    PreferenceDivider()
+                    link(R.string.hub_password, R.string.hub_password_hint, Icons.Outlined.Password, "/change-password/")
+                    PreferenceDivider()
+                    link(R.string.hub_uploads, R.string.hub_uploads_hint, Icons.Outlined.VideoLibrary, "/my/videos/")
+                    PreferenceDivider()
+                    link(R.string.hub_messages, R.string.hub_messages_hint, Icons.Outlined.MailOutline, "/my/messages/")
                 }
-                action(R.string.hub_avatar_change, Icons.Outlined.Image, onAvatar)
-                action(R.string.hub_password, Icons.Outlined.Password, onPassword)
-                link(R.string.hub_public_page, R.string.hub_hanime_public, Icons.Outlined.PersonOutline, "/user/$id")
-            } else {
-                link(R.string.hub_public_page, R.string.hub_r34_public, Icons.Outlined.PersonOutline, "/members/$id/")
-                link(R.string.hub_edit, R.string.hub_edit_hint, Icons.Outlined.Edit, "/edit-profile/")
-                link(R.string.hub_email, R.string.hub_email_hint, Icons.Outlined.AlternateEmail, "/change-email/")
-                link(R.string.hub_password, R.string.hub_password_hint, Icons.Outlined.Password, "/change-password/")
-                link(R.string.hub_uploads, R.string.hub_uploads_hint, Icons.Outlined.VideoLibrary, "/my/videos/")
-                link(R.string.hub_messages, R.string.hub_messages_hint, Icons.Outlined.MailOutline, "/my/messages/")
             }
-            Spacer(Modifier.height(16.dp))
             FilledTonalButton(onLogout, Modifier.fillMaxWidth(), enabled = !busy) {
                 Icon(Icons.AutoMirrored.Outlined.Logout, null)
                 Spacer(Modifier.width(8.dp))

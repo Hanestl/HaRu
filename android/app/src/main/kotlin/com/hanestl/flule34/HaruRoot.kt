@@ -24,7 +24,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.*
 import com.hanestl.flule34.account.AccountScreen
 import com.hanestl.flule34.account.LibraryScopes
-import com.hanestl.flule34.downloads.DownloadsScreen
+import com.hanestl.flule34.account.LoginRecoveryObserver
 import com.hanestl.flule34.downloads.DownloadSettings
 import com.hanestl.flule34.feed.FeedScreen
 import com.hanestl.flule34.feed.LocalHomeFeeds
@@ -179,8 +179,8 @@ internal fun rememberLibrarySession(site: Site, values: Map<String, *>): String 
 }
 
 @Composable
-internal fun HaruSystemBars(dark: Boolean) {
-    val window = LocalActivity.current?.window ?: return
+internal fun HaruSystemBars(dark: Boolean, target: android.view.Window? = null) {
+    val window = target ?: LocalActivity.current?.window ?: return
     DisposableEffect(window, dark) {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         val previousStatus = controller.isAppearanceLightStatusBars
@@ -228,6 +228,7 @@ internal fun HaruRoot(
         if (dark) dynamicDarkColorScheme(app) else dynamicLightColorScheme(app)
     } else haruFixedColorScheme(dark)
     MaterialTheme(colorScheme = scheme) {
+        LoginRecoveryObserver()
         val nav = rememberNavController()
         val profiles = rememberProfileSlots(values)
         val ruleSession = rememberLibrarySession(Site.R34, values)
@@ -243,14 +244,17 @@ internal fun HaruRoot(
         val entry by nav.currentBackStackEntryAsState()
         val current = entry?.destination?.route
         (LocalActivity.current as? MainActivity)?.let { activity ->
-            IdlePreload(current in tabs && values["idlePreload"] != false, activity.idleWindow, feeds, profiles, sessions)
+            StartupVerification(activity.idleWindow, values[PRIVATE_MODE] != true, feeds.getValue(Site.HANIME))
+            val preload = current != null && current != videoDetailRoute &&
+                values["idlePreload"] != false && values[PRIVATE_MODE] != true
+            IdlePreload(preload, activity.idleWindow, feeds, profiles, sessions)
         }
         // Reordering tabs should only change the start destination on the next launch.
         val first = rememberSaveable { initialTab(values["navigationOrder"] as? String) }
         val openVideo: (Video) -> Unit = { nav.openVideoDetail(it) }
         val openDownloadSettings: () -> Unit = { nav.navigate("download-settings") { launchSingleTop = true } }
         val hiddenEntries = remember { mutableStateMapOf<String, Boolean>() }
-        Scaffold(bottomBar = {
+        MediaScaffold(bottomBar = {
             if (current in tabs && hiddenEntries[entry?.id] != true) {
                 HaruBottomBar(current, ordered(tabs, values["navigationOrder"] as? String)) { tab ->
                     nav.navigate(tab) {
@@ -296,6 +300,13 @@ internal fun HaruRoot(
                         }
                     }
                 }
+                for (child in PrivacyPage.entries) {
+                    composable(child.route) { page ->
+                        Section(child.title, { nav.closeSettingsPage(page) }) {
+                            PrivacySubpage(child, settings.values(UiSettings.section(SettingsGroup.Privacy)))
+                        }
+                    }
+                }
                 for (site in Site.entries) {
                     composable("account/${site.name}") { page ->
                         Section(site.accountTitle, { nav.closeSettingsPage(page) }) {
@@ -304,9 +315,6 @@ internal fun HaruRoot(
                             }
                         }
                     }
-                }
-                composable("downloads") { page ->
-                    DownloadsScreen(openVideo, openDownloadSettings, onBack = { nav.closeSettingsPage(page) })
                 }
                 composable("download-settings") { page ->
                     Section(R.string.downloads_settings, { nav.closeSettingsPage(page) }) {

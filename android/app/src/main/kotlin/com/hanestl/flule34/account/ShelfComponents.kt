@@ -10,10 +10,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -150,7 +147,7 @@ internal fun ShelfMessage(label: Int, showIcon: Boolean, filtered: Boolean = fal
             if (onContinue != null) {
                 Spacer(Modifier.height(16.dp))
                 Button(onClick = onContinue) {
-                    Text(stringResource(if (retry) R.string.account_retry else R.string.libscope_continue_search))
+                    Text(stringResource(if (retry) R.string.account_retry else R.string.empty_clear_filters))
                 }
             }
         }
@@ -165,12 +162,14 @@ internal fun ShelfVideoGrid(
     onPlaylistRemoved: (Video, String) -> Unit = { _, _ -> },
     onNearEnd: () -> Unit = {}, footer: @Composable () -> Unit,
 ) {
-    val count = columns.coerceIn(1, 2)
-    val grid = rememberLazyGridState()
+    val grid = rememberLazyStaggeredGridState()
+    val prefetch = app().prefs.getBoolean("prefetch", true)
     val threshold = with(LocalDensity.current) { (if (queuePlayback) 700.dp else 800.dp).roundToPx() }
     val requestNext by rememberUpdatedState(onNearEnd)
-    LaunchedEffect(grid, threshold) {
-        // Observe movement only: appending a short page must not start another request.
+    val foreground = pagingForeground()
+    LaunchedEffect(grid, threshold, prefetch, foreground) {
+        if (!prefetch || !foreground) return@LaunchedEffect
+        // Early prefetch only follows forward motion. The footer also works without a gesture.
         var previous = grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset
         snapshotFlow { grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset }.collect { position ->
             val forward = position.first > previous.first ||
@@ -188,17 +187,11 @@ internal fun ShelfVideoGrid(
         Shelf.PLAYLISTS -> if (queuePlayback) R.string.libscope_rule_playlist_remove else R.string.libscope_han_playlist_remove
         else -> R.string.account_remove
     }
-    TopLazyGrid(GridCells.Fixed(count), Modifier.fillMaxSize(), state = grid,
-        contentPadding = PaddingValues(start = 8.dp, top = 6.dp, end = 8.dp, bottom = 20.dp)) {
-        items(videos, key = { it.id }) { video ->
-            Box(Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
-                FeedTile(video, hidden, preview, open = { open(video) }, showPreview = { showPreview(video) },
-                    compact = count == 2, onVideo = onVideo, removeLabel = removeLabel,
-                    onPlaylistRemoved = { id -> onPlaylistRemoved(video, id) },
-                    removeFromLibrary = remove?.let { action -> { action(video) } })
-            }
-        }
-        item(span = { GridItemSpan(maxLineSpan) }) { Column(Modifier.fillMaxWidth()) { footer() } }
+    VideoMasonry(videos, columns, state = grid, footer = footer) { video, compact ->
+        FeedTile(video, hidden, preview, open = { open(video) }, showPreview = { showPreview(video) },
+            compact = compact, onVideo = onVideo, removeLabel = removeLabel,
+            onPlaylistRemoved = { id -> onPlaylistRemoved(video, id) },
+            removeFromLibrary = remove?.let { action -> { action(video) } })
     }
 }
 

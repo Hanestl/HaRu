@@ -22,7 +22,7 @@ internal suspend fun logoutSite(site: Site, request: suspend (String) -> String,
     clear()
 }
 
-// Called only after the site has confirmed logout. Never clear the other site’s WebView session.
+// Called after confirmed sign-out or a separate, explicit device-only confirmation.
 internal fun clearSiteCookies(origin: HttpUrl) {
     require(origin.isHttps && origin.encodedPath == "/")
     val manager = CookieManager.getInstance()

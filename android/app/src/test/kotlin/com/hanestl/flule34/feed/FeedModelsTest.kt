@@ -568,8 +568,8 @@ class FeedModelsTest {
         }
     }
 
-    @Test fun otherPagesSitesAndCollectionsSkipTranslationLookup() = runBlocking {
-        for ((listing, index) in listOf(search to 2, search.copy(site = Site.HANIME) to 1,
+    @Test fun otherPagesAndCollectionsSkipTranslationLookup() = runBlocking {
+        for ((listing, index) in listOf(search to 2,
             search.copy(path = "/tags/1/") to 1, search.copy(query = "") to 1,
             search.copy(channel = Channel("sort", "latest", "Latest")) to 1)) {
             val result = listing.loadFeedPage(index, { error("Unexpected lookup") }) { site, text, page, params ->

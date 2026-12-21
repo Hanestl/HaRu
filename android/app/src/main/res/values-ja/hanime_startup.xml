@@ -1,0 +1,3 @@
+<resources>
+    <string name="hanime_verification_region">Hanime は日本の IP アドレスからのアクセスを制限する場合があり、認証に失敗することがあります。</string>
+</resources>

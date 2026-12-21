@@ -1,0 +1,3 @@
+<resources>
+    <string name="hanime_verification_region">Hanime may restrict access from Japanese IP addresses. Verification may fail.</string>
+</resources>

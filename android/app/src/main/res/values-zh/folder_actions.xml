@@ -1,0 +1,13 @@
+<resources>
+    <string name="folder_clear">清空收藏夹</string>
+    <string name="folder_clear_confirm">清空“%1$s”？</string>
+    <string name="folder_clear_hint">不影响其他收藏夹、下载、历史和网站收藏。</string>
+    <string name="folder_site">站点</string>
+    <string name="folder_manage">批量管理</string>
+    <string name="folder_all_results">全选结果</string>
+    <string name="folder_deselect">取消全选</string>
+    <string name="folder_copy">加入收藏夹</string>
+    <string name="folder_move">移动到…</string>
+    <string name="folder_move_count">将 %1$d 个视频移动到…</string>
+    <string name="folder_remove_count">从当前收藏夹移除 %1$d 个视频？</string>
+</resources>

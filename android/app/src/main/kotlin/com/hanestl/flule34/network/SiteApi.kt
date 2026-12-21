@@ -1,6 +1,7 @@
 package com.hanestl.flule34.network
 
 import com.hanestl.flule34.Detail
+import com.hanestl.flule34.AvailabilityIndex
 import com.hanestl.flule34.Site
 import com.hanestl.flule34.Video
 import com.hanestl.flule34.account.AccountParser
@@ -8,6 +9,10 @@ import com.hanestl.flule34.account.CollectionItem
 import com.hanestl.flule34.account.Profile
 import com.hanestl.flule34.account.Shelf
 import com.hanestl.flule34.account.pagePath
+import com.hanestl.flule34.storage.storageId
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -18,7 +23,9 @@ import org.jsoup.Jsoup
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class SiteApi(val client: OkHttpClient) {
+class SiteApi internal constructor(val client: OkHttpClient, private val availability: AvailabilityIndex) {
+    constructor(client: OkHttpClient) : this(client, AvailabilityIndex())
+
     fun parseVideos(site: Site, html: String, url: String = site.base): List<Video> {
         val root = Jsoup.parse(html, url)
         return when (site) {
@@ -108,6 +115,16 @@ class SiteApi(val client: OkHttpClient) {
         }
     }
 
+    private fun CacheEntry.isFresh() = System.nanoTime() - saved in 0L until TimeUnit.MINUTES.toNanos(5)
+
+    internal fun isFreshDetail(item: Detail): Boolean {
+        val url = runCatching { detailUrl(item.video) }.getOrNull() ?: return false
+        return synchronized(details) {
+            val entry = details[url] ?: return@synchronized false
+            entry.data === item && entry.isFresh() && item.video.storageId !in availability.invalid.value
+        }
+    }
+
     // A warm screen can paint immediately. load() still refreshes expired entries under its lock.
     internal fun cachedDetail(video: Video): Detail? {
         val url = runCatching { detailUrl(video) }.getOrNull() ?: return null
@@ -124,29 +141,76 @@ class SiteApi(val client: OkHttpClient) {
         }
     }
 
-    suspend fun detail(video: Video): Detail = load(video, refresh = false)
-    suspend fun refreshDetail(video: Video): Detail = load(video, refresh = true)
+    suspend fun detail(video: Video): Detail = checkNotNull(load(video, refresh = false))
+    suspend fun refreshDetail(video: Video): Detail = checkNotNull(load(video, refresh = true))
 
-    private suspend fun load(video: Video, refresh: Boolean): Detail = withContext(Dispatchers.IO) {
+    private val probes by lazy { client.publicChecks() }
+
+    internal suspend fun checkAvailability(video: Video): Boolean = try {
+        inspectPublic(video, explicit = true)
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        currentCoroutineContext().ensureActive()
+        false
+    }
+
+    // Return only public metadata. Anonymous streams must never reach the playback cache.
+    internal suspend fun inspectPublic(video: Video, explicit: Boolean): Video? =
+        load(video, refresh = true, probe = true, explicit = explicit)?.video
+
+    // Only a confirmed missing probe returns null. Unknown or restricted pages throw.
+    private suspend fun load(video: Video, refresh: Boolean, probe: Boolean = false,
+        explicit: Boolean = false): Detail? = withContext(Dispatchers.IO) {
         val url = detailUrl(video)
-        locks[url.hashCode() and (locks.size - 1)].withLock {
+        if (probe && !video.matchesDetail(url)) throw IOException("Unconfirmed detail address")
+        val key = video.storageId
+        locks[key.hashCode() and (locks.size - 1)].withLock {
             val version = synchronized(details) {
                 val entry = details[url]
-                if (!refresh && entry != null && System.nanoTime() - entry.saved < TimeUnit.MINUTES.toNanos(5)) {
+                if (!refresh && entry != null && key !in availability.invalid.value &&
+                    entry.isFresh()) {
                     return@withContext entry.data
                 }
                 generations[video.site.ordinal]
             }
-            val body = client.getPage(url)
-            val result = parseDetail(video, Jsoup.parse(body, url.toString()))
-            if (result.streams.isEmpty()) throw IOException("No video source")
+            if (probe && !explicit && availability.privateBrowsing()) throw IOException("Private browsing")
+            val page = (if (probe) probes else client).fetchPage(url, probe = probe)
+            val doc = Jsoup.parse(page.body, url.toString())
+            val trusted = video.trustedDetail(url, page, doc)
+            val result = when {
+                page.isSuccessful -> parseDetail(video, doc).also {
+                    if (it.streams.isEmpty()) {
+                        if (probe && doc.selectFirst("form:has(input[type=password])") != null) throw HttpFailure(401)
+                        throw IOException("No video source")
+                    }
+                }
+                trusted && video.confirmedMissing(page, doc) -> null
+                else -> throw HttpFailure(page.code, retryAfterMs(page.headers["Retry-After"]))
+            }
+            currentCoroutineContext().ensureActive()
             synchronized(details) {
-                // Do not repopulate a cleared cache with an earlier account’s response.
-                if (generations[video.site.ordinal] == version) {
-                    details[url] = CacheEntry(result)
-                    if (details.size > 100) details.remove(details.keys.first())
+                // A result from a previous account cannot change either the cache or the badge.
+                val current = generations[video.site.ordinal] == version
+                if (probe && (!current || !trusted || !explicit && availability.privateBrowsing())) {
+                    throw IOException("Unconfirmed video")
+                }
+                // A signed-in viewer may be allowed to watch a private video hidden behind a public 404.
+                if (probe && page.code == 404 && availability.hasAccount(video.site)) {
+                    throw IOException("Unconfirmed public visibility")
+                }
+                if (current) {
+                    if (result == null) {
+                        details.entries.removeAll { it.value.data.video.storageId == key }
+                    } else if (!probe) {
+                        details[url] = CacheEntry(result)
+                        if (details.size > 100) details.remove(details.keys.first())
+                    }
+                    if (trusted) availability.report(key, gone = result == null, explicit = explicit)
                 }
             }
+            if (result == null && !probe) throw HttpFailure(page.code)
             result
         }
     }

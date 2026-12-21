@@ -22,7 +22,6 @@
         <item quantity="one">%1$d vote</item>
         <item quantity="other">%1$d votes</item>
     </plurals>
-    <string name="vdetail_local">Local library</string>
     <string name="uploader_verified">Verified</string>
     <string name="uploader_subscribed">Subscribed</string>
     <string name="uploader_empty">This uploader has no public videos yet.</string>

@@ -5,6 +5,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HanimeInteractionCacheTest {
+    @Test fun buttonsAndCommentsExpireIndependentlyAndLateReadsCannotUndoClear() = runTest {
+        var now = 0L
+        val snapshots = HanimeInteractionCache(clock = { now })
+        val token = snapshots.session { owner }
+        snapshots.loadComments(token, video) { listOf(row) }
+        now += 5_000
+        snapshots.loadButtons(token, video) { Actions(liked = true) }
+        now = INTERACTION_FRESH_MS
+        assertNull(snapshots.comments(owner, video))
+        assertEquals(true, snapshots.buttons(owner, video)?.liked)
+        now += 5_000
+        assertNull(snapshots.buttons(owner, video))
+        val late = runCatching { snapshots.loadComments(token, video) { snapshots.clear(); listOf(row) } }
+        assertTrue(late.isFailure)
+        assertNull(snapshots.comments(owner, video))
+    }
+
     private val cache = HanimeInteractionCache(capacity = 2)
     private val owner = "first"
     private val session = cache.session { owner }

@@ -5,7 +5,6 @@ import android.content.Context
 import android.os.Build
 import android.text.format.Formatter
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -37,8 +36,10 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import coil3.compose.AsyncImage
 import com.hanestl.flule34.*
 import com.hanestl.flule34.R
-import com.hanestl.flule34.player.VideoPlayer
+import com.hanestl.flule34.player.LocalVideoDialog
 import com.hanestl.flule34.player.chooseStream
+import com.hanestl.flule34.storage.Retry
+import com.hanestl.flule34.storage.ShelfEmpty
 import kotlinx.coroutines.*
 
 internal fun Context.downloadToast(id: Int, vararg args: Any) = Toast.makeText(this, getString(id, *args), Toast.LENGTH_SHORT).show()
@@ -169,15 +170,8 @@ fun DownloadsScreen(onVideo: (Video) -> Unit, onSettings: () -> Unit, onBack: ((
         return
     }
     if (local != null) {
-        BackHandler { select(null) }
-        Column(Modifier.fillMaxSize()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { select(null) }) { Icon(Icons.Default.Close, stringResource(android.R.string.cancel)) }
-                Text(local.video.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            val detail = remember(local) { Detail(local.video, listOf(Stream(local.path, local.quality))) }
-            VideoPlayer(detail)
-        }
+        val detail = remember(local) { Detail(local.video, listOf(Stream(local.path, local.quality))) }
+        LocalVideoDialog(detail) { select(null) }
         return
     }
     val rows = records.orEmpty()
@@ -191,7 +185,8 @@ fun DownloadsScreen(onVideo: (Video) -> Unit, onSettings: () -> Unit, onBack: ((
                 Text(stringResource(R.string.downloads_title), Modifier.weight(1f).padding(start = 8.dp),
                     style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            IconButton(onClick = { deletion = DownloadRemoval(rows, bulk = true) }, enabled = rows.isNotEmpty() && !operations.busy) {
+            if (!failed && rows.isNotEmpty()) IconButton(onClick = { deletion = DownloadRemoval(rows, bulk = true) },
+                enabled = !operations.busy) {
                 Icon(Icons.Outlined.DeleteSweep, stringResource(R.string.downloads_clear))
             }
             IconButton(onClick = onSettings) {
@@ -201,9 +196,9 @@ fun DownloadsScreen(onVideo: (Video) -> Unit, onSettings: () -> Unit, onBack: ((
         if (failed || rows.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 when {
-                    failed -> TextButton(onClick = { refresh++ }) { Text(stringResource(R.string.downloads_retry)) }
+                    failed -> Retry { failed = false; records = null; refresh++ }
                     records == null -> CircularProgressIndicator()
-                    else -> Text(stringResource(R.string.downloads_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else -> ShelfEmpty(Icons.Default.Download, R.string.downloads_empty, R.string.empty_downloads_hint)
                 }
             }
         } else TopLazyColumn(state = listState,

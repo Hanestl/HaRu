@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -30,8 +31,11 @@ import com.hanestl.flule34.R
 import com.hanestl.flule34.Site
 import com.hanestl.flule34.Stream
 import com.hanestl.flule34.Video
+import com.hanestl.flule34.account.LocalQueue
 import com.hanestl.flule34.account.Page
 import com.hanestl.flule34.account.PlaylistDialog
+import com.hanestl.flule34.account.QueueSession
+import com.hanestl.flule34.account.QueueMode
 import com.hanestl.flule34.account.Shelf
 import com.hanestl.flule34.account.ShelfKey
 import com.hanestl.flule34.account.ShelfPages
@@ -109,6 +113,116 @@ class QueuePlaybackTest {
         ui.onNodeWithTag("fullscreen-gestures").assertExists()
     }
 
+    @Test fun stopAtEndDoesNotAppendButManualNextUsesOneRequest() = withQueue { service, videos, loads ->
+        ui.onNodeWithTag("queue-mode").performClick()
+        ui.onNodeWithTag("queue-mode-STOP").performClick()
+        val app = ui.activity.application as HaruApp
+        ui.runOnIdle {
+            assertEquals("STOP", app.prefs.getString("queueMode", null))
+            service.player.seekTo(service.player.duration - 350L)
+        }
+        ui.waitUntil(10_000) {
+            ui.runOnUiThread { service.player.playbackState == Player.STATE_ENDED && !service.player.isPlaying }
+        }
+        ui.runOnIdle { assertEquals(listOf(videos[0]), loads) }
+        ui.onNodeWithText("1/1").assertIsDisplayed()
+        ui.onNodeWithTag("queue-next").performClick()
+        service.awaitPlaying(videos[1])
+        ui.runOnIdle { assertEquals(videos.take(2), loads) }
+    }
+
+    @Test fun randomNextUsesTheReservationAndPreviousRetracesActualPlayback() = withPlayback { service, videos, open ->
+        val session = QueueSession(videos.first(), LocalQueue(videos))
+        ui.setContent {
+            MaterialTheme {
+                if (open.value) PlaylistDialog(videos, session.current, true, { error("Unexpected next page") },
+                    { error("Unexpected close") }, "Random", loadDetail = { item(it) }, session = session)
+            }
+        }
+        ui.waitForIdle()
+        service.awaitPlaying(videos.first())
+        ui.onNodeWithTag("queue-mode").performClick()
+        ui.onNodeWithTag("queue-mode-RANDOM").performClick()
+        val expected = ui.runOnIdle {
+            requireNotNull(session.traversal.preload(videos, 0, QueueMode.RANDOM, true, emptySet()))
+        }
+        ui.runOnIdle { service.player.seekTo(service.player.duration - 400L) }
+        service.awaitPlaying(expected)
+        ui.onNodeWithTag("queue-previous").performClick()
+        service.awaitPlaying(videos.first())
+        ui.onNodeWithTag("queue-next").performClick()
+        service.awaitPlaying(expected)
+        ui.onNodeWithTag("queue-next").performClick()
+        service.awaitPlaying(videos.single { it != expected && it != videos.first() })
+    }
+
+    @Test fun footerLoadsOnlyWhenVisibleAndSharesThePendingPageWithNext() = withPlayback { service, videos, open ->
+        var calls = 0
+        val gate = CompletableDeferred<Unit>()
+        val pages = ShelfPages { n ->
+            if (n == 1) Page(videos = videos.take(1)) else {
+                if (n > 2) return@ShelfPages Page()
+                calls++
+                if (calls == 1) throw IOException("Offline")
+                gate.await()
+                Page(videos = videos.drop(1))
+            }
+        }
+        runBlocking { withContext(Dispatchers.Main) { pages.load(1) } }
+        ui.setContent {
+            MaterialTheme {
+                if (open.value) PlaylistDialog(pages.content.videos, videos.first(), pages.end,
+                    { pages.load(pages.number + 1) }, { error("Unexpected close") }, "Paged",
+                    loadDetail = { item(it) }, queuePages = pages)
+            }
+        }
+        ui.waitForIdle()
+        service.awaitPlaying(videos.first())
+        ui.runOnIdle { assertEquals(0, calls) }
+        ui.onNodeWithTag("queue-list-tab").performClick()
+        ui.onNodeWithTag("queue-append-retry").assertIsDisplayed().performClick()
+        ui.runOnIdle { assertEquals(2, calls) }
+        ui.onNodeWithTag("queue-next").performClick()
+        ui.runOnIdle { assertEquals(2, calls); gate.complete(Unit) }
+        ui.waitForIdle()
+        service.awaitPlaying(videos[1])
+        ui.runOnIdle { assertEquals(2, calls) }
+    }
+
+    @Test fun mixedLocalQueueKeepsEqualIdsDistinctAndShuffleKeepsPlayingItem() = withPlayback { service, videos, open ->
+        val first = videos.first()
+        val second = videos[1].copy(site = Site.HANIME, id = first.id)
+        val queue = LocalQueue(listOf(first, second, videos.last()))
+        val session = QueueSession(first, queue)
+        ui.setContent {
+            MaterialTheme {
+                if (open.value) PlaylistDialog(queue.videos, session.current, true, { error("Unexpected page") },
+                    { error("Unexpected close") }, "Local", loadDetail = { item(it) }, session = session)
+            }
+        }
+        ui.waitForIdle()
+        service.awaitPlaying(first)
+        ui.onNodeWithTag("queue-list-tab").performClick()
+        ui.onNodeWithText(second.title).performScrollTo().performClick()
+        service.awaitPlaying(second)
+        ui.onNodeWithTag("queue-entry-1").assertExists()
+        ui.onNodeWithText("2/3").assertExists()
+        val media = ui.runOnIdle { service.player.currentMediaItem }
+        val menu = ui.onNodeWithTag("queue-mode")
+        menu.performClick()
+        ui.onNodeWithTag("queue-mode-RANDOM").performClick()
+        ui.onNodeWithText("2/3").assertExists()
+        menu.performClick()
+        ui.onNodeWithTag("queue-mode-ALL").performClick()
+        ui.onNodeWithText("2/3").assertExists()
+        ui.runOnIdle {
+            assertSame(media, service.player.currentMediaItem)
+            assertEquals(second, session.current)
+        }
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.queue_next)).assertIsDisplayed().performClick()
+        service.awaitPlaying(videos.last())
+    }
+
     @Test fun recreateAfterPlaylistEditKeepsSecondPageAndNextCursor() = withPlayback { service, videos, open ->
         val key = ShelfKey(Site.R34, UUID.randomUUID().toString(), Shelf.PLAYLISTS, id = "list")
         val reads = mutableListOf<Int>()
@@ -144,7 +258,7 @@ class QueuePlaybackTest {
         ui.onNodeWithText("Start edited queue").performClick()
         ui.waitForIdle()
         service.awaitPlaying(videos.first())
-        ui.onNodeWithContentDescription(ui.activity.getString(R.string.queue_next)).performScrollTo().performClick()
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.queue_next)).assertIsDisplayed().performClick()
         service.awaitPlaying(videos[1])
         val before = ui.runOnIdle {
             // A membership edit invalidates every playlist, including the currently visible shelf.
@@ -170,7 +284,7 @@ class QueuePlaybackTest {
     }
 
     @Test fun recreateRestoresCurrentEpisodeAndContinuesQueue() = withQueue { service, videos, loads ->
-        ui.onNodeWithContentDescription(ui.activity.getString(R.string.queue_next)).performScrollTo().performClick()
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.queue_next)).assertIsDisplayed().performClick()
         service.awaitPlaying(videos[1])
         val media = ui.runOnIdle {
             service.player.seekTo(17_500)
@@ -253,7 +367,7 @@ class QueuePlaybackTest {
     @Test fun pauseDuringPendingQueueSwitchWinsOverAutoplay() {
         val release = CompletableDeferred<Unit>()
         withQueue(nextDetail = release) { service, videos, loads ->
-            ui.onNodeWithContentDescription(ui.activity.getString(R.string.queue_next)).performScrollTo().performClick()
+            ui.onNodeWithContentDescription(ui.activity.getString(R.string.queue_next)).assertIsDisplayed().performClick()
             ui.waitUntil(10_000) { ui.runOnUiThread { videos[1] in loads } }
             ui.runOnUiThread {
                 check(service.player.playWhenReady)
@@ -347,7 +461,7 @@ class QueuePlaybackTest {
             service.player.pause()
             service.player.seekTo(1_000)
         }
-        ui.onNodeWithContentDescription(ui.activity.getString(R.string.queue_next)).performScrollTo().performClick()
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.queue_next)).assertIsDisplayed().performClick()
         service.awaitPlaying(videos[1])
         assertStandalonePosition(service, videos.first())
     }
@@ -359,7 +473,7 @@ class QueuePlaybackTest {
                 service.player.setPlaybackSpeed(1f)
                 service.player.seekTo(1_000)
             }
-            ui.onNodeWithContentDescription(ui.activity.getString(R.string.queue_next)).performScrollTo().performClick()
+            ui.onNodeWithContentDescription(ui.activity.getString(R.string.queue_next)).assertIsDisplayed().performClick()
             // Keep the outgoing item playing beyond the resume threshold before B is ready.
             runBlocking {
                 withContext(Dispatchers.Main) {
@@ -536,12 +650,12 @@ class QueuePlaybackTest {
             }
             override fun onServiceDisconnected(name: ComponentName) {}
         }
-        val keys = listOf("background", "autoplay", "rememberPlaybackProgress", "fullscreenOrientation")
+        val keys = listOf("background", "autoplay", "rememberPlaybackProgress", "fullscreenOrientation", "queueMode")
         val saved = app.prefs.all.filterKeys { it in keys }
         var connected = false
         try {
             files.forEach(::silentWav)
-            app.prefs.edit().putBoolean("background", true).putBoolean("autoplay", false)
+            app.prefs.edit().remove("queueMode").putBoolean("background", true).putBoolean("autoplay", false)
                 .putBoolean("rememberPlaybackProgress", history).putString("fullscreenOrientation", "device").apply()
             if (history) runBlocking { app.store.record(videos.first(), 23_000, 60_000) }
             val intent = Intent(app, PlaybackService::class.java).setAction(PlaybackService.LOCAL_ACTION)

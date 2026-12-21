@@ -15,7 +15,11 @@ import kotlinx.coroutines.*
 // Only the two top-level destinations share their actual timelines with idle loading.
 internal val LocalHomeFeeds = staticCompositionLocalOf<Map<Site, FeedState>> { emptyMap() }
 
-internal class Timeline {
+internal class Timeline(
+    private val listing: Listing? = null,
+    private val disk: PageSnapshotStore? = PageSnapshots.store,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
     val grid = LazyStaggeredGridState()
     var videos by mutableStateOf<List<Video>>(emptyList())
     var next by mutableIntStateOf(1)
@@ -32,12 +36,35 @@ internal class Timeline {
 
     val canPrefetchFirstPage get() = next == 1 && !busy && !pending && !refresh
 
+    val reverseSearch = ReverseSearchPages()
     private val seenRawIds = hashSetOf<String>()
+    private val slot = listing?.let { disk?.homeKey(it) }
+    private val created = disk?.generation ?: 0L
+    private var loadedAt: Long? = null
+
+    init {
+        disk?.lookup(slot, LISTING_LIFETIME)?.let { saved ->
+            acceptIdlePage(saved.content.videos)
+            loadedAt = saved.saved
+        }
+    }
+
+    // Do not disturb a scrolled page. Revalidate at the top on the next visit.
+    fun expiredAtTop() = loadedAt?.let { clock() - it !in 0L until LISTING_LIFETIME } == true &&
+        !grid.canScrollBackward && !pending && !busy
+
+    fun saveIdle() {
+        if (next == 2 && videos.isNotEmpty()) disk?.save(slot, PageHead(content =
+            com.hanestl.flule34.account.Page(videos = videos), end = !more), created)
+    }
 
     private fun acceptPage(number: Int, page: FeedPage) {
         val first = number == 1
         val merged = mergePage(videos, page.videos, first)
-        if (first) seenRawIds.clear()
+        if (first) {
+            seenRawIds.clear()
+            loadedAt = clock()
+        }
         // A page can advance through the source even if every new row was filtered out.
         more = page.rawIds?.let { seenRawIds.addAll(it) }
             ?: (page.videos.isNotEmpty() && (first || merged.size > videos.size))
@@ -82,7 +109,9 @@ internal class Timeline {
     suspend fun load(page: Int, fetch: suspend (Int) -> List<Video>) =
         loadPage(page) { FeedPage(fetch(it)) }
 
-    suspend fun loadPage(page: Int, fetch: suspend (Int) -> FeedPage) {
+    suspend fun loadPage(page: Int, fetch: suspend (Int) -> FeedPage) = loadPage(page, true, fetch)
+
+    suspend fun loadPage(page: Int, fill: Boolean, fetch: suspend (Int) -> FeedPage) {
         if (busy) return
         busy = true
         pending = false
@@ -102,10 +131,11 @@ internal class Timeline {
                             throw failure // Do not advance the cursor or replace a prior successful range.
                         }
                         acceptPage(requested, result)
+                        if (requested == 1) saveIdle()
                         if (requested == 1 && refresh && grid.canScrollBackward) grid.scrollToItem(0)
                         requested = next
                         attempts++
-                    } while (!queuedRefresh && more && attempts < 3 && videos.size < 8)
+                    } while (fill && !queuedRefresh && more && attempts < 3 && videos.size < 8)
                 } catch (error: Exception) {
                     currentCoroutineContext().ensureActive()
                     if (!queuedRefresh) {
@@ -184,7 +214,9 @@ internal class HomeNavigation : ViewModel() {
     }
 }
 
-internal class FeedState(private val home: HomeChannels = HomeChannels()) : ViewModel() {
+internal class FeedState(
+    private val home: HomeChannels = HomeChannels(), private val disk: PageSnapshotStore? = PageSnapshots.store,
+) : ViewModel() {
     var index: Int
         get() = home.index
         set(value) { home.index = value }
@@ -239,25 +271,41 @@ internal class FeedState(private val home: HomeChannels = HomeChannels()) : View
         private set
     var ranking by mutableStateOf<RankingRoute?>(null)
     var artistText by mutableStateOf("")
-    val directoryCache = DirectoryCache()
-    val artistCache = DirectoryCache()
+    val directoryCache = DirectoryCache(disk)
+    val artistCache = DirectoryCache(disk)
     val hanDirectoryScroll = androidx.compose.foundation.lazy.LazyListState()
     var collection by mutableStateOf<DiscoveryItem?>(null)
     var collectionFilters by mutableStateOf(Filters())
     var verificationRevision by mutableIntStateOf(0)
     var initialized = false
     var seeds by mutableStateOf<Map<String, List<Video>>>(emptyMap())
+    private var generation = disk?.generation
     private val cache = LinkedHashMap<Listing, Timeline>(16, .75f, true)
+    private fun checkClear() {
+        if (generation == disk?.generation) return
+        generation = disk?.generation
+        cache.clear()
+        seeds = emptyMap()
+    }
     fun timeline(listing: Listing): Timeline {
+        checkClear()
         if (listing.channel?.following == true) cache.keys.removeAll { !it.isCurrent }
-        val entry = cache.getOrPut(listing.cacheKey()) { Timeline() }
+        val entry = cache.getOrPut(listing.cacheKey()) { Timeline(listing, disk) }
         if (cache.size > 16) cache.remove(cache.keys.first())
         return entry
     }
-    fun canPrefetch(listing: Listing) = listing.isCurrent && cache[listing.cacheKey()]?.canPrefetchFirstPage != false
+    fun canPrefetch(listing: Listing): Boolean {
+        checkClear()
+        if (!listing.isCurrent) return false
+        cache[listing.cacheKey()]?.let { return it.canPrefetchFirstPage }
+        return disk == null || disk.lookup(disk.homeKey(listing), LISTING_LIFETIME) == null
+    }
     fun canPreload(listing: Listing) = canPrefetch(listing) && (cache[listing.cacheKey()]?.failed ?: 0) == 0
     fun acceptPreload(listing: Listing, page: FeedPage) {
-        if (canPreload(listing)) timeline(listing).acceptIdlePage(page)
+        if (canPreload(listing)) timeline(listing).apply {
+            acceptIdlePage(page)
+            if (page.directFailure == null) saveIdle()
+        }
     }
     fun homeListing(site: Site, channel: Channel, page: Int) =
         Listing(site, channel, "", if (channel.following) Filters() else filtersFor(page), "")

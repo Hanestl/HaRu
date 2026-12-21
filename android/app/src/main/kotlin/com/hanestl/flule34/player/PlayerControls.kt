@@ -55,7 +55,7 @@ private fun speedLabel(speed: Float) = "${speed}x"
 @Composable
 internal fun BoxScope.PlayerControls(
     service: PlaybackService, fullscreen: Boolean,
-    title: String = "", onBack: (() -> Unit)? = null, toggleFullscreen: () -> Unit,
+    title: String = "", onBack: (() -> Unit)? = null, starting: Boolean = false, toggleFullscreen: () -> Unit,
 ) {
     val player: Player = service.player
     val context = LocalContext.current
@@ -76,7 +76,10 @@ internal fun BoxScope.PlayerControls(
     var speed by remember(player) { mutableFloatStateOf(player.playbackParameters.speed) }
     var position by remember(player) { mutableLongStateOf(player.currentPosition) }
     var duration by remember(player) { mutableLongStateOf(player.duration.coerceAtLeast(0)) }
-    var buffered by remember(player) { mutableStateOf(emptyList<LongRange>()) }
+    // Recreated controls can attach to an already prepared player. Use its real range immediately.
+    var buffered by remember(player) {
+        mutableStateOf(mergeBufferedRanges(emptyList(), player.currentPosition, player.bufferedPosition))
+    }
     val awake = (playing || (state == Player.STATE_BUFFERING && intent)) && prefs.getBoolean("keepScreenAwake", true)
     val busy = service.recovering || (state == Player.STATE_BUFFERING && intent)
     val failed = service.error
@@ -161,7 +164,7 @@ internal fun BoxScope.PlayerControls(
         }
     }
     val audio = remember(context) { context.getSystemService(AudioManager::class.java) }
-    val overlay = if (fullscreen) Modifier.fillMaxSize().displayCutoutPadding() else Modifier.fillMaxSize()
+    val overlay = if (fullscreen) Modifier.fillMaxSize().safeDrawingPadding() else Modifier.fillMaxSize()
     Box(Modifier.fillMaxSize().testTag(if (fullscreen) "fullscreen-gestures" else "inline-gestures")
         .background(if (failed) Color.Black.copy(alpha = .54f) else Color.Transparent)
         .pointerInput(player, locked, failed) {
@@ -255,8 +258,8 @@ internal fun BoxScope.PlayerControls(
                 modifier = Modifier.background(Color.Black.copy(alpha = .64f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 16.dp, vertical = 10.dp))
         }
-        if (busy && !failed) {
-            CircularProgressIndicator(Modifier.size(34.dp), color = Color.White, strokeWidth = 3.dp,
+        if (delayedPlayerIndicator(busy && !failed && !starting)) {
+            CircularProgressIndicator(Modifier.size(34.dp).testTag("player-buffering"), color = Color.White, strokeWidth = 3.dp,
                 trackColor = Color.Black.copy(alpha = .26f))
         }
         if (fullscreen && visible && !failed) {

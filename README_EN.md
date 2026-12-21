@@ -28,19 +28,43 @@ Download `HaRu-X.Y.Z.apk` from **Assets** on the [latest release page](https://g
 
 ## Your library
 
-Use **Local** to group videos from both sites in a single collection. To edit a playlist on a website, choose that site instead.
+> The new local features and sign-in options below are unreleased. See the [changelog](CHANGELOG.md) for released versions.
+
+**Local** works without an account. Both sites share one library on this device. Switching accounts or signing out leaves it intact.
 
 | View | What you can do |
 | --- | --- |
-| Local | Organize collections, check playback progress and manage downloads. These stay on your device when you switch accounts. |
+| Local | Swipe between history, favorites, videos saved for later and downloads. |
 | R34V | Browse favorites and create or edit public and private playlists. |
 | Hanime | Find your Watch Later list, creator subscriptions and playlists. |
 
-Each site has its own sign-in session. Signing out of one leaves the other signed in. You can reorder the library views and bottom navigation in Settings.
+**Save a favorite on this device.** On the video details page or in the **⋮** menu at the top right of a video card, choose the favorite action under **Local**. Search, create or rename folders, select one or more, then tap **Done**. For a new favorite, HaRu preselects the default folder, which cannot be deleted. Local changes never sync to a site. Use the R34V or Hanime section for site actions.
+
+**Why is a video already a favorite?** Existing and built-in collections are now folders. The favorite icon stays on while the video belongs to any folder. Saving a video for later does not make it a favorite. You can filter that list to unfinished videos or clear finished ones.
+
+**Queue playback.** Select **Play all** in a local folder or Watch later, or start from a video’s menu. Choose a mode next to Previous and Next. Repeat list is the default. No repeat stops at the end of this video. Repeat one replays it. Shuffle leaves the list in place and Previous follows playback history.
+
+**Playback cache.** Change the limit or turn caching off in Playback settings. Clearing video cache under Privacy and data keeps your downloads.
+
+**Unavailable videos.** If a visible thumbnail fails in a local folder, HaRu may recheck the public page and refresh the cover. An image error alone never marks a video unavailable. The unavailable item menu lets you copy its title, manage membership or recheck it. Use the folder menu to check the entire folder and confirm removal.
+
+**Search by translation.** Use the original name or a title, tag or category already translated into your current target language. Select a suggestion to narrow the search to a specific tag. No online translation service is needed.
+
+Smart preloading can fetch account details for signed-in sites while the app is in the foreground and the network is idle. Names and statistics refresh separately.
 
 ## Privacy
 
-HaRu includes no advertising or analytics SDKs. Search history is separate for each site and account. You can disable recording or clear past searches in privacy settings. Automatic translation is off by default. Online translation sends the selected text to your chosen provider. See the [privacy policy](PRIVACY.md).
+HaRu remembers the account after successful sign-in through its form. Passwords are encrypted and stored only if you choose **Remember password**. Signing out disables automatic sign-in but retains saved accounts and passwords. On shared devices, remove saved accounts in sign-in settings. Web sign-in never saves a password in HaRu.
+
+When you continue to the official Hanime sign-in page, HaRu can fill the email and password you just entered into the empty sign-in form. Review, verify and submit it yourself. Google sign-in never receives these fields from HaRu.
+
+If HaRu cannot confirm that Hanime signed you out, you can retry or sign out on this device only. The latter clears the local Hanime session. The server session may remain active.
+
+On a cold start, HaRu checks whether Hanime requires verification and opens the official page if needed. Complete the check yourself. Verification may fail on Japanese IP addresses. Private browsing skips this startup check.
+
+Local browsing history and search history while signed out are off by default. Private browsing pauses local recording of visits, searches and playback progress. It does not erase existing data or stop sites from recording activity.
+
+HaRu includes no advertising or analytics SDKs. Automatic translation is off by default. Online translation sends the selected text to your chosen provider. See the [privacy policy](PRIVACY.md).
 
 <details>
 <summary>Build from source</summary>

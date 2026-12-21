@@ -1,6 +1,7 @@
 <resources>
     <string name="signin_web_title">Hanime Official Website Login</string>
-    <string name="signin_web_hint">Supports Google one-tap sign-in or official email/password login. Automatically returns after login.</string>
+    <string name="signin_web_hint">Only the Hanime form can be filled once. Review and submit it yourself. Google sign-in stays separate.</string>
+    <string name="signin_web_fill_note">Web sign-in can fill both fields on Hanime only, never on Google. You submit the form.</string>
     <string name="signin_form_r34_title">Login Rule34Video</string>
     <string name="signin_form_hanime_title">Login Hanime</string>
     <string name="signin_form_email">Registered email address</string>

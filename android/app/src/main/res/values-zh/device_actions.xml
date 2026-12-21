@@ -1,0 +1,13 @@
+<resources>
+    <string name="device_favorite">收藏</string>
+    <string name="device_favorited">已收藏</string>
+    <string name="device_later">稍后再看</string>
+    <string name="device_later_added">已加入</string>
+    <string name="device_later_remove">移出稍后再看</string>
+    <string name="device_add_folders">添加到收藏夹</string>
+    <string name="device_site_login">登录后可使用网站互动功能</string>
+    <string name="device_selection">已选 %1$d 个</string>
+    <string name="device_no_folders">没有匹配的收藏夹</string>
+    <string name="device_folder_edit">重命名 %1$s</string>
+    <string name="device_later_retry">重试读取稍后再看</string>
+</resources>

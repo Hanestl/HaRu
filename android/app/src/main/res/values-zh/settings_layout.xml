@@ -1,0 +1,26 @@
+<resources>
+    <string name="prefs_accounts">网站账号</string>
+    <string name="prefs_app">应用设置</string>
+    <string name="prefs_other">其他</string>
+    <string name="prefs_appearance">外观</string>
+    <string name="prefs_layout">布局</string>
+    <string name="prefs_network">画质与网络</string>
+    <string name="prefs_behavior">播放行为</string>
+    <string name="prefs_display">画面与方向</string>
+    <string name="prefs_content">浏览偏好</string>
+    <string name="prefs_loading">预加载</string>
+    <string name="prefs_storage">存储</string>
+    <string name="prefs_access">权限</string>
+    <string name="prefs_allowed">已允许</string>
+    <string name="prefs_blocked">未允许</string>
+    <string name="prefs_cache_limit">视频缓存上限</string>
+    <string name="prefs_off">关闭</string>
+    <string name="prefs_limit_hint">复用已播放的片段，不影响主动下载的视频。</string>
+    <string name="prefs_cache">缓存</string>
+    <string name="prefs_history">记录</string>
+    <string name="prefs_videos">视频缓存</string>
+    <string name="prefs_pages">页面与资料缓存</string>
+    <string name="prefs_clear_videos">清除播放时缓存的视频片段？已下载的视频和播放进度会保留。</string>
+    <string name="prefs_clear_pages">清除页面与资料缓存？登录状态、已保存密码和本机收藏会保留。</string>
+    <string name="prefs_support">帮助与信息</string>
+</resources>

@@ -1,0 +1,13 @@
+<resources>
+    <string name="device_favorite">お気に入り</string>
+    <string name="device_favorited">登録済み</string>
+    <string name="device_later">後で見る</string>
+    <string name="device_later_added">追加済み</string>
+    <string name="device_later_remove">「後で見る」から削除</string>
+    <string name="device_add_folders">フォルダに追加</string>
+    <string name="device_site_login">ログインするとサイトの機能が使えます</string>
+    <string name="device_selection">%1$d 件選択中</string>
+    <string name="device_no_folders">該当するフォルダはありません</string>
+    <string name="device_folder_edit">%1$s の名前を変更</string>
+    <string name="device_later_retry">「後で見る」の読み込みを再試行</string>
+</resources>

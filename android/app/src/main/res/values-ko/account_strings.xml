@@ -36,7 +36,6 @@
     <string name="account_lists">재생목록</string>
     <string name="account_login">로그인</string>
     <string name="account_logout">로그아웃</string>
-    <string name="account_more">더 보기</string>
     <string name="account_new">새 재생목록</string>
     <string name="rule_list_name">이름</string>
     <string name="rule_list_description">설명(선택 사항)</string>

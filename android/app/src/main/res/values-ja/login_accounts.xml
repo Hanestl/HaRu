@@ -1,0 +1,9 @@
+<resources>
+    <string name="login_choose">保存済みのアカウントを選択</string>
+    <string name="login_other">別のアカウントを使用</string>
+    <string name="login_has_secret">パスワード保存済み</string>
+    <string name="login_name_only">アカウントのみ</string>
+    <string name="login_remove">アカウント情報を削除</string>
+    <string name="login_remove_note">この端末から %1$s と保存済みパスワードを削除しますか？ログアウトはしません。</string>
+    <string name="login_unreadable">読み取れないログイン情報</string>
+</resources>

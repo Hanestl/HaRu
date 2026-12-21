@@ -22,8 +22,10 @@ class LoginSheetTest {
     private fun label(id: Int) = InstrumentationRegistry.getInstrumentation().targetContext.getString(id)
 
     private fun show(site: Site) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val empty = LoginVault(context, site, "fixture.login.empty")
         ui.setContent {
-            MaterialTheme { LoginDialog(site, { error("unexpected dismissal") }, { error("unexpected login") }) }
+            MaterialTheme { LoginSheet(site, { error("unexpected dismissal") }, { error("unexpected login") }, empty) }
         }
         ui.onNodeWithTag("signin-${site.name}").assertIsDisplayed()
     }

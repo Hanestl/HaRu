@@ -143,6 +143,12 @@ internal fun passwordChangeError(length: Int, matching: Boolean): Int = when {
 
 private val r34Favorites = R34Favorites()
 private val hanimeInteractions = HanimeInteractionCache()
+internal const val INTERACTION_FRESH_MS = 3 * 60_000L
+
+internal fun clearInteractionSnapshots() {
+    r34Favorites.clear()
+    hanimeInteractions.clear()
+}
 
 // A write must not be replayed, even on a 503 with Retry-After: 0. Redirects are handled by the caller.
 internal fun OkHttpClient.accountClient(): OkHttpClient = newBuilder()
@@ -162,7 +168,9 @@ internal fun OkHttpClient.accountClient(): OkHttpClient = newBuilder()
 internal suspend fun OkHttpClient.accountPage(request: Request): PageResponse {
     coroutineContext.ensureActive()
     val call = newCall(request)
-    // Logout is a mutation despite using GET. Keep writes synchronous on the caller’s IO dispatcher.
+    // Cancel in-flight sign-in before an explicit logout or forget can proceed. Login bodies
+    // remain single-use. Other mutations, including GET logout, stay synchronous.
+    if (request.method == "POST" && request.url.encodedPath.trimEnd('/') == "/login") return call.readPage()
     return if (request.method == "GET" && request.url.encodedPath.trimEnd('/') != "/logout") call.readPage()
     else call.execute().use(::PageResponse)
 }
@@ -173,6 +181,8 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
     private val accountKey = "account_${site.name}_id"
     private val hanime get() = site == Site.HANIME
     private val sessions = accountSessions.getValue(site)
+    private val loginGate = loginGates.getValue(site)
+    private val vault by lazy { LoginVault(app, site) }
     private fun owner() = app.prefs.getString(accountKey, null)
     private val user get() = owner() ?: requireLogin()
     private fun capture() = sessions.capture(::owner)
@@ -184,10 +194,12 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         }
     }
 
-    private fun rememberUser(token: AccountSession.Token, id: String?, renew: Boolean = false) {
+    private fun rememberUser(token: AccountSession.Token, id: String?, renew: Boolean = false, web: Boolean = false) {
         if (background) return checkSession(token)
         sessions.publish(token, ::owner, id, renew) {
+            if (id != null && (web || vault.savedOwner != id)) vault.setAutomatic(false)
             app.prefs.edit { putString(accountKey, id) }
+            app.profileSnapshots.accountChanged(site, id)
             if (hanime) hanimeInteractions.session(renew = true) { id } else r34Favorites.session(id, renew = true)
             invalidateShelfCache(site)
             activityCache.invalidate()
@@ -200,11 +212,15 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         playlistToken: String? = null, deleteToken: String? = null, shelfPage: Int? = null,
         referrer: String = site.base + "/", photo: MultipartBody? = null,
         clearUserOnExpiry: Boolean = true, token: AccountSession.Token = capture(),
+        transport: OkHttpClient = client,
         verifyCreation: (suspend () -> Boolean)? = null,
     ): String = withContext(Dispatchers.IO) {
         fun expired(): Nothing {
             // A stale background read must not sign out a newer session.
-            if (clearUserOnExpiry) rememberUser(token, null)
+            if (clearUserOnExpiry) {
+                rememberUser(token, null)
+                if (!background && token.owner != null) loginGate.expired.tryEmit(Unit)
+            }
             requireLogin()
         }
         var url = origin.resolve(path) ?: rejected()
@@ -225,7 +241,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
                 (deleteToken ?: form["_token"])?.let { builder.header("X-CSRF-TOKEN", it) }
                 if (deleteToken != null) builder.delete(body) else builder.post(body)
             }
-            client.accountPage(builder.build()).let { response ->
+            transport.accountPage(builder.build()).let { response ->
                 val body = response.body
                 ensureActive()
                 checkSession(token)
@@ -240,6 +256,8 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
                     if (data != null && response.code in listOf(307, 308)) rejected()
                     data = null
                 } else {
+                    // A CSRF error on the probe alone is not evidence of an expired login.
+                    if (response.code == 419 && path == "/") rejected()
                     if (response.code == 401 || response.code == 419) expired()
                     if (shelfPage != null) return@withContext shelfBody(shelfPage, response.code, body)
                     if (!response.isSuccessful) rejected()
@@ -271,7 +289,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
 
     private suspend fun verifyWrite(token: AccountSession.Token, path: String, fields: Map<String, String>,
                                     referrer: String): Boolean {
-        if (!hanime) return false
+        if (!hanime) return matchesR34Edit(path, fields) { document(path, token) }
         if (path in setOf("/save", "/like", "/subscribe")) {
             return document(referrer, token).matchesHanimeWrite(path, fields)
         }
@@ -286,26 +304,116 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         Jsoup.parse(request(path, token = token), site.base)
     }
 
-    suspend fun login(email: String, password: String) = withContext(Dispatchers.IO) {
-        if (email.isBlank() || password.isEmpty()) throw AccountError(R.string.signin_form_failed)
-        sessions.transition(::owner) { token ->
-            val account = if (hanime) {
-                hanimeLogin(client, email, password)
-            } else {
-                try {
-                    val fields = mapOf(
-                        "username" to email.trim(), "pass" to password,
-                        "action" to "login", "email_link" to site.base + "/email/",
-                    )
-                    val body = request("/login/", fields, token = token, clearUserOnExpiry = false)
-                    AccountParser.profile(site, Jsoup.parse(body, site.base))
-                } catch (error: AccountError) {
-                    if (error.label != R.string.account_failure && error.label != R.string.account_required) throw error
-                    throw AccountError(R.string.signin_form_failed)
-                } ?: throw AccountError(R.string.signin_form_failed)
+    private suspend fun authenticate(token: AccountSession.Token, transport: OkHttpClient, secret: LoginSecret,
+                                     submitted: () -> Unit = {}): Profile {
+        if (hanime) return hanimeLogin(transport, secret.email, secret.password, submitted)
+        return try {
+            val fields = mapOf("username" to secret.email.trim(), "pass" to secret.password,
+                "action" to "login", "email_link" to site.base + "/email/")
+            val body = request("/login/", fields, token = token, clearUserOnExpiry = false, transport = transport)
+            submitted()
+            AccountParser.profile(site, Jsoup.parse(body, site.base))
+        } catch (error: AccountError) {
+            if (error.label != R.string.account_failure && error.label != R.string.account_required) throw error
+            throw AccountError(R.string.signin_form_failed)
+        } ?: throw AccountError(R.string.signin_form_failed)
+    }
+
+    // A save failure must not turn a successful login into a prompt to submit the password again.
+    suspend fun login(email: String, password: String, remember: Boolean = false, automatic: Boolean = false): Boolean =
+        withContext(Dispatchers.IO) {
+            if (email.isBlank() || password.isEmpty()) throw AccountError(R.string.signin_form_failed)
+            loginGate.manual {
+                sessions.transition(::owner) { token ->
+                    val secret = LoginSecret(email.trim(), password)
+                    var submitted = false
+                    val account = authenticate(token, client, secret) { submitted = true }
+                    ensureActive()
+                    checkSession(token)
+                    val saved = try {
+                        // Do not record form contents if Hanime returned a pre-existing login.
+                        if (submitted) vault.save(account.id, if (remember) secret else LoginSecret(secret.email, ""),
+                            automatic = remember && automatic)
+                        else vault.setAutomatic(false)
+                        submitted || !remember
+                    } catch (_: Exception) {
+                        // Even if disk storage is unavailable, do not ask for a second sign-in.
+                        runCatching { vault.setAutomatic(false) }
+                        if (!remember) runCatching { vault.forgetPassword(account.id) }
+                        false
+                    }
+                    rememberUser(token, account.id, renew = true)
+                    app.profileSnapshots.signedIn(site, account)
+                    saved
+                }
             }
-            ensureActive()
-            rememberUser(token, account.id, renew = true)
+        }
+
+    // Not an interceptor: credentials are never used to retry the operation that saw expiry.
+    // The caller owns foreground lifetime and serializes checks with explicit user decisions.
+    internal suspend fun checkSavedLogin(): Int? {
+        if (background || !vault.automatic) return null
+        val expected = vault.savedOwner ?: return null
+        val token = capture()
+        if (token.owner != null && token.owner != expected) {
+            vault.setAutomatic(false)
+            return null
+        }
+        val cookies = RecoveryCookies(client.cookieJar)
+        val isolated = client.newBuilder().cookieJar(cookies).build()
+        val profile = try {
+            val body = request("/", clearUserOnExpiry = false, token = token, transport = isolated)
+            AccountParser.checkedProfile(site, Jsoup.parse(body, site.base))
+        } catch (error: AccountError) {
+            if (error.label == R.string.account_verify) {
+                vault.setAutomatic(false)
+                return R.string.login_privacy_verify
+            }
+            if (error.label != R.string.account_required) throw error
+            null
+        }
+        if (profile != null) {
+            loginGate.publish {
+                checkSession(token)
+                if (profile.id == expected) cookies.publish()
+                rememberUser(token, profile.id)
+            }
+            return null
+        }
+        return sessions.transition(::owner, expected = token) { active ->
+            val now = System.currentTimeMillis()
+            if (!mayRecover(vault.lastAttempt, now)) {
+                rememberUser(active, null)
+                return@transition null
+            }
+            val secret = try { vault.read(expected).also { check(it.password.isNotEmpty()) } } catch (_: Exception) {
+                vault.setAutomatic(false)
+                rememberUser(active, null)
+                return@transition R.string.login_privacy_manual
+            }
+            coroutineContext.ensureActive()
+            vault.recordAttempt(now)
+            val account = try {
+                authenticate(active, isolated, secret)
+            } catch (failure: AccountError) {
+                coroutineContext.ensureActive()
+                vault.setAutomatic(false)
+                rememberUser(active, null)
+                return@transition if (failure.label == R.string.account_verify) R.string.login_privacy_verify
+                    else R.string.login_privacy_manual
+            }
+            if (account.id != expected) {
+                vault.setAutomatic(false)
+                rememberUser(active, null)
+                return@transition R.string.login_privacy_manual
+            }
+            loginGate.publish {
+                checkSession(active)
+                cookies.publish()
+                rememberUser(active, account.id, renew = true)
+                app.profileSnapshots.signedIn(site, account)
+            }
+            null
         }
     }
 
@@ -314,22 +422,46 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         return withContext(Dispatchers.IO) {
             val doc = document("/", token)
             val profile = AccountParser.checkedProfile(site, doc)
+            if (background && (profile == null || profile.id != token.owner)) requireLogin()
             val result = if (profile == null || hanime || webLogin) profile else try {
                 AccountParser.memberProfile(document("/members/${profile.id}/", token), profile.id)
-            } catch (_: IOException) { profile }
+            } catch (failure: IOException) {
+                if (background) throw failure
+                profile
+            }
             ensureActive()
-            rememberUser(token, profile?.id, renew = webLogin && profile != null)
+            rememberUser(token, profile?.id, renew = webLogin && profile != null, web = webLogin)
+            if (webLogin && result != null) app.profileSnapshots.signedIn(site, result)
+            if (!background && !webLogin && token.owner != null && profile == null) loginGate.expired.tryEmit(Unit)
             result
         }
     }
 
-    suspend fun logout() = withContext(Dispatchers.IO) {
-        sessions.transition(::owner) { token ->
-            logoutSite(site, { path -> request(path, clearUserOnExpiry = false, token = token) }) {
+    // A non-null result is a pending choice, not a successful server sign-out.
+    suspend fun logout(expectedOwner: String, pending: AccountSession.Token? = null,
+                       localOnly: Boolean = false): AccountSession.Token? = withContext(Dispatchers.IO) {
+        require(!background && (!localOnly || (hanime && pending != null)))
+        loginGate.manual {
+            fun clear(token: AccountSession.Token) {
                 checkSession(token)
-                // No concurrent transition can install a new identity during cookie cleanup.
                 clearSiteCookies(origin)
                 rememberUser(token, null, renew = true)
+            }
+            if (hanime) {
+                sessions.hanimeLogout(::owner, expectedOwner, pending, localOnly, { vault.setAutomatic(false) }, { token ->
+                    confirmHanimeLogout { path ->
+                        checkSession(token)
+                        client.accountPage(Request.Builder().url(origin.resolve(path) ?: rejected())
+                            .header("Referer", site.base + "/").header("Cache-Control", "no-cache, no-store").build())
+                    }
+                }, ::clear)
+            } else {
+                sessions.transition(::owner) { token ->
+                    if (token.owner != expectedOwner) rejected()
+                    vault.setAutomatic(false)
+                    logoutSite(site, { path -> request(path, clearUserOnExpiry = false, token = token) }) { clear(token) }
+                }
+                null
             }
         }
     }
@@ -466,17 +598,26 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         val token = capture()
         val (doc, _) = profileEditPage(id, token)
         if (user != id) requireLogin()
+        revokeSavedLogin(token)
         post("/user/$id", mapOf("_token" to csrf(doc), "_method" to "patch", "type" to "password",
             "password_old" to current, "password_new" to replacement, "password_new_confirm" to replacement),
             source = "/user/$id/edit", session = token)
     }
 
+    private suspend fun revokeSavedLogin(token: AccountSession.Token) = withContext(Dispatchers.IO) {
+        loginGate.manual {
+            checkSession(token)
+            token.owner?.let(vault::forgetPassword)
+        }
+    }
+
     suspend fun saveProfileEdit(id: String, edit: ProfileEdit) {
         if (!edit.valid) rejected()
         val token = capture()
-        val (doc, _) = profileEditPage(id, token)
+        val (doc, previous) = profileEditPage(id, token)
         val fields = edit.fields() + ("_token" to csrf(doc))
         if (user != id) requireLogin()
+        if (previous.email.trim() != edit.email.trim()) revokeSavedLogin(token)
         post("/user/$id", fields, source = "/user/$id/edit", session = token)
     }
 

@@ -1,0 +1,12 @@
+<resources>
+    <string name="empty_history_off_hint">Turn on history to save videos you open on this device and find them again later.</string>
+    <string name="empty_history_on_hint">Videos you open will appear here.</string>
+    <string name="empty_history_enable">Turn on history</string>
+    <string name="empty_history_private">Private browsing</string>
+    <string name="empty_history_private_hint">New visits and playback progress are not saved on this device.</string>
+    <string name="empty_later_title">Nothing to watch later</string>
+    <string name="empty_downloads_hint">Use Download on a video page to save it for offline viewing.</string>
+    <string name="empty_folder_hint">Choose Favorites on a video and select this folder.</string>
+    <string name="empty_clear_filters">Clear filters</string>
+    <string name="empty_load_failed">Could not load this list</string>
+</resources>

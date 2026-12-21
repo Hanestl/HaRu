@@ -148,6 +148,7 @@ internal fun Tool(icon: ImageVector, label: Int, enabled: Boolean = true, action
 
 @Composable
 fun LoginDialog(site: Site, onDismiss: () -> Unit, onLoggedIn: () -> Unit) {
+    SideEffect { startupGate.dismiss() }
     key(site) { LoginSheet(site, onDismiss, onLoggedIn) }
 }
 
@@ -206,10 +207,7 @@ internal class WebLoginChecks {
         if (closed) return
         if (login && (current?.url == url || form?.url == url)) return
         val page = url.toHttpUrlOrNull()
-        val origin = site.base.toHttpUrl()
-        form = if (login && site == Site.HANIME && page != null && page.isHttps &&
-            page.host == origin.host && page.port == origin.port && page.encodedPath.trimEnd('/') == "/login"
-        ) Landing(url) else null
+        form = if (login && site == Site.HANIME && page?.isHanimeLogin() == true) Landing(url) else null
         current = if (shouldCheckWebLogin(site, login, url)) Landing(url) else null
         pending = current
     }
@@ -270,6 +268,36 @@ internal fun OfficialPageHeader(
             Text(stringResource(R.string.signin_web_hint), Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
         }
+    } else if (site == Site.HANIME) {
+        Text(stringResource(R.string.hanime_verification_region),
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+// Only the resumed, top-level official login page can receive the current draft.
+@Composable
+internal fun ObserveLoginForm(web: WebView?, checks: WebLoginChecks, verification: HanimeVerification?, busy: () -> Boolean) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, checks.form, web, checks.closed, verification) {
+        val form = checks.form ?: return@LaunchedEffect
+        val view = web ?: return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // Some pages mount the form after onPageFinished, including after manual verification.
+            while (isActive && !checks.closed && checks.form === form) {
+                if (!busy() && checks.canInspectForm(form, view.url)) {
+                    verification?.prepare(view) {
+                        isActive && !busy() && !checks.closed && checks.form === form && view.url == form.url
+                    }
+                }
+                delay(1_000)
+                if (checks.closed || checks.form !== form) break
+                if (!checks.canInspectForm(form, view.url) || busy()) continue
+                view.evaluateJavascript(HANIME_LOGIN_MARKER) { result ->
+                    if (isActive && !checks.closed && !busy()) checks.onMarker(form, view.url, result)
+                }
+            }
+        }
     }
 }
 
@@ -278,7 +306,9 @@ internal fun OfficialPageHeader(
 internal fun OfficialPage(
     site: Site, path: String, login: Boolean, dismiss: () -> Unit, done: () -> Unit,
     verification: HanimeVerification? = null,
+    startup: Boolean = false,
 ) = key(site, path, login) {
+    if (!startup) SideEffect { startupGate.dismiss() }
     val api = accountApi(site)
     val tasks = rememberTasks()
     val checks = remember { WebLoginChecks() }
@@ -288,25 +318,9 @@ internal fun OfficialPage(
     var progress by remember { mutableIntStateOf(0) }
     val currentDone by rememberUpdatedState(done)
     val currentDismiss by rememberUpdatedState(dismiss)
-    fun finish() = checks.close(currentDone)
-    fun cancel() = checks.close(currentDismiss)
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle, checks.form, web, checks.closed) {
-        val form = checks.form ?: return@LaunchedEffect
-        val view = web ?: return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (isActive && !checks.closed && checks.form === form) {
-                delay(1_000)
-                if (checks.closed || checks.form !== form || web !== view) break
-                if (!checks.canInspectForm(form, view.url) || tasks.busy) continue
-                view.evaluateJavascript(HANIME_LOGIN_MARKER) { result ->
-                    if (isActive && !checks.closed && web === view && !tasks.busy) {
-                        checks.onMarker(form, view.url, result)
-                    }
-                }
-            }
-        }
-    }
+    fun finish() = checks.close { verification?.close(); currentDone() }
+    fun cancel() = checks.close { verification?.close(); currentDismiss() }
+    ObserveLoginForm(web, checks, verification) { tasks.busy }
     LaunchedEffect(checks.pending, tasks.busy, checks.closed) {
         if (checks.closed) return@LaunchedEffect
         val landing = checks.takeIfIdle(tasks.busy) ?: return@LaunchedEffect
@@ -368,10 +382,6 @@ internal fun OfficialPage(
                                 if (view !== web || view.url != url || checks.closed) return
                                 progress = 100
                                 checks.offer(site, login, url)
-                                val form = checks.form ?: return
-                                verification?.prepare(view) {
-                                    !checks.closed && web === view && checks.form === form && view.url == url
-                                }
                             }
                         }
                         loadUrl(site.base + path)

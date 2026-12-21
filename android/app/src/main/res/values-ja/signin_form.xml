@@ -1,6 +1,7 @@
 <resources>
     <string name="signin_web_title">Hanime 公式サイトログイン</string>
-    <string name="signin_web_hint">Google ワンタップログインまたは公式サイトのメール／パスワードログインに対応。完了後に自動で戻ります。</string>
+    <string name="signin_web_hint">Hanime 公式フォームに一度だけ入力します。内容を確認し、手動でログインしてください。Google には入力しません。</string>
+    <string name="signin_web_fill_note">ウェブログインでは入力済みの両項目を Hanime 公式サイトにのみ入力します。Google には入力しません。送信は手動です。</string>
     <string name="signin_form_r34_title">ログインルール34ビデオ</string>
     <string name="signin_form_hanime_title">ハニメにログイン</string>
     <string name="signin_form_email">登録メールアドレス</string>

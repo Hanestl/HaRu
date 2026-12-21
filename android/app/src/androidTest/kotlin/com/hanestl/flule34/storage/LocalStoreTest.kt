@@ -31,6 +31,24 @@ class LocalStoreTest {
         }
     }
 
+    @Test fun coverRepairRespectsPrivacyConcurrentChangesAndCrossSiteFolderMembers() = isolated { store ->
+        val first = store.createLibrary("Cover A")
+        val second = store.createLibrary("Cover B")
+        val old = video.copy(thumbnail = "https://rule34video.com/old.jpg")
+        val fresh = old.copy(thumbnail = "https://rule34video.com/new.jpg", duration = "02:00")
+        store.addToFolders(setOf(first, second), listOf(old, other))
+        store.removeFromFolder(first, listOf(old))
+        store.repairFolderCover(old, fresh) { true }
+        assertEquals(old.thumbnail, store.videos(second).single { it.site == Site.R34 }.thumbnail)
+        store.repairFolderCover(old, fresh) { false }
+        store.repairFolderCover(old, old.copy(thumbnail = "https://rule34video.com/expired.jpg")) { false }
+        assertEquals(listOf(other.storageId), store.videos(first).map { it.storageId })
+        val saved = store.videos(second).single { it.site == Site.R34 }
+        assertEquals(fresh.thumbnail, saved.thumbnail)
+        assertEquals(fresh.duration, saved.duration)
+        assertEquals(other.thumbnail, store.videos(second).single { it.site == Site.HANIME }.thumbnail)
+    }
+
     @Test fun sameNumericIdOnDifferentSitesKeepsSearchHistorySeparate() = isolated { store ->
         val r34 = checkNotNull(Site.R34.searchOwner("42"))
         val hanime = checkNotNull(Site.HANIME.searchOwner("42"))
@@ -121,7 +139,7 @@ class LocalStoreTest {
             db.version = 1
         }
         val db = store.writableDatabase
-        assertEquals(14, db.version)
+        assertEquals(16, db.version)
         assertEquals(9000L, store.position(video))
         assertEquals(15000L, store.position(video.copy(id = "43")))
         assertEquals("complete", db.rows("SELECT state,thumbnail_url,file_name FROM download_records") { it.getString(0) }.single())
@@ -205,12 +223,26 @@ class LocalStoreTest {
         return result + ("indexes" to db.rows("SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_%'") { it.getString(0) }.toSet())
     }
 
-    @Test fun everyDriftVersionUpgradesToTheV14Structure() {
-        val expected = SQLiteDatabase.create(null).use { db ->
+    @Test fun everyDriftVersionUpgradesToV16WithOnlyExpectedAdditions() {
+        val legacy = SQLiteDatabase.create(null).use { db ->
             driftStatements(14).forEach { db.execSQL(it) }
             structure(db)
         }
-        for (version in 1..13) isolated { store ->
+        val expected = SQLiteDatabase.create(null).use { db ->
+            DriftSchema.create(db)
+            structure(db)
+        }
+        assertEquals(legacy.keys + "local_shelf_videos", expected.keys)
+        for ((name, fields) in legacy) {
+            val additions = when (name) {
+                "indexes" -> setOf("idx_local_shelf_order", "idx_default_folder")
+                "local_libraries" -> setOf("is_default:INTEGER:1:0")
+                "playback_positions" -> setOf("completed:INTEGER:1:0", "search_text:TEXT:0:0")
+                else -> emptySet()
+            }
+            assertEquals(name, fields + additions, expected[name])
+        }
+        for (version in 1..14) isolated { store ->
             SQLiteDatabase.openOrCreateDatabase(store.databaseName!!, null).use { db ->
                 driftStatements(version).forEach { db.execSQL(it) }
                 db.execSQL("INSERT INTO user_accounts(user_id) VALUES ('A')")
@@ -228,8 +260,11 @@ class LocalStoreTest {
             }
             val db = store.writableDatabase
             val label = "Drift v$version"
-            assertEquals(label, 14, db.version)
+            assertEquals(label, 16, db.version)
             assertEquals(label, expected, structure(db))
+            assertEquals(label, 1, db.rows("SELECT id FROM local_libraries WHERE is_default=1") { it.getLong(0) }.size)
+            assertTrue(label, store.localVideos(LocalShelf.LATER).isEmpty())
+            assertTrue(label, store.localVideos(LocalShelf.BROWSE, filter = WatchFilter.BROWSED).isEmpty())
             assertEquals(label, 9000L, store.position(video))
             assertEquals(label, "complete", db.rows("SELECT state FROM download_records") { it.getString(0) }.single())
             if (version >= 4) assertEquals(label, video, store.videos(7).single())
@@ -265,9 +300,200 @@ class LocalStoreTest {
         assertEquals(updated, rows[Site.R34])
         assertEquals(other, rows[Site.HANIME])
         val db = store.writableDatabase
-        assertEquals(14, db.version)
+        assertEquals(16, db.version)
         assertEquals("complete", db.rows("SELECT state FROM download_records WHERE id='task'") { it.getString(0) }.single())
         assertTrue(db.rows("PRAGMA foreign_key_check") { it.getString(0) }.isEmpty())
+    }
+
+    @Test fun v15MovesFavoritesToPinnedFolderButNeverInfersCompletionOrRewritesExistingFolders() = isolated { store ->
+        SQLiteDatabase.openOrCreateDatabase(store.databaseName!!, null).use { db ->
+            driftStatements(14).forEach { db.execSQL(it) }
+            db.execSQL("INSERT INTO local_libraries(id,name,normalized_name) VALUES (7,?,?)",
+                arrayOf(store.defaultFolderName, store.defaultFolderName.lowercase()))
+            db.execSQL("INSERT INTO local_library_videos(library_id,video_id,title,slug) VALUES (7,'42','Example','example')")
+            db.execSQL("INSERT INTO playback_positions(video_id,title,slug,position_ms,duration_ms) VALUES ('42','Example','example',0,60000)")
+            db.execSQL("""
+                CREATE TABLE local_shelf_videos (
+                    profile TEXT NOT NULL,shelf TEXT NOT NULL,video_id TEXT NOT NULL,title TEXT NOT NULL,
+                    slug TEXT NOT NULL,author TEXT NOT NULL,search_text TEXT NOT NULL,thumbnail_url TEXT,
+                    preview_url TEXT,duration_label TEXT,published_label TEXT,views TEXT,rating INTEGER,
+                    rating_votes INTEGER,added_at INTEGER NOT NULL,PRIMARY KEY(profile,shelf,video_id))
+            """)
+            for (shelf in listOf("BROWSE", "LATER", "FAVORITES")) {
+                db.execSQL("""
+                    INSERT INTO local_shelf_videos(profile,shelf,video_id,title,slug,author,search_text,views,added_at)
+                    VALUES ('local',?,'42','Example','example','','example','1.2K',77)
+                """, arrayOf(shelf))
+            }
+            db.version = 15
+        }
+        val folder = store.withDb { db ->
+            assertEquals(16, db.version)
+            assertEquals(0, db.rows("SELECT count(*) FROM local_shelf_videos WHERE shelf='FAVORITES'") { it.getInt(0) }.single())
+            db.rows("SELECT id FROM local_libraries WHERE is_default=1") { it.getLong(0) }.single()
+        }
+        assertNotEquals(7L, folder)
+        assertEquals(setOf(7L, folder), store.libraryIds(video))
+        assertEquals(video.copy(views = "1200"), store.videos(folder).single())
+        assertTrue(store.containsLocal(LocalShelf.BROWSE, video))
+        assertTrue(store.containsLocal(LocalShelf.LATER, video))
+        assertFalse(store.localVideos(LocalShelf.BROWSE).single().completed)
+        assertTrue(runCatching { store.deleteLibrary(folder) }.isFailure)
+        assertTrue(runCatching { store.renameLibrary(folder, "Not pinned") }.isFailure)
+        val archive = store.exportLibraries()
+        assertEquals(2, store.importLibraries(archive))
+        store.clearFolder(folder)
+        assertTrue(store.videos(folder).isEmpty())
+        assertEquals(3, store.libraryIds(video).size)
+        store.close()
+        assertEquals(folder, store.withDb { db -> db.rows("SELECT id FROM local_libraries WHERE is_default=1") { it.getLong(0) }.single() })
+    }
+
+    @Test fun folderDeltaBatchCopyAndMoveAreIsolatedAtomicAndNotifyOnce() = isolated { store ->
+        val a = store.createLibrary("A")
+        val b = store.createLibrary("B")
+        val c = store.createLibrary("C")
+        store.addToFolders(setOf(a, c), listOf(video, other))
+        store.updateMembership(video, add = setOf(b), remove = setOf(a))
+        assertEquals(setOf(b, c), store.libraryIds(video))
+        val revision = store.libraryRevision.value
+        assertTrue(runCatching { store.updateMembership(video, setOf(99999L), setOf(b)) }.isFailure)
+        assertTrue(runCatching { store.transferToFolder(c, 99999L, listOf(video, other), true) }.isFailure)
+        assertEquals(setOf(b, c), store.libraryIds(video))
+        assertEquals(revision, store.libraryRevision.value)
+        store.transferToFolder(c, b, listOf(video, other), move = true)
+        assertEquals(revision + 1, store.libraryRevision.value)
+        assertTrue(store.videos(c).isEmpty())
+        assertEquals(setOf(a, b), store.libraryIds(other))
+        store.transferToFolder(b, c, listOf(other), move = false)
+        store.removeFromFolder(b, listOf(video, other))
+        assertTrue(store.libraryIds(video).isEmpty())
+        assertEquals(setOf(a, c), store.libraryIds(other))
+        assertFalse(store.containsLocal(LocalShelf.LATER, other))
+    }
+
+    @Test fun historyMergesBeforeFilteringAndCompletionCleanupNeverRemovesFavorites() = isolated { store ->
+        val history = LocalShelf.BROWSE
+        val later = LocalShelf.LATER
+        val extra = video.copy(id = "43", title = "Only visit")
+        store.recordVisit(video) { true }
+        store.recordVisit(extra) { true }
+        store.setLocal(later, video, true)
+        store.setLocal(later, other, true)
+        val folder = store.createLibrary("Keep")
+        store.addToLibrary(folder, other)
+        store.record(video, 6000, 10000)
+        store.record(other, 45000, 60000)
+        assertEquals(3, store.localVideos(history).size)
+        assertEquals(1, store.localVideos(history, limit = 1, offset = 2).size)
+        assertEquals("43", store.localVideos(history, filter = WatchFilter.BROWSED).single().video.id)
+        assertEquals(6000L, store.localVideos(history, filter = WatchFilter.IN_PROGRESS).single().positionMs)
+        assertEquals(6000L, store.position(video))
+        assertEquals(other, store.localVideos(history, "second", Site.HANIME, filter = WatchFilter.COMPLETED).single().video)
+        assertEquals(video, store.localVideos(later, filter = WatchFilter.UNFINISHED).single().video)
+        store.clearCompletedLater()
+        assertEquals(video, store.localVideos(later).single().video)
+        assertEquals(setOf(folder), store.libraryIds(other))
+        assertTrue(store.localVideos(history, filter = WatchFilter.COMPLETED).single().completed)
+        assertTrue(runCatching { store.markCompleted(listOf(extra), true) { false } }.isFailure)
+        assertEquals(1, store.localVideos(history, filter = WatchFilter.COMPLETED).size)
+        store.markCompleted(listOf(video, extra), true)
+        assertEquals(3, store.localVideos(history, filter = WatchFilter.COMPLETED).size)
+        assertEquals(0L, store.position(video))
+        store.markCompleted(listOf(extra), false)
+        assertFalse(store.localVideos(history, filter = WatchFilter.BROWSED).single().played)
+        store.removeLocal(history, listOf(other))
+        assertEquals(2, store.localVideos(history).size)
+        store.clearHistory()
+        assertTrue(store.localVideos(history, filter = WatchFilter.COMPLETED).isEmpty())
+        assertFalse(store.localVideos(later).single().completed)
+        assertEquals(2, store.localVideos(history).size)
+    }
+
+    @Test fun localMembershipSurvivesReopenAndNeverAppearsInFolderArchives() = isolated { store ->
+        val later = LocalShelf.LATER
+        val category = store.createLibrary("FAVORITES")
+        store.addToLibrary(category, video)
+        val archive = store.exportLibraries()
+        store.setLocal(later, other, true)
+        store.setLocal(later, other, true)
+        store.setLocal(later, video, false)
+        assertEquals(1L, store.localRevision.value)
+        store.recordVisit(video) { true }
+        store.close()
+        assertTrue(store.containsLocal(later, other))
+        assertFalse(store.containsLocal(later, video))
+        assertEquals(archive, store.exportLibraries())
+        assertEquals(1, store.importLibraries(archive))
+        store.setLocal(later, other, false)
+        assertFalse(store.containsLocal(later, other))
+        assertEquals(video, store.videos(category).single())
+        assertEquals(video, store.localVideos(LocalShelf.BROWSE).single().video)
+    }
+
+    @Test fun visitsAndSearchCheckPermissionBeforeWritingAndStaySeparateFromResume() = isolated { store ->
+        val history = LocalShelf.BROWSE
+        store.recordVisit(video) { false }
+        store.recordSearch("private", "local:r34") { false }
+        assertEquals(0L, store.localRevision.value)
+        assertTrue(store.localVideos(history).isEmpty())
+        assertTrue(store.searchHistory("local:r34").isEmpty())
+        store.recordVisit(video) { true }
+        store.recordVisit(other) { true }
+        val before = nowSeconds()
+        store.recordVisit(video.copy(title = "42", url = "${Site.R34.base}/video/42/video/")) { true }
+        val visits = store.localVideos(history)
+        assertEquals(listOf(video, other), visits.map { it.video })
+        assertTrue(visits.first().updatedAt in before..nowSeconds())
+        assertTrue(store.history().isEmpty())
+        store.record(video, 7000, 60000)
+        store.record(other, 59000, 60000)
+        assertEquals(2, store.localVideos(history).size)
+        store.clearVisits()
+        assertEquals(7000L, store.position(video))
+        assertTrue(store.localVideos(history, filter = WatchFilter.BROWSED).isEmpty())
+        assertEquals(2, store.localVideos(history).size)
+        store.clearLocal(history)
+        assertEquals(0L, store.position(video))
+        assertTrue(store.localVideos(history).isEmpty())
+        store.clearLocal(history)
+        assertEquals(7L, store.localRevision.value)
+    }
+
+    @Test fun localFiltersPageAfterUnicodeAndSiteMatching() = isolated { store ->
+        val shelf = LocalShelf.LATER
+        val original = video.copy(title = "Été 100%_", author = "作者", views = "1.4K", rating = 90)
+        val second = other.copy(title = "été 100")
+        store.setLocal(shelf, original, true)
+        store.setLocal(shelf, second, true)
+        assertEquals(original, store.localVideos(shelf, " ÉTÉ ", limit = 1, offset = 1).single().video)
+        assertEquals(original, store.localVideos(shelf, "%_").single().video)
+        assertEquals(original, store.localVideos(shelf, "作者").single().video)
+        assertEquals(second, store.localVideos(shelf, "42", Site.HANIME).single().video)
+        assertEquals(original, store.localVideos(shelf, site = Site.R34).single().video)
+        assertTrue(store.localVideos(shelf, "作者", Site.HANIME).isEmpty())
+        assertTrue(runCatching { store.localVideos(shelf, limit = 0) }.isFailure)
+        assertTrue(runCatching { store.localVideos(shelf, offset = -1) }.isFailure)
+    }
+
+    @Test fun bulkRemovalSpansBindWindowsAtomicallyAndNotifiesOnlyOnCommit() = isolated { store ->
+        val shelf = LocalShelf.LATER
+        store.setLocal(shelf, video, true)
+        store.setLocal(shelf, other, true)
+        val selection = List(1000) { video } + other
+        store.withDb { db ->
+            db.execSQL("""
+                CREATE TRIGGER reject_removal BEFORE DELETE ON local_shelf_videos
+                WHEN old.video_id = 'hanime1:42' BEGIN SELECT RAISE(ABORT, 'test'); END
+            """)
+        }
+        assertTrue(runCatching { store.removeLocal(shelf, selection) }.isFailure)
+        assertEquals(2, store.localVideos(shelf).size)
+        assertEquals(2L, store.localRevision.value)
+        store.withDb { it.execSQL("DROP TRIGGER reject_removal") }
+        store.removeLocal(shelf, selection)
+        assertTrue(store.localVideos(shelf).isEmpty())
+        assertEquals(3L, store.localRevision.value)
     }
 
     @Test fun sameIdAcrossSitesAndAccountHistoryRemainIndependent() = isolated { store ->
@@ -297,15 +523,42 @@ class LocalStoreTest {
         val pack = JSONObject(json).getJSONArray("libraries")
         val counts = (0 until pack.length()).associate { index ->
             val entry = pack.getJSONObject(index)
-            entry.getString("name") to entry.getJSONArray("videos").length()
+            store.bundledFolderName(entry.getString("name")) to entry.getJSONArray("videos").length()
         }
         assertTrue(counts.isNotEmpty())
-        assertEquals(counts, store.libraries().associate { it.name to it.count })
-        val first = store.libraries().first()
+        assertEquals(counts.size, store.importLibraries(json, bundled = true))
+        val all = store.libraries()
+        assertTrue(all.first().isDefault)
+        assertEquals(counts, all.filterNot { it.isDefault }.associate { it.name to it.count })
+        val first = all.first { !it.isDefault }
         store.deleteLibrary(first.id)
         assertTrue(store.videos(first.id).isEmpty())
         assertEquals(0, store.importLibraries(json, bundled = true))
-        assertEquals(counts.size - 1, store.libraries().size)
+        assertEquals(counts.size - 1, store.libraries().count { !it.isDefault })
+    }
+
+    @Test fun originalSeedNamesMigrateOnlyOnceWithoutOverwritingUserOrImportedNames() = isolated { store ->
+        val original = "Author A"
+        val label = store.bundledFolderName(original)
+        val first = store.createLibrary(original)
+        val edited = store.createLibrary("Custom title")
+        val duplicate = store.createLibrary(label)
+        store.transaction { db ->
+            for ((key, id) in listOf("a" to first, "b" to edited)) {
+                db.execSQL("UPDATE local_libraries SET seed_key=? WHERE id=?", arrayOf<Any>(key, id))
+                db.execSQL("INSERT INTO curated_library_seeds(seed_key,pack_version) VALUES (?,1)", arrayOf(key))
+            }
+        }
+        val manifest = """{"version":1,"libraries":[{"key":"a","name":"Author A"},
+            {"key":"b","name":"Author B"}]}"""
+        assertEquals(0, store.importLibraries(manifest, bundled = true))
+        suspend fun name(id: Long) = store.libraries().single { it.id == id }.name
+        assertEquals("$label (2)", name(first))
+        assertEquals(label, name(duplicate))
+        assertEquals("Custom title", name(edited))
+        store.renameLibrary(first, original)
+        assertEquals(0, store.importLibraries(manifest, bundled = true))
+        assertEquals(original, name(first))
     }
 
     @Test fun incrementalPacksMatchLiteralPrefixesAndNeverReplaceUserLibraries() = isolated { store ->
@@ -333,8 +586,10 @@ class LocalStoreTest {
         store.record(video, 5000, 20001)
         assertEquals(5000L, store.position(video))
         assertEquals(5000L, store.history().single().positionMs)
-        // A legacy database may have nonzero progress even in the last fifteen seconds.
-        store.withDb { it.execSQL("UPDATE playback_positions SET duration_ms=20000") }
+        // A ten-second clip remains resumable; a legacy row at its completion boundary does not.
+        store.withDb { it.execSQL("UPDATE playback_positions SET duration_ms=10000") }
+        assertEquals(5000L, store.position(video))
+        store.withDb { it.execSQL("UPDATE playback_positions SET duration_ms=6666") }
         assertEquals(0L, store.position(video))
         assertTrue(store.history().isEmpty())
         store.withDb { it.execSQL("UPDATE playback_positions SET duration_ms=NULL") }
@@ -388,7 +643,7 @@ class LocalStoreTest {
             """{"key":"$n","name":"$name","videos":[]}"""
         }
         assertEquals(50, store.importLibraries("""{"version":1,"libraries":[$entries]}"""))
-        val names = store.withDb { db -> db.rows("SELECT name FROM local_libraries ORDER BY id") { it.getString(0) } }
+        val names = store.withDb { db -> db.rows("SELECT name FROM local_libraries WHERE is_default=0 ORDER BY id") { it.getString(0) } }
         assertEquals(listOf("Foo", "Foo (3)", "foo (2)", "FOO (4)"), names.take(4))
         assertEquals("FOO (52)", names.last())
     }
@@ -469,7 +724,7 @@ class LocalStoreTest {
             assertEquals(3, store.readBackup(resolver, uri))
             assertEquals(revision + 1, store.libraryRevision.value)
             store.withDb { db ->
-                val copies = db.rows("SELECT id,name FROM local_libraries ORDER BY id") {
+                val copies = db.rows("SELECT id,name FROM local_libraries WHERE is_default=0 ORDER BY id") {
                     it.getLong(0) to it.getString(1)
                 }.drop(3)
                 assertEquals(listOf("一 (2)", "二 (2)", "Empty (2)"), copies.map { it.second })
@@ -502,7 +757,7 @@ class LocalStoreTest {
             assertEquals(revision, store.libraryRevision.value)
             assertEquals(setOf(id), store.libraryIds(video))
             assertEquals(listOf("Small"), store.withDb { db ->
-                db.rows("SELECT name FROM local_libraries") { it.getString(0) }
+                db.rows("SELECT name FROM local_libraries WHERE is_default=0") { it.getString(0) }
             })
             store.addToLibrary(id, video.copy(preview = "invalid"))
             backup.writeText("previous")

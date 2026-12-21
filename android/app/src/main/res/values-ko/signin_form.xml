@@ -1,6 +1,7 @@
 <resources>
     <string name="signin_web_title">Hanime 공식 웹사이트 로그인</string>
-    <string name="signin_web_hint">Google 원터치 로그인 또는 공식 웹사이트 이메일/비밀번호 로그인을 지원하며, 완료 후 자동으로 돌아옵니다.</string>
+    <string name="signin_web_hint">Hanime 공식 양식에만 한 번 입력됩니다. 확인 후 직접 로그인하세요. Google 로그인에는 입력되지 않습니다.</string>
+    <string name="signin_web_fill_note">웹 로그인 시 이메일과 비밀번호는 Hanime에만 입력됩니다. Google에는 입력되지 않습니다. 직접 제출하세요.</string>
     <string name="signin_form_r34_title">로그인 Rule34동영상</string>
     <string name="signin_form_hanime_title">로그인 하니메</string>
     <string name="signin_form_email">등록 이메일 주소</string>

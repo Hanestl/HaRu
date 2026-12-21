@@ -25,18 +25,20 @@ internal object UiSettings {
     private val accounts = Site.entries.mapTo(mutableSetOf()) { "account_${it.name}_id" }
     val order = SettingsSlice(text = setOf("navigationOrder", "libraryOrder"))
     val root = SettingsSlice(accounts + setOf("theme", "navigationOrder", "defaultOrientation"),
-        setOf("dynamic", "idlePreload"))
-    val feed = SettingsSlice(accounts + "defaultOrientation", setOf("blurThumbnails", "preview", "prefetch"),
+        setOf("dynamic", "idlePreload", PRIVATE_MODE))
+    val feed = SettingsSlice(accounts + "defaultOrientation",
+        setOf("blurThumbnails", "preview", "prefetch", PRIVATE_MODE, SAVE_GUEST_SEARCH),
         setOf(LayoutColumns.VIDEO))
     val library = SettingsSlice(setOf("libraryOrder"), setOf("blurThumbnails", "preview", "rememberPlaybackProgress"),
         LayoutColumns.entries.toSet())
     val downloads = SettingsSlice(setOf(TREE, LIMIT, "downloadQuality"), setOf(WIFI, "askDownloadQuality"))
 
     private val display = SettingsSlice(order.text + setOf("language", "theme"), setOf("dynamic"), LayoutColumns.entries.toSet())
-    private val playback = SettingsSlice(setOf("quality", "networkPlaybackPolicy", "fullscreenOrientation"),
-        setOf("loop", "preview", "keepScreenAwake", "background", "rememberPlaybackProgress", "autoplay"))
+    private val playback = SettingsSlice(setOf("quality", "networkPlaybackPolicy", "fullscreenOrientation", "videoCacheMiB"),
+        setOf("loop", "preview", "keepScreenAwake", "background", "autoplay"))
     private val content = SettingsSlice(setOf("defaultOrientation"), setOf("blurThumbnails", "idlePreload", "prefetch"))
-    private val privacy = SettingsSlice(accounts, setOf("saveSearchHistory"))
+    private val privacy = SettingsSlice(accounts, setOf("saveSearchHistory", SAVE_GUEST_SEARCH, SAVE_VISITS,
+        PRIVATE_MODE, "rememberPlaybackProgress"))
     private val about = SettingsSlice(text = setOf("updateChannel"))
 
     fun section(group: SettingsGroup) = when (group) {

@@ -12,6 +12,7 @@ import com.hanestl.flule34.account.PlaylistOrder
 import com.hanestl.flule34.account.storedPublication
 import com.hanestl.flule34.account.viewCount
 import com.hanestl.flule34.*
+import com.hanestl.flule34.translate.TranslationQuery
 import java.io.Closeable
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -21,8 +22,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-data class LocalLibrary(val id: Long, val name: String, val count: Int)
+data class LocalLibrary(
+    val id: Long, val name: String, val count: Int,
+    val isDefault: Boolean = false,
+)
 data class HistoryEntry(
     val video: Video, val positionMs: Long, val durationMs: Long,
     internal val updatedAt: Long = 0, internal val rowId: Long = 0,
@@ -30,8 +35,20 @@ data class HistoryEntry(
 
 internal const val RESUME_MIN_MS = 5_000L
 private const val END_MARGIN_MS = 15_000L
-private const val RESUMABLE = "position_ms >= $RESUME_MIN_MS AND " +
-    "(duration_ms IS NULL OR duration_ms - position_ms > $END_MARGIN_MS)"
+internal const val RESUMABLE = "position_ms >= $RESUME_MIN_MS AND " +
+    "(duration_ms IS NULL OR duration_ms - position_ms > min($END_MARGIN_MS, duration_ms / 4))"
+
+// Public metadata only: never archive signed links, per-request tokens or arbitrary external URLs.
+internal fun Video.replacementCover(fresh: Video): String? {
+    if (storageId != fresh.storageId || thumbnail == fresh.thumbnail) return null
+    val cover = fresh.thumbnail.toHttpUrlOrNull() ?: return null
+    val host = site.base.removePrefix("https://")
+    if (!cover.isHttps || cover.port != 443 || cover.username.isNotEmpty() || cover.password.isNotEmpty() ||
+        cover.query != null || cover.fragment != null || cover.encodedPath == "/") return null
+    if (cover.host != host && !cover.host.endsWith(".$host") &&
+        !(site == Site.HANIME && cover.host == "vdownload.hembed.com")) return null
+    return cover.toString()
+}
 
 internal fun nowSeconds() = System.currentTimeMillis() / 1000L
 internal val Video.storageId get() = if (site == Site.HANIME) "hanime1:$id" else id
@@ -45,7 +62,7 @@ private fun Cursor.text(column: String) = getString(getColumnIndexOrThrow(column
 private fun Cursor.libraryPublication(anchor: String = "added_at") =
     storedPublication(text("published_label"), getLong(getColumnIndexOrThrow(anchor)))
 
-private fun Cursor.video(library: Boolean): Video {
+internal fun Cursor.video(library: Boolean): Video {
     val key = text("video_id")
     val site = if (key.startsWith("hanime1:")) Site.HANIME else Site.R34
     val id = key.removePrefix("hanime1:")
@@ -68,6 +85,8 @@ class LocalStore internal constructor(context: Context, path: String) :
     constructor(context: Context) : this(context,
         File(context.getDir("flutter", Context.MODE_PRIVATE), "flule34.sqlite").absolutePath)
     private val app = context.applicationContext
+    internal fun bundledFolderName(name: String) =
+        ((app as? HaruApp)?.localizedContext() ?: app).getString(R.string.shelves_preset_name, name)
 
     init { setWriteAheadLoggingEnabled(true) }
 
@@ -82,6 +101,67 @@ class LocalStore internal constructor(context: Context, path: String) :
 
     private val revision = MutableStateFlow(0L)
     internal val libraryRevision = revision.asStateFlow()
+
+    private val localLock = Mutex()
+    private val localChanges = MutableStateFlow(0L)
+    val localRevision = localChanges.asStateFlow()
+
+    // Queue mutations before dispatch to IO. Even if the caller is cancelled on the
+    // way back, a committed change must still invalidate the UI.
+    private suspend fun changeLocal(block: (SQLiteDatabase) -> Boolean) {
+        localLock.withLock {
+            withDb { db ->
+                if (runTransaction(db, block)) localChanges.update { it + 1 }
+            }
+        }
+    }
+
+    suspend fun containsLocal(shelf: LocalShelf, video: Video): Boolean =
+        withDb { it.hasLocalVideo(shelf, video) }
+
+    suspend fun setLocal(shelf: LocalShelf, video: Video, enabled: Boolean) = changeLocal { db ->
+        if (enabled) db.addLocalVideo(shelf, video) else db.deleteLocalVideos(shelf, listOf(video))
+    }
+
+    suspend fun recordVisit(video: Video, enabled: () -> Boolean) = changeLocal { db ->
+        enabled() && db.addLocalVideo(LocalShelf.BROWSE, video, revisit = true)
+    }
+
+    suspend fun localVideos(
+        shelf: LocalShelf, query: String = "", site: Site? = null, limit: Int = 50, offset: Int = 0,
+        filter: WatchFilter = WatchFilter.ALL,
+    ): List<LocalEntry> = withHistoryDb { it.readLocalVideos(shelf, query, site, limit, offset, filter) }
+
+    internal suspend fun searchLocalVideos(
+        shelf: LocalShelf, translations: TranslationQuery, site: Site?, limit: Int, offset: Int, filter: WatchFilter,
+    ): List<LocalEntry> = withHistoryDb {
+        it.readLocalVideos(shelf, translations.query, site, limit, offset, filter, translations)
+    }
+
+    suspend fun removeLocal(shelf: LocalShelf, videos: List<Video>) = historyLock.withLock {
+        changeLocal { db ->
+            val changed = db.deleteLocalVideos(shelf, videos)
+            (shelf == LocalShelf.BROWSE && db.deleteVideos("playback_positions", videos)) || changed
+        }
+    }
+
+    // Privacy settings clear these sources separately. History management removes both.
+    suspend fun clearVisits() = changeLocal { it.clearLocalVideos(LocalShelf.BROWSE) }
+
+    suspend fun clearLocal(shelf: LocalShelf) = historyLock.withLock {
+        changeLocal { db ->
+            val changed = db.clearLocalVideos(shelf)
+            (shelf == LocalShelf.BROWSE && db.delete("playback_positions", null, null) > 0) || changed
+        }
+    }
+
+    suspend fun clearCompletedLater() = historyLock.withLock {
+        changeLocal { db ->
+            db.delete("local_shelf_videos", "profile=? AND shelf=? AND video_id IN " +
+                "(SELECT video_id FROM playback_positions WHERE completed=1)",
+                arrayOf("local", LocalShelf.LATER.name)) > 0
+        }
+    }
 
     internal suspend fun <T> libraryTransaction(
         changed: (T) -> Boolean = { true }, block: (SQLiteDatabase) -> T,
@@ -112,37 +192,61 @@ class LocalStore internal constructor(context: Context, path: String) :
 
     suspend fun record(video: Video, positionMs: Long, durationMs: Long, enabled: () -> Boolean = { true }) {
         if (durationMs <= 0) return
-        val position = if (durationMs - positionMs <= END_MARGIN_MS) 0L else positionMs.coerceAtLeast(0L)
         historyLock.withLock {
-            if (enabled()) recordPosition(video, position, durationMs)
+            changeLocal { db ->
+                if (!enabled() || positionMs <= 0) return@changeLocal false
+                // Near-end resume points are discarded. For short clips, merely starting
+                // playback is not evidence that the viewer reached the end.
+                val completed = durationMs - positionMs <= minOf(END_MARGIN_MS, durationMs / 4)
+                val resume = if (completed) 0L else positionMs
+                recordPosition(db, video, resume, durationMs, completed)
+                true
+            }
         }
     }
 
-    private suspend fun recordPosition(video: Video, position: Long, durationMs: Long) {
-        transaction { db ->
-            // The download queue reconstructs R34 links as /video/<id>/video/. Keep the
-            // last known metadata when a local copy or a restored route is less complete.
-            val slug = video.slug
-            val placeholder = video.site == Site.R34 && (slug == "video" || slug == video.id)
-            // A singleton LEFT JOIN also emits one row on the first save. REPLACE keeps
-            // the rowid tie-breaker in playback order even within a single second.
-            val title = video.title.takeUnless { placeholder || it.isBlank() || it == video.id }.orEmpty()
-            val thumbnail = video.thumbnail.takeUnless { placeholder || it.isBlank() }.orEmpty()
-            db.execSQL("""
-                INSERT OR REPLACE INTO playback_positions
-                (video_id,title,slug,thumbnail_url,duration_label,position_ms,duration_ms,updated_at)
-                SELECT ?,coalesce(nullif(?,''),nullif(nullif(title,''),?),?),
-                    coalesce(nullif(?,''),nullif(slug,''),?),
-                    coalesce(nullif(?,''),nullif(thumbnail_url,''),?),
-                    coalesce(nullif(?,''),duration_label,''),?,?,?
-                FROM (SELECT 1) LEFT JOIN playback_positions ON video_id=?
-            """, arrayOf<Any>(video.storageId, title, video.id, video.title.ifBlank { video.id },
-                if (placeholder) "" else slug, slug, thumbnail, video.thumbnail,
-                video.duration.trim(), position, durationMs, nowSeconds(), video.storageId))
-            if (video.preview.isNotBlank()) db.execSQL(
-                "UPDATE local_library_videos SET preview_url=? WHERE video_id=? AND preview_url IS NOT ?",
-                arrayOf(video.preview, video.storageId, video.preview))
+    suspend fun markCompleted(videos: List<Video>, completed: Boolean, enabled: () -> Boolean = { true }) =
+        historyLock.withLock {
+            changeLocal { db ->
+                check(enabled())
+                var changed = false
+                for (video in videos.distinctBy { it.storageId }) {
+                    if (completed) {
+                        recordPosition(db, video, 0, 0, true)
+                        changed = true
+                    } else if (db.delete("playback_positions", "video_id=? AND completed=1",
+                            arrayOf(video.storageId)) > 0) changed = true
+                }
+                changed
+            }
         }
+
+    private fun recordPosition(db: SQLiteDatabase, video: Video, position: Long, durationMs: Long, completed: Boolean) {
+        // The download queue reconstructs R34 links as /video/<id>/video/. Keep the
+        // last known metadata when a local copy or a restored route is less complete.
+        val slug = video.slug
+        val placeholder = video.site == Site.R34 && (slug == "video" || slug == video.id)
+        // A singleton LEFT JOIN also emits one row on the first save. REPLACE keeps
+        // the rowid tie-breaker in playback order even within a single second.
+        val title = video.title.takeUnless { placeholder || it.isBlank() || it == video.id }.orEmpty()
+        val thumbnail = video.thumbnail.takeUnless { placeholder || it.isBlank() }.orEmpty()
+        db.execSQL("""
+            INSERT OR REPLACE INTO playback_positions
+            (video_id,title,slug,thumbnail_url,duration_label,position_ms,duration_ms,updated_at,completed,search_text)
+            SELECT ?,coalesce(nullif(?,''),nullif(nullif(title,''),?),?),
+                coalesce(nullif(?,''),nullif(slug,''),?),
+                coalesce(nullif(?,''),nullif(thumbnail_url,''),?),
+                coalesce(nullif(?,''),duration_label,''),?,coalesce(nullif(?,0),duration_ms),?,?,
+                coalesce(nullif(?,''),search_text,?)
+            FROM (SELECT 1) LEFT JOIN playback_positions ON video_id=?
+        """, arrayOf<Any>(video.storageId, title, video.id, video.title.ifBlank { video.id },
+            if (placeholder) "" else slug, slug, thumbnail, video.thumbnail,
+            video.duration.trim(), position, durationMs, nowSeconds(), if (completed) 1 else 0,
+            if (title.isBlank()) "" else listOf(title, video.author, video.id).joinToString("\n").lowercase(),
+            (video.title + "\n" + video.id).lowercase(), video.storageId))
+        if (video.preview.isNotBlank()) db.execSQL(
+            "UPDATE local_library_videos SET preview_url=? WHERE video_id=? AND preview_url IS NOT ?",
+            arrayOf(video.preview, video.storageId, video.preview))
     }
 
     suspend fun position(video: Video): Long = withHistoryDb { db ->
@@ -178,10 +282,12 @@ class LocalStore internal constructor(context: Context, path: String) :
     }
 
     suspend fun removeHistory(video: Video) = withHistoryDb { db ->
-        db.execSQL("DELETE FROM playback_positions WHERE video_id=?", arrayOf(video.storageId))
+        if (db.delete("playback_positions", "video_id=?", arrayOf(video.storageId)) > 0) localChanges.update { it + 1 }
     }
 
-    private fun SQLiteDatabase.clearPlaybackPositions() = execSQL("DELETE FROM playback_positions")
+    private fun SQLiteDatabase.clearPlaybackPositions() {
+        if (delete("playback_positions", null, null) > 0) localChanges.update { it + 1 }
+    }
 
     suspend fun clearHistory() = withHistoryDb { it.clearPlaybackPositions() }
 
@@ -202,9 +308,10 @@ class LocalStore internal constructor(context: Context, path: String) :
             userId) { it.getString(0) }
     }
 
-    suspend fun recordSearch(query: String, userId: String = "local") {
+    suspend fun recordSearch(query: String, userId: String = "local", enabled: () -> Boolean = { true }) {
         val display = query.trim().ifEmpty { return }
         transaction { db ->
+            if (!enabled()) return@transaction
             db.execSQL("INSERT OR IGNORE INTO user_accounts(user_id) VALUES (?)", arrayOf(userId))
             db.execSQL("""
                 INSERT OR REPLACE INTO search_histories(user_id, normalized_query, display_query, last_searched_at)
@@ -236,14 +343,21 @@ class LocalStore internal constructor(context: Context, path: String) :
         seeded = true
     }
 
+    internal val defaultFolderName: String
+        get() = ((app as? HaruApp)?.localizedContext() ?: app).getString(R.string.local_default_folder_name)
+
     suspend fun libraries(): List<LocalLibrary> {
         seedIfNeeded()
         return withDb { db ->
             db.rows("""
-                SELECT l.id,l.name,count(v.video_id) FROM local_libraries l
+                SELECT l.id,l.name,count(v.video_id),l.is_default FROM local_libraries l
                 LEFT JOIN local_library_videos v ON v.library_id=l.id GROUP BY l.id
-                ORDER BY l.updated_at DESC,l.name
-            """) { LocalLibrary(it.getLong(0), it.getString(1), it.getInt(2)) }
+                ORDER BY l.is_default DESC,l.updated_at DESC,l.name
+            """) {
+                val pinned = it.getInt(3) == 1
+                LocalLibrary(it.getLong(0), if (pinned) defaultFolderName else it.getString(1),
+                    it.getInt(2), isDefault = pinned)
+            }
         }
     }
 
@@ -296,24 +410,52 @@ class LocalStore internal constructor(context: Context, path: String) :
         }
     }
 
-    internal suspend fun videosById(libraryId: Long, ids: List<String>): List<Video> = withDb { db ->
+    internal suspend fun videosById(libraryId: Long, ids: List<String>): List<Video> =
+        withDb { db -> videosByKey(db, libraryId, ids) }
+
+    private fun videosByKey(db: SQLiteDatabase, libraryId: Long, ids: List<String>): List<Video> {
         val byId = ids.chunked(500).flatMap { batch ->
             val marks = batch.joinToString(",") { "?" }
             db.rows("SELECT * FROM local_library_videos WHERE library_id=? AND video_id IN ($marks)",
                 libraryId.toString(), *batch.toTypedArray()) { it.video(true) }
         }.associateBy { it.storageId }
-        ids.mapNotNull { byId[it] }
+        return ids.mapNotNull { byId[it] }
     }
 
-    suspend fun createLibrary(name: String): Long = libraryTransaction { it.newLibrary(name) }
+    // Compare-and-set: never recreate removed entries or overwrite a more recent edit/import.
+    internal suspend fun repairFolderCover(original: Video, fresh: Video, privateMode: () -> Boolean) {
+        val cover = original.replacementCover(fresh) ?: return
+        libraryTransaction(changed = { it > 0 }) { db ->
+            if (privateMode()) return@libraryTransaction 0
+            val data = ContentValues().apply {
+                put("thumbnail_url", cover)
+                if (original.duration.isBlank() && fresh.duration.isNotBlank()) put("duration_label", fresh.duration)
+            }
+            db.update("local_library_videos", data,
+                "video_id=? AND coalesce(thumbnail_url,'')=? AND coalesce(duration_label,'')=?",
+                arrayOf(original.storageId, original.thumbnail, original.duration))
+        }
+    }
+
+    suspend fun createLibrary(name: String): Long = libraryTransaction {
+        require(!name.trim().equals(defaultFolderName, ignoreCase = true))
+        it.newLibrary(name)
+    }
+
+    private fun requireMutableFolder(db: SQLiteDatabase, id: Long) {
+        require(db.rows("SELECT is_default FROM local_libraries WHERE id=?", id.toString()) { it.getInt(0) }
+            .singleOrNull() == 0)
+    }
 
     suspend fun renameLibrary(id: Long, name: String) = libraryTransaction { db ->
-        require(name.isNotBlank())
+        requireMutableFolder(db, id)
+        require(name.isNotBlank() && !name.trim().equals(defaultFolderName, ignoreCase = true))
         db.execSQL("UPDATE local_libraries SET name=?,normalized_name=?,updated_at=? WHERE id=?",
             arrayOf<Any>(name.trim(), name.trim().lowercase(), nowSeconds(), id))
     }
 
     suspend fun deleteLibrary(id: Long) = libraryTransaction { db ->
+        requireMutableFolder(db, id)
         db.execSQL("""
             UPDATE curated_library_seeds SET dismissed=1 WHERE seed_key IN
             (SELECT seed_key FROM local_libraries WHERE id=?)
@@ -322,6 +464,7 @@ class LocalStore internal constructor(context: Context, path: String) :
     }
 
     suspend fun createLibraryWithVideo(name: String, video: Video) = libraryTransaction { db ->
+        require(!name.trim().equals(defaultFolderName, ignoreCase = true))
         putLibraryVideo(db, db.newLibrary(name), video)
     }
 
@@ -361,13 +504,65 @@ class LocalStore internal constructor(context: Context, path: String) :
         db.execSQL("UPDATE local_libraries SET updated_at=? WHERE id=?", arrayOf<Any>(nowSeconds(), libraryId))
     }
 
-    suspend fun removeFromLibrary(libraryId: Long, video: Video) {
+    // Commit just the delta: a concurrent change to an unrelated folder must not be undone.
+    suspend fun updateMembership(video: Video, add: Set<Long>, remove: Set<Long>) {
+        require(add.intersect(remove).isEmpty())
         libraryTransaction<Boolean>(changed = { it }) { db ->
-            val count = db.delete("local_library_videos", "library_id=? AND video_id=?",
-                arrayOf(libraryId.toString(), video.storageId))
-            if (count > 0) touchLibrary(db, libraryId)
-            count > 0
+            val removed = remove.map { id -> removeRows(db, id, listOf(video)) }.any { it }
+            addRows(db, add, listOf(video)) || removed
         }
+    }
+
+    suspend fun addToFolders(ids: Set<Long>, videos: List<Video>) {
+        require(ids.isNotEmpty())
+        libraryTransaction<Boolean>(changed = { it }) { db -> addRows(db, ids, videos) }
+    }
+
+    private fun addRows(db: SQLiteDatabase, ids: Set<Long>, videos: List<Video>): Boolean {
+        var changed = false
+        val unique = videos.distinctBy { it.storageId }
+        for (id in ids) {
+            for (batch in unique.chunked(500)) {
+                val existing = db.rows("SELECT video_id FROM local_library_videos WHERE library_id=? " +
+                    "AND video_id IN (${batch.joinToString { "?" }})", id.toString(),
+                    *batch.map { it.storageId }.toTypedArray()) { it.getString(0) }.toSet()
+                for (video in batch) if (video.storageId !in existing) {
+                    putLibraryVideo(db, id, video)
+                    changed = true
+                }
+            }
+        }
+        return changed
+    }
+
+    suspend fun transferToFolder(id: Long, targetId: Long, videos: List<Video>, move: Boolean) {
+        require(id != targetId)
+        libraryTransaction<Boolean>(changed = { it }) { db ->
+            val members = videosByKey(db, id, videos.distinctBy { it.storageId }.map { it.storageId })
+            check(members.size == videos.map { it.storageId }.toSet().size)
+            val added = addRows(db, setOf(targetId), members)
+            (move && removeRows(db, id, members)) || added
+        }
+    }
+
+    suspend fun clearFolder(id: Long) {
+        libraryTransaction<Boolean>(changed = { it }) { db ->
+            val cleared = db.delete("local_library_videos", "library_id=?", arrayOf(id.toString())) > 0
+            if (cleared) touchLibrary(db, id)
+            cleared
+        }
+    }
+
+    suspend fun removeFromLibrary(libraryId: Long, video: Video) = removeFromFolder(libraryId, listOf(video))
+
+    suspend fun removeFromFolder(id: Long, videos: List<Video>) {
+        libraryTransaction<Boolean>(changed = { it }) { db -> removeRows(db, id, videos) }
+    }
+
+    private fun removeRows(db: SQLiteDatabase, id: Long, videos: List<Video>): Boolean {
+        val removed = db.deleteVideos("local_library_videos", videos, "library_id=?", id.toString())
+        if (removed) touchLibrary(db, id)
+        return removed
     }
 }
 

@@ -76,6 +76,17 @@ fun createClient(context: Context): OkHttpClient = OkHttpClient.Builder()
         }
     }.build()
 
+// Public availability checks must not read, mutate, or replay a browser login.
+// Keep the transport settings, but never follow a login/challenge redirect or retry.
+internal fun OkHttpClient.publicChecks() = newBuilder()
+    .cookieJar(CookieJar.NO_COOKIES)
+    .authenticator(okhttp3.Authenticator.NONE)
+    .cache(null)
+    .followRedirects(false)
+    .retryOnConnectionFailure(false)
+    .callTimeout(12, TimeUnit.SECONDS)
+    .build()
+
 internal class UnrecognizedFeed(site: Site) : IOException("Unrecognized ${site.name} listing")
 class VerificationRequired(val url: String) : IOException("Verification required")
 class HttpFailure(val status: Int, val retryAfterMs: Long? = null) : IOException("HTTP $status")
@@ -120,6 +131,8 @@ internal class PageResponse(response: Response, maxBytes: Long) {
     constructor(response: Response) : this(response, PAGE_LIMIT_BYTES)
 
     val code = response.code
+    // The last hop may be a login or error endpoint that itself returns 404.
+    val route = generateSequence(response) { it.priorResponse }.map { it.request.url }.toList()
     val headers: Headers = response.headers
     val isRedirect = response.isRedirect
     val isSuccessful = response.isSuccessful
@@ -158,17 +171,27 @@ internal suspend fun OkHttpClient.getPage(url: HttpUrl, page: Int = 1): String =
 
 // null means an explicit pagination 404. A blank 200 is still subject to page validation.
 internal suspend fun OkHttpClient.getPageOrEnd(url: HttpUrl, page: Int): String? {
+    val response = fetchPage(url, page)
+    if (response.code == 404 && page > 1) return null
+    if (!response.isSuccessful) throw HttpFailure(response.code, retryAfterMs(response.headers["Retry-After"]))
+    return response.body
+}
+
+internal suspend fun OkHttpClient.fetchPage(url: HttpUrl, page: Int = 1, probe: Boolean = false): PageResponse {
     val request = Request.Builder().url(url)
+        .apply { if (probe) header("Cache-Control", "no-cache, no-store") }
         .header("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8").build()
     var attempt = 0
     while (true) {
         val response = newCall(request).readPage()
-        if (response.code == 404 && page > 1) return null
-        if (isChallenge(response.body)) throw VerificationRequired(url.toString())
-        if (response.code in 200..299) return response.body
+        if (response.code == 404 && page > 1) return response
+        if (response.headers["cf-mitigated"].equals("challenge", true) || isChallenge(response.body)) {
+            throw VerificationRequired(url.toString())
+        }
+        if (response.isSuccessful || probe) return response
         val retry = retryAfterMs(response.headers["Retry-After"])
         if (attempt >= 2 || response.code !in setOf(429, 500, 502, 503, 504) || (retry ?: 0L) > 2000L) {
-            throw HttpFailure(response.code, retry)
+            return response
         }
         delay(retry ?: (250L shl attempt))
         attempt++

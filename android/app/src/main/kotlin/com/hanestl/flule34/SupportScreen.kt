@@ -42,8 +42,8 @@ internal fun HelpInfo(icon: ImageVector, title: Int, body: String) {
 
 @Composable
 private fun HelpAction(icon: ImageVector, title: Int, hint: Int, trailing: ImageVector, onClick: () -> Unit) {
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = androidx.compose.ui.graphics.RectangleShape,
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent)) {
         ListItem(colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             leadingContent = { Icon(icon, null) },
             headlineContent = { Text(stringResource(title)) },
@@ -61,14 +61,17 @@ internal fun HelpScreen(diagnostics: () -> Unit) {
         HelpInfo(Icons.Outlined.Download, R.string.support_files_title,
             stringResource(R.string.support_files, "Download/$PUBLIC_FOLDER"))
         HelpInfo(Icons.Outlined.PlayCircleOutline, R.string.support_playback_title, stringResource(R.string.support_playback))
-        HelpAction(Icons.Outlined.BugReport, R.string.support_diagnostics, R.string.support_diagnostics_hint,
-            Icons.Default.ChevronRight, diagnostics)
-        HelpAction(Icons.Outlined.Feedback, R.string.support_feedback, R.string.support_feedback_hint,
-            Icons.AutoMirrored.Outlined.OpenInNew) {
-            try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, "https://rule34video.com/feedback/".toUri()))
-            } catch (_: ActivityNotFoundException) {
-                Toast.makeText(context, R.string.haru_failed, Toast.LENGTH_SHORT).show()
+        PreferenceGroup {
+            HelpAction(Icons.Outlined.BugReport, R.string.support_diagnostics, R.string.support_diagnostics_hint,
+                Icons.Default.ChevronRight, diagnostics)
+            PreferenceDivider()
+            HelpAction(Icons.Outlined.Feedback, R.string.support_feedback, R.string.support_feedback_hint,
+                Icons.AutoMirrored.Outlined.OpenInNew) {
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, "https://rule34video.com/feedback/".toUri()))
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(context, R.string.haru_failed, Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
