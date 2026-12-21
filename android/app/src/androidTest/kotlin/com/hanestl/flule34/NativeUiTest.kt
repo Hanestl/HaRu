@@ -1079,7 +1079,7 @@ class NativeUiTest {
                             marks.confirm(item.path, false)
                         }
                     }) { _, _ -> error("Unexpected search") }
-                    VideoMetadata(data, marks = marks) { _, _ -> error("Unexpected search") }
+                    VideoMetadata(data) { _, _ -> error("Unexpected search") }
                 }
             }
         }
@@ -1100,65 +1100,6 @@ class NativeUiTest {
         ui.runOnIdle { check(writes == 1 && !marks.subscribed(artist.path)) }
         ui.onNode(bell).assertDoesNotExist()
         avatar.assertIsDisplayed().assertHeightIsEqualTo(36.dp)
-    }
-
-    @Test fun followPickerDoesNotOfferSubscribeForAnUnseenPage() {
-        val first = com.hanestl.flule34.account.FollowTarget("model", "1", "One", "/models/one/")
-        val second = first.copy(id = "2", name = "Two", path = "/models/two/")
-        var retry = false
-        var writes = 0
-        ui.setContent {
-            OfflineReviewTheme {
-                com.hanestl.flule34.account.FollowPicker(listOf(first, second), load = { page ->
-                    if (retry && page > 1) emptyList() else listOf(CollectionItem(first.id, first.name, first.path))
-                }, write = { target, enable -> check(target == second && enable); writes++ }, close = {})
-            }
-        }
-        val again = hasText(app.getString(R.string.account_retry))
-        val subscribe = hasText(app.getString(R.string.account_follow))
-        val firstBell = unsubscribe(first.name)
-        awaitNode(again)
-        ui.onNode(subscribe).assertDoesNotExist()
-        ui.onNode(firstBell).assertIsDisplayed()
-        ui.onNode(unsubscribe(second.name)).assertDoesNotExist()
-        ui.runOnIdle { check(writes == 0); retry = true }
-        ui.onNode(again).performClick()
-        awaitNode(subscribe)
-        ui.onNode(subscribe).performClick()
-        ui.runOnIdle { check(writes == 1) }
-        ui.onNode(firstBell).assertIsDisplayed()
-        ui.onNode(unsubscribe(second.name)).assertIsDisplayed()
-        ui.onNodeWithText(app.getString(R.string.account_unfollow)).assertDoesNotExist()
-    }
-
-    @Test fun ruleCollectionRetriesLookupBeforeOfferingUnfollow() {
-        val target = com.hanestl.flule34.account.FollowTarget("model", "7", "Nova", "/models/nova/")
-        var retry = false
-        var intended: Boolean? = null
-        ui.setContent {
-            OfflineReviewTheme {
-                Column {
-                    com.hanestl.flule34.account.CollectionFollowRow(target, true, false, load = { page ->
-                        if (!retry) throw java.io.IOException("Offline")
-                        if (page == 1) listOf(CollectionItem("1", "Other", "/models/other/"))
-                        else listOf(CollectionItem("7", "Nova", target.path))
-                    }) { intended = it }
-                }
-            }
-        }
-        val retryLabel = hasText(app.getString(R.string.account_retry))
-        awaitNode(retryLabel)
-        ui.onNodeWithText(app.getString(R.string.account_follow)).assertDoesNotExist()
-        ui.runOnIdle { check(intended == null); retry = true }
-        ui.onNode(retryLabel).performClick()
-        val unfollow = unsubscribe(target.name)
-        awaitNode(unfollow)
-        ui.onNodeWithText(app.getString(R.string.account_unfollow)).assertDoesNotExist()
-        ui.onNode(unfollow).assertHasClickAction().performClick()
-        val confirm = detailUnsubscribeConfirmation(target.name)
-        ui.runOnIdle { check(intended == null) }
-        confirm.performClick()
-        ui.runOnIdle { check(intended == false) }
     }
 
     @Test fun ruleMetadataOpensCollectionAndReturnsDirectlyToDetail() {
@@ -1187,9 +1128,6 @@ class NativeUiTest {
             }
         }
         ui.onNodeWithText(item.title).performClick()
-        val open = hasText(app.getString(R.string.vdetail_open_collection, app.getString(R.string.feed_category)))
-        awaitNode(open)
-        ui.onNode(open).performClick()
         val back = hasContentDescription(app.getString(R.string.feed_back))
         awaitNode(back)
         ui.waitForIdle()
@@ -1235,21 +1173,30 @@ class NativeUiTest {
 
     @Test fun metadataCountsAreDisplayOnly() {
         val item = com.hanestl.flule34.network.DiscoveryItem("7", "Nova", "/models/nova/", "model", upScore = 12)
+        val category = item.copy(id = "8", title = "Blue", path = "/categories/blue/", kind = "category", downScore = 2)
+        val tag = item.copy(id = "9", title = "Cloud sample", path = "/tags/cloud/", kind = "tag", upScore = 0, downScore = 3)
         val sample = Detail(Video(Site.R34, "42", "Sample", ""), emptyList(),
-            artists = listOf(item.title), collections = listOf(item))
+            artists = listOf(item.title), categories = listOf(category.title), tags = listOf(tag.title),
+            collections = listOf(item, category, tag))
+        val opened = mutableListOf<com.hanestl.flule34.network.DiscoveryItem>()
         val current = androidx.compose.runtime.mutableStateOf(sample)
         var query = ""
         ui.setContent {
             OfflineReviewTheme {
                 Column {
                     VideoArtists(current.value) { _, name -> query = name }
-                    VideoMetadata(current.value) { _, name -> query = name }
+                    VideoMetadata(current.value, openCollection = { opened.add(it) }) { _, name -> query = name }
                 }
             }
         }
         ui.onNodeWithText("Nova · ↑12 ↓0").assertIsDisplayed()
+        ui.onNodeWithText("Blue · ↑12 ↓2").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Cloud sample · ↑0 ↓3").assertIsDisplayed().performClick()
+        ui.onNode(isDialog()).assertDoesNotExist()
+        ui.onNodeWithText(app.getString(R.string.account_follow)).assertDoesNotExist()
         captureOfflineReview("detail-votes")
         ui.runOnIdle {
+            check(opened == listOf(category, tag) && query.isEmpty())
             current.value = Detail(Video(Site.HANIME, "51", "Sample", ""), emptyList(),
                 tags = listOf("North", "South"), tagCounts = mapOf("North" to 24))
         }
@@ -2751,6 +2698,21 @@ class NativeUiTest {
         ui.onNode(hasText(app.getString(R.string.libscope_rule_confirm)) and hasAnyAncestor(isDialog())).performClick()
         awaitClosed()
         ui.runOnIdle { check(confirmed == listOf("two")) }
+    }
+
+    @Test fun historicalCategorySubscriptionCanOnlyBeOpened() {
+        val item = CollectionItem("blue", "Blue", "/categories/blue/")
+        var opened: CollectionItem? = null
+        ui.setContent {
+            MaterialTheme {
+                SubscriptionGrid(listOf(item), 1, true, { opened = it }, { error("Category is read-only") }) {}
+            }
+        }
+        ui.onNodeWithText(app.getString(R.string.feed_category)).assertIsDisplayed()
+        ui.onNode(unsubscribe(item.name)).assertDoesNotExist()
+        ui.onNodeWithText(app.getString(R.string.account_follow)).assertDoesNotExist()
+        ui.onNodeWithText(item.name).performClick()
+        ui.runOnIdle { check(opened == item) }
     }
 
     @Test fun subscriptionsSwitchColumnsAndKeepSeparateActions() {

@@ -1,0 +1,3 @@
+<resources>
+    <string name="site_request_denied">网站拒绝了请求，请刷新确认当前状态。</string>
+</resources>

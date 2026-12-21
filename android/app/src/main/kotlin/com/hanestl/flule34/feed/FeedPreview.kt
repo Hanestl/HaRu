@@ -412,7 +412,7 @@ private fun AvailableVideoMenu(
         CardPanel.PLAYLIST -> key(owner, online) {
             val loaded = buttons.actions
             if (online && current() && loaded != null) {
-                CollectionPicker(api, video, Shelf.PLAYLISTS, loaded, onVideo,
+                CollectionPicker(api, video, loaded, onVideo,
                     onPlaylistRemoved = onPlaylistRemoved, owner = owner, accountPrefs = accountPrefs, close = close)
             }
         }

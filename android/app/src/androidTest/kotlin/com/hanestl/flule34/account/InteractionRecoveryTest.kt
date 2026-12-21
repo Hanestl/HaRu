@@ -13,8 +13,10 @@ import com.hanestl.flule34.Detail
 import com.hanestl.flule34.R
 import com.hanestl.flule34.Site
 import com.hanestl.flule34.Video
+import com.hanestl.flule34.VideoArtists
 import com.hanestl.flule34.feed.CardDownload
 import com.hanestl.flule34.feed.VideoActions
+import com.hanestl.flule34.network.DiscoveryItem
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Rule
 import org.junit.Test
@@ -70,7 +72,7 @@ class InteractionRecoveryTest {
             MaterialTheme {
                 DetailInteractions(Detail(sample, emptyList()), {}, accountPrefs = preferences,
                     cached = { _, _ -> R34Buttons(Actions(favorite = true)) },
-                    fetch = { gate.await(); Actions(favorite = false) }) { actions, _, _, _, _ -> actions() }
+                    fetch = { gate.await(); Actions(favorite = false) }) { actions, _, _ -> actions() }
             }
         }
         ui.onNodeWithText(label(R.string.detail_action_favorited)).assertIsEnabled()
@@ -96,7 +98,7 @@ class InteractionRecoveryTest {
                             if (++reads == 1) rejected()
                             Actions(targets = listOf(FollowTarget("model", "1", "One", "/models/one/")))
                         }
-                    }) { actions, _, _, _, _ -> Column { actions() } }
+                    }) { actions, _, _ -> Column { actions() } }
             }
         }
         val favorite = ui.onNodeWithText(label(R.string.detail_action_favorited))
@@ -451,32 +453,109 @@ class InteractionRecoveryTest {
         ui.onNode(isToggleable()).assertIsEnabled().assertIsOn()
     }
 
-    @Test fun followCannotDismissUntilWriteCompletes() = pendingFollow(fail = false)
-    @Test fun followCanDismissAfterFailure() = pendingFollow(fail = true)
+    private val first = FollowTarget("model", "1", "One", "/models/one/")
+    private val second = FollowTarget("model", "2", "Two", "/models/two/")
 
-    private fun pendingFollow(fail: Boolean) {
-        val target = FollowTarget("model", "1", "One", "/models/one/")
-        val gate = CompletableDeferred<Unit>()
-        var open by mutableStateOf(true)
-        var writes = 0
+    private fun showRuleArtists(
+        targets: List<FollowTarget>, load: suspend (Int) -> List<CollectionItem>, onVideoRead: () -> Unit = {},
+        write: suspend (FollowTarget, Boolean) -> Unit,
+    ) {
+        preferences.edit().putString("account_R34_id", "offline").apply()
+        val detail = Detail(Video(Site.R34, "42", "Offline", ""), emptyList(),
+            artists = targets.filter { it.type == "model" }.map { it.name },
+            collections = targets.map { DiscoveryItem(it.id, it.name, it.path, it.type) })
+        val state = Actions(targets = targets)
         ui.setContent {
-            if (open) MaterialTheme {
-                FollowPicker(listOf(target), load = { emptyList() }, write = { item, enable ->
-                    check(item == target && enable)
-                    writes++
-                    gate.await()
-                    if (fail) rejected()
-                }, close = { open = false })
+            MaterialTheme {
+                DetailInteractions(detail, {}, accountPrefs = preferences,
+                    cached = { _, _ -> R34Buttons(state) }, fetch = { onVideoRead(); state },
+                    loadFollowing = { load(it) }, changeFollow = { _, target, enable -> write(target, enable) },
+                ) { actions, _, subscriptions ->
+                    Column {
+                        actions()
+                        VideoArtists(detail, collectionSubscription = subscriptions.collection) { _, _ -> error("Unexpected search") }
+                    }
+                }
             }
         }
-        val done = ui.onNodeWithText(label(R.string.account_done))
-        ui.onNodeWithText(label(R.string.account_follow)).performClick()
-        done.assertIsNotEnabled().performTouchInput { click() }
-        done.pressDialogWindowBack()
-        ui.runOnIdle { check(open && writes == 1); gate.complete(Unit) }
-        if (fail) ui.onNodeWithText(label(R.string.account_failure)).assertExists()
-        else ui.onNodeWithContentDescription(label(R.string.account_unfollow) + "，" + target.name).assertExists()
-        done.assertIsEnabled().performClick()
-        ui.runOnIdle { check(!open && writes == 1) }
+    }
+
+    private fun unsubscribe(target: FollowTarget) =
+        ui.onNodeWithContentDescription(label(R.string.account_unfollow) + "，" + target.name)
+
+    @Test fun categoriesAndTagsDoNotTriggerSubscriptionLookup() {
+        var reads = 0
+        showRuleArtists(listOf(FollowTarget("category", "1", "Blue", "/categories/blue/"),
+            FollowTarget("tag", "2", "Cloud", "/tags/cloud/")), load = { reads++; emptyList() }) { _, _ ->
+            error("Unexpected write")
+        }
+        ui.onNodeWithText(label(R.string.account_lists)).assertIsEnabled()
+        ui.runOnIdle { check(reads == 0) }
+    }
+
+    @Test fun detailArtistsDoNotOfferSubscribeForAnUnseenPage() {
+        var retry = false
+        var writes = 0
+        showRuleArtists(listOf(first, second), load = { page ->
+            if (retry && page > 1) emptyList() else listOf(CollectionItem(first.id, first.name, first.path))
+        }) { target, enable -> check(target == second && enable); writes++ }
+        val subscribe = ui.onNodeWithText(label(R.string.account_follow))
+        subscribe.assertDoesNotExist()
+        unsubscribe(first).assertIsDisplayed()
+        unsubscribe(second).assertDoesNotExist()
+        ui.runOnIdle { check(writes == 0); retry = true }
+        ui.onNodeWithText(label(R.string.account_retry)).performClick()
+        subscribe.assertIsEnabled().performClick()
+        ui.runOnIdle { check(writes == 1) }
+        unsubscribe(first).assertIsDisplayed()
+        unsubscribe(second).assertIsDisplayed()
+    }
+
+    @Test fun detailArtistRetriesLookupBeforeOfferingUnfollow() {
+        var retry = false
+        var intended: Boolean? = null
+        showRuleArtists(listOf(second), load = { page ->
+            if (!retry) throw java.io.IOException("Offline")
+            val row = if (page == 1) first else second
+            listOf(CollectionItem(row.id, row.name, row.path))
+        }) { item, enable -> check(item == second); intended = enable }
+        ui.onNodeWithText(label(R.string.account_follow)).assertDoesNotExist()
+        ui.runOnIdle { check(intended == null); retry = true }
+        ui.onNodeWithText(label(R.string.account_retry)).performClick()
+        unsubscribe(second).assertIsEnabled().performClick()
+        val prompt = instrumentation.targetContext.getString(R.string.libscope_rule_unsubscribe_prompt, second.name)
+        ui.onNodeWithText(prompt).assertIsDisplayed()
+        ui.runOnIdle { check(intended == null) }
+        ui.onNodeWithText(label(R.string.libscope_rule_confirm)).performClick()
+        ui.runOnIdle { check(intended == false) }
+    }
+
+    @Test fun artistFollowBlocksDuplicateWritesUntilSuccess() = pendingFollow(fail = false)
+    @Test fun failedArtistFollowKeepsTheOriginalAction() = pendingFollow(fail = true)
+
+    private fun pendingFollow(fail: Boolean) {
+        val gate = CompletableDeferred<Unit>()
+        var writes = 0
+        var reads = 0
+        showRuleArtists(listOf(first), load = { emptyList() }, onVideoRead = { reads++ }) { item, enable ->
+            check(item == first && enable)
+            writes++
+            gate.await()
+            if (fail) rejected()
+        }
+        val subscribe = ui.onNodeWithText(label(R.string.account_follow))
+        val before = ui.runOnIdle { reads }
+        subscribe.assertIsEnabled().performClick()
+        subscribe.assertIsNotEnabled().performTouchInput { click() }
+        ui.runOnIdle { check(writes == 1); gate.complete(Unit) }
+        if (fail) {
+            ui.onNodeWithText(label(R.string.account_failure)).assertExists()
+            subscribe.assertIsEnabled()
+            unsubscribe(first).assertDoesNotExist()
+        } else {
+            unsubscribe(first).assertIsEnabled()
+            subscribe.assertDoesNotExist()
+        }
+        ui.runOnIdle { check(writes == 1 && reads == before) }
     }
 }

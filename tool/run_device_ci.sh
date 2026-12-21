@@ -52,7 +52,7 @@ excluded=com.hanestl.flule34.player.SiteDecodeTest,com.hanestl.flule34.downloads
 args=(-e notClass "$excluded")
 result="$RUNNER_TEMP/haru-tests.log"
 run_suite() {
-  adb shell am instrument -w "${args[@]}" "$@" "$runner" | tr -d '\r' | tee "$result"
+  timeout --kill-after=20s 18m adb shell am instrument -w "${args[@]}" "$@" "$runner" | tr -d '\r' | tee "$result"
 }
 # Discovery uses the same filters as execution. A partial or crashed run cannot pass.
 count_tests() {
@@ -61,9 +61,29 @@ count_tests() {
 run_suite -e log true
 expected=$(count_tests)
 [[ "$expected" =~ ^[0-9]+$ && "$expected" -gt 0 ]]
-run_suite
-actual=$(count_tests)
-if [[ "$actual" != "$expected" ]]; then
-  echo "Expected $expected offline tests on API $api; completed ${actual:-none}." >&2
-  exit 1
-fi
+
+# The API 29 emulator exhausted its heap partway through NativeUiTest. Start
+# fresh instrumentation processes without clearing the emulator or skipping tests.
+shards=1
+if [[ "$api" == 29 ]]; then shards=8; fi
+total=0
+for ((i=0; i<shards; i++)); do
+  shard=()
+  planned=$expected
+  if (( shards > 1 )); then
+    shard=(-e numShards "$shards" -e shardIndex "$i")
+    run_suite "${shard[@]}" -e log true
+    planned=$(count_tests)
+    [[ "$planned" =~ ^[0-9]+$ && "$planned" -gt 0 ]]
+  fi
+  echo "API $api batch $((i+1))/$shards: $planned tests"
+  run_suite "${shard[@]}"
+  actual=$(count_tests)
+  if [[ "$actual" != "$planned" ]]; then
+    echo "Expected $planned offline tests on API $api in batch $((i+1)); completed ${actual:-none}." >&2
+    exit 1
+  fi
+  total=$((total + actual))
+done
+echo "API $api: completed $total of $expected offline tests"
+[[ "$total" == "$expected" ]]

@@ -1,0 +1,3 @@
+<resources>
+    <string name="site_request_denied">サイトがリクエストを拒否しました。更新して現在の状態を確認してください。</string>
+</resources>

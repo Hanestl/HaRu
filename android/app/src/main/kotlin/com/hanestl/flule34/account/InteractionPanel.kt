@@ -33,7 +33,7 @@ import kotlinx.coroutines.CancellationException
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InteractionPanel(detail: Detail, onVideo: (Video) -> Unit) {
-    DetailInteractions(detail, onVideo) { actions, comments, _, _, _ ->
+    DetailInteractions(detail, onVideo) { actions, comments, _ ->
         Column(Modifier.padding(horizontal = 12.dp)) {
             actions()
             comments(rememberLazyListState())
@@ -178,33 +178,15 @@ private fun rememberDetailLookup(
 }
 
 @Composable
-internal fun CollectionFollowRow(
-    target: FollowTarget, signedIn: Boolean, busy: Boolean, load: suspend (Int) -> List<CollectionItem>,
-    change: (Boolean) -> Unit,
-) {
-    val marks = remember(target, signedIn) { CollectionMarks() }
-    val lookup = rememberDetailLookup(marks, if (signedIn) setOf(target.path) else emptySet(), load)
-    val action = if (signedIn) lookup.action(target, busy, change) else ArtistSubscription(false, busy) { change(true) }
-    CollectionFollowRow(target.name, action)
-}
-
-@Composable
-private fun CollectionFollowRow(name: String, action: ArtistSubscription) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(name, Modifier.weight(1f))
-        DetailSubscriptionButton(name, action)
-    }
-}
-
-@Composable
 internal fun DetailInteractions(
     detail: Detail, onVideo: (Video) -> Unit,
     cached: AccountApi.(Video, String?) -> R34Buttons = AccountApi::cachedButtons,
     fetch: suspend AccountApi.(Video) -> Actions = AccountApi::actions,
+    loadFollowing: suspend AccountApi.(Int) -> List<CollectionItem> = { page(Shelf.FOLLOWING, it).items },
+    changeFollow: suspend AccountApi.(Video, FollowTarget, Boolean) -> Unit = AccountApi::follow,
     accountPrefs: android.content.SharedPreferences = app().prefs,
     content: @Composable (actions: @Composable () -> Unit, comments: @Composable (LazyListState) -> Unit,
-                          subscriptions: DetailSubscriptions, marks: CollectionMarks,
-                          collectionAction: @Composable (DiscoveryItem, () -> Unit) -> Unit) -> Unit,
+                          subscriptions: DetailSubscriptions) -> Unit,
 ) = key(detail.video.site, detail.video.id) {
     val video = detail.video
     val api = accountApi(video.site)
@@ -222,7 +204,7 @@ internal fun DetailInteractions(
     var buttons by remember(owner) { mutableStateOf(api.cached(video, owner)) }
     val actions = buttons.actions
     var initialRows by remember(owner) { mutableStateOf<List<Comment>?>(null) }
-    var picker by remember(owner) { mutableStateOf<Shelf?>(null) }
+    var picker by remember(owner) { mutableStateOf(false) }
     val marks = remember(owner) { CollectionMarks() }
     val paths = remember(owner, detail.collections, actions?.targets) {
         if (hanime || owner.isNullOrBlank()) emptySet()
@@ -230,7 +212,7 @@ internal fun DetailInteractions(
     }
     val lookup = rememberDetailLookup(marks, paths) { page ->
         if (accountPrefs.getString(accountKey, null) != owner) throw CancellationException("Account changed")
-        api.page(Shelf.FOLLOWING, page).items
+        api.loadFollowing(page)
     }
     fun current() = accountPrefs.getString(accountKey, null) == owner
     fun authenticated() = !owner.isNullOrBlank() && current()
@@ -262,6 +244,8 @@ internal fun DetailInteractions(
                 if (!current()) return@launchTask
                 val updated = api.cached(video, owner)
                 when {
+                    // Creator membership lives in the subscription directory, not in the video.
+                    !hanime && action == null -> Unit
                     // An immediate website read can still be stale.
                     membership != null -> buttons = R34Buttons((updated.actions ?: actions)?.copy(favorite = membership), membership)
                     hanime && updated.actions != null -> buttons = updated
@@ -280,17 +264,17 @@ internal fun DetailInteractions(
         val target = state.targets.singleOrNull()
         if (!hanime || target == null || target.type != "artist" || target.id.isBlank()) null
         else ArtistSubscription(state.subscribed, busy, marks to target) {
-            change { api.follow(video, target, !state.subscribed) }
+            change { api.changeFollow(video, target, !state.subscribed) }
         }
     }
     fun collectionSubscription(item: DiscoveryItem): ArtistSubscription? {
-        if (hanime || item.kind !in setOf("model", "category")) return null
+        if (hanime || item.kind != "model") return null
         if (owner.isNullOrBlank()) return ArtistSubscription(false, false) { login = true }
         val target = actions?.collectionTarget(item) ?: return null
         return lookup.action(target, busy) { enable ->
             if (authenticated()) change {
                 marks.update(target.path, enable) {
-                    api.follow(video, target, enable)
+                    api.changeFollow(video, target, enable)
                     lookup.cursor.restart()
                 }
             }
@@ -320,7 +304,7 @@ internal fun DetailInteractions(
                         DetailMembershipButtons(video.site, actions, pending, busy,
                             favorite = buttons.favorite ?: actions.favorite, toggle = { selected ->
                                 change(DetailMutation.Membership, membership = !selected) { api.membership(video, !selected) }
-                            }, playlist = { if (authenticated()) picker = Shelf.PLAYLISTS else login = true })
+                            }, playlist = { if (authenticated()) picker = true else login = true })
                     }
                     if (pending == null) tasks.Status(video.site, refresh)
                     if (reads.error != 0 && tasks.error == 0 && !tasks.busy) reads.Status(video.site, refresh)
@@ -333,20 +317,12 @@ internal fun DetailInteractions(
             !hanime && initialRows == null && (actions == null || it.busy || it.error != 0)
         },
             retryActions = refresh, owner = owner, revision = revision)
-    }, subscriptions, marks, { item, dismiss ->
-        collectionSubscription(item)?.let { action ->
-            CollectionFollowRow(item.title, ArtistSubscription(action.subscribed, action.busy,
-                action.identity, action.unresolved) {
-                if (!action.unresolved) dismiss()
-                action.toggle()
-            })
-        }
-    })
+    }, subscriptions)
     if (login) LoginDialog(video.site, { login = false }) { login = false; revision++; if (current()) refresh() }
-    picker?.let { shelf ->
-        CollectionPicker(api, video, shelf, actions ?: Actions(), onVideo, onFollowChanged = marks::confirm,
+    if (picker) {
+        CollectionPicker(api, video, actions ?: Actions(), onVideo,
             detailLoading = reads.busy, owner = owner, accountPrefs = accountPrefs) {
-            picker = null
+            picker = false
             if (authenticated()) {
                 channel.retire()
                 val updated = api.cached(video, owner)
@@ -459,56 +435,6 @@ private fun ActionChip(
     }
 }
 
-@Composable
-internal fun FollowPicker(
-    targets: List<FollowTarget>, load: suspend (Int) -> List<CollectionItem>,
-    write: suspend (FollowTarget, Boolean) -> Unit, close: () -> Unit,
-) {
-    val paths = remember(targets) { targets.map { it.path }.toSet() }
-    val tasks = key(paths) { rememberTasks() }
-    val lookup = remember(paths) { SubscriptionLookup(paths) }
-    val confirmed = remember(paths) { mutableMapOf<String, Boolean>() }
-    var statuses by remember(paths) { mutableStateOf(emptyMap<String, Boolean>()) }
-    val active by rememberUpdatedState(pagingResumed())
-    fun refresh() {
-        tasks.launchRead { statuses = lookup.resolve({ active }, load) + confirmed }
-    }
-    LaunchedEffect(paths) { refresh() }
-    fun dismiss() { if (!tasks.writing) close() }
-    AlertDialog(onDismissRequest = ::dismiss, title = { Text(stringResource(Shelf.FOLLOWING.label)) },
-        text = {
-            Column {
-                tasks.Status(Site.R34, ::refresh)
-                LazyColumn(Modifier.heightIn(max = 400.dp)) {
-                    items(targets, key = { it.path }) { target ->
-                        val followed = statuses[target.path]
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(target.name, Modifier.weight(1f).padding(vertical = 12.dp))
-                            if (followed != null) DetailSubscriptionButton(target.name,
-                                ArtistSubscription(followed, tasks.busy || tasks.error != 0, target) {
-                                    tasks.launchTask {
-                                        lookup.restart()
-                                        confirmed.remove(target.path)
-                                        write(target, !followed)
-                                        confirmed[target.path] = !followed
-                                        statuses = statuses + (target.path to !followed)
-                                    }
-                                })
-                        }
-                    }
-                }
-                if (!tasks.busy && tasks.error == 0 && statuses.size < paths.size) {
-                    TextButton(onClick = ::refresh) {
-                        Text(stringResource(R.string.account_retry))
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(::dismiss, enabled = !tasks.writing) { Text(stringResource(R.string.account_done)) }
-        })
-}
-
 // Only confirmed writes count. The initial selection may be incomplete, and the user
 // can undo a removal before closing the picker.
 internal class PlaylistMembershipEdits(initial: Set<String>) {
@@ -569,43 +495,34 @@ internal fun rememberPlaylistEdits(video: Video, initial: Set<String>): Playlist
 }
 
 @Composable
-internal fun CollectionPicker(api: AccountApi, video: Video, shelf: Shelf, state: Actions,
-                             onVideo: (Video) -> Unit, onFollowChanged: (String, Boolean) -> Unit = { _, _ -> },
+internal fun CollectionPicker(api: AccountApi, video: Video, state: Actions,
+                             onVideo: (Video) -> Unit,
                              onPlaylistRemoved: (String) -> Unit = {}, detailLoading: Boolean = false,
                              accountPrefs: android.content.SharedPreferences = app().prefs,
                              owner: String? = accountPrefs.getString("account_${video.site.name}_id", null), close: () -> Unit) {
     val accountKey = "account_${video.site.name}_id"
-    val openedBy = remember(accountPrefs, video.site, video.id, shelf) { owner }
+    val openedBy = remember(accountPrefs, video.site, video.id) { owner }
     fun current() = !openedBy.isNullOrBlank() && openedBy == owner &&
         accountPrefs.getString(accountKey, null) == openedBy
     if (!current()) {
         LaunchedEffect(Unit) { close() }
         return
     }
-    key(accountPrefs, openedBy, video.site, video.id, shelf) {
-        OwnerCollectionPicker(api, video, shelf, state, onVideo, onFollowChanged, onPlaylistRemoved,
+    key(accountPrefs, openedBy, video.site, video.id) {
+        OwnerCollectionPicker(api, video, state, onVideo, onPlaylistRemoved,
             detailLoading, ::current, close)
     }
 }
 
 @Composable
-private fun OwnerCollectionPicker(api: AccountApi, video: Video, shelf: Shelf, state: Actions,
-                                  onVideo: (Video) -> Unit, onFollowChanged: (String, Boolean) -> Unit,
+private fun OwnerCollectionPicker(api: AccountApi, video: Video, state: Actions,
+                                  onVideo: (Video) -> Unit,
                                   onPlaylistRemoved: (String) -> Unit, detailLoading: Boolean,
                                   current: () -> Boolean, close: () -> Unit) {
     fun checkOwner() { if (!current()) throw CancellationException("Account changed") }
     suspend fun page(number: Int, list: CollectionItem? = null): Page {
         checkOwner()
-        return api.page(shelf, number, list).also { checkOwner() }
-    }
-    if (shelf == Shelf.FOLLOWING) {
-        FollowPicker(state.targets, load = { page(it).items }, write = { target, enable ->
-            checkOwner()
-            api.follow(video, target, enable)
-            checkOwner()
-            onFollowChanged(target.path, enable)
-        }, close = close)
-        return
+        return api.page(Shelf.PLAYLISTS, number, list).also { checkOwner() }
     }
     val tasks = rememberTasks()
     val pages = rememberShelfPages(tasks) { page(it) }

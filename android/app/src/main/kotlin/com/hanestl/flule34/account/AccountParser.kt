@@ -39,7 +39,7 @@ internal fun Element.valueFor(name: String) = selectFirst("[name=$name], input#$
 private fun Element.flag(name: String) = valueFor(name).let { it == "1" || it.equals("true", true) }
 
 internal fun Actions.collectionTarget(item: com.hanestl.flule34.network.DiscoveryItem): FollowTarget? {
-    if (item.kind !in setOf("category", "model") || item.id.toLongOrNull()?.let { it > 0 } != true) return null
+    if (item.kind != "model" || item.id.toLongOrNull()?.let { it > 0 } != true) return null
     return targets.singleOrNull { it.type == item.kind && it.id == item.id && it.path == item.path }
 }
 
@@ -365,9 +365,10 @@ internal object AccountParser {
         }
         for (chip in doc.select(".js-video-vote-chip[data-item-id]")) {
             val type = chip.attr("data-item-type")
-            if (type != "category" && type != "model") continue
+            if (type != "model") continue
             val a = chip.selectFirst("a[href]") ?: continue
-            val path = site.base.toHttpUrl().resolve(a.attr("href"))?.encodedPath ?: continue
+            val path = runCatching { site.resolvePage(a.attr("href")).encodedPath }.getOrNull() ?: continue
+            if (!isRuleModelPath(path.trimEnd('/') + "/")) continue
             val name = a.label("span").ifEmpty { a.selectFirst("img")?.attr("alt").orEmpty() }.ifEmpty { a.text() }
             targets += FollowTarget(type, chip.attr("data-item-id"), name, path.trimEnd('/') + "/")
         }
@@ -375,7 +376,9 @@ internal object AccountParser {
             listOf(fav.text(), fav.attr("title"), fav.attr("aria-label")).any {
                 it.contains("from favorites", true) || it.contains("from favourites", true)
             })
-        return Actions(favorite = selected, playlists = lists, targets = targets.distinctBy { it.path },
+        return Actions(favorite = selected, playlists = lists, targets = targets.groupBy { it.path }.values.mapNotNull { rows ->
+            rows.first().takeIf { first -> rows.all { it.id == first.id } }
+        },
             hasFavoriteControl = fav != null)
     }
 }

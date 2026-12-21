@@ -14,7 +14,6 @@
     </plurals>
     <string name="vdetail_related">Related videos</string>
     <string name="vdetail_uploader">Uploader</string>
-    <string name="vdetail_open_collection">Open the %1$s collection</string>
     <string name="vdetail_uploader_name">Uploader: %1$s</string>
     <string name="vdetail_views">%1$s views</string>
     <plurals name="vdetail_votes">
@@ -22,6 +21,5 @@
         <item quantity="other">%1$d votes</item>
     </plurals>
     <string name="uploader_verified">Verified</string>
-    <string name="uploader_subscribed">Subscribed</string>
     <string name="uploader_empty">This uploader has no public videos yet.</string>
 </resources>

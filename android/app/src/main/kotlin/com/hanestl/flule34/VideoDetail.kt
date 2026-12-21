@@ -197,7 +197,7 @@ private fun VideoDetailContent(
     val playback = remember(data.video.site, data.video.id) { PlaybackPauseHandle() }
     var target by remember(data.video) { mutableStateOf<Video?>(null) }
     val openRelated: (Video) -> Unit = { entry -> playback.pause(); open(entry) }
-    DetailInteractions(data, open) { actions, comments, subscriptions, marks, collectionAction ->
+    DetailInteractions(data, open) { actions, comments, subscriptions ->
         DetailBody(data, grid, back, comments, playback) {
             DetailOverview(grid, data.related, columns, app.prefs.getBoolean("blurThumbnails", false),
                 app.prefs.getBoolean("preview", true), openRelated, { target = it }) {
@@ -225,7 +225,7 @@ private fun VideoDetailContent(
                     EpisodeSelector(data, columns, openRelated)
                 }
                 item(span = StaggeredGridItemSpan.FullLine) {
-                    VideoMetadata(data, openCollection, collectionAction, marks) { kind, name ->
+                    VideoMetadata(data, openCollection) { kind, name ->
                         data.searchMetadata(kind, name, search)
                     }
                 }

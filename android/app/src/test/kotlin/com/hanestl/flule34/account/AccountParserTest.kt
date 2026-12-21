@@ -623,17 +623,17 @@ class AccountParserTest {
 
     @Test fun detailMarksFindLaterPagesAndStopAfterTheLastTarget() = kotlinx.coroutines.runBlocking {
         val marks = CollectionMarks()
-        val category = CollectionItem("1", "One", "/categories/one/")
+        val firstArtist = CollectionItem("1", "One", "/models/one/")
         val artist = CollectionItem("2", "Two", "/models/two/")
         val unrelated = CollectionItem("3", "Three", "/members/3/")
-        val paths = setOf(category.path, artist.path)
+        val paths = setOf(firstArtist.path, artist.path)
         val calls = mutableListOf<Int>()
         marks.loadMissing(paths) { page ->
             calls.add(page)
             when (page) {
-                1 -> listOf(category, unrelated)
+                1 -> listOf(firstArtist, unrelated)
                 2 -> {
-                    assertTrue(marks.subscribed(category.path))
+                    assertTrue(marks.subscribed(firstArtist.path))
                     listOf(artist)
                 }
                 else -> error("Unexpected page")
@@ -682,13 +682,15 @@ class AccountParserTest {
     }
 
     @Test fun collectionTargetRequiresMatchingIdentityAndPath() {
-        val target = FollowTarget("category", "7", "Sample", "/categories/sample/")
+        val target = FollowTarget("model", "7", "Sample", "/models/sample/")
         val state = Actions(targets = listOf(target))
-        val item = com.hanestl.flule34.network.DiscoveryItem("7", "Sample", target.path, "category")
+        val item = com.hanestl.flule34.network.DiscoveryItem("7", "Sample", target.path, "model")
         assertEquals(target, state.collectionTarget(item))
+        val oldCategory = target.copy(type = "category", path = "/categories/sample/")
+        assertNull(Actions(targets = listOf(oldCategory)).collectionTarget(item.copy(kind = "category", path = oldCategory.path)))
         assertNull(state.collectionTarget(item.copy(kind = "tag")))
         assertNull(state.collectionTarget(item.copy(id = "9")))
-        assertNull(state.collectionTarget(item.copy(path = "/categories/other/")))
+        assertNull(state.collectionTarget(item.copy(path = "/models/other/")))
     }
 
     @Test fun pickerChecksAllTargetsOnceAndStopsWhenAllAreKnown() = kotlinx.coroutines.runBlocking {

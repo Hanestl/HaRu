@@ -1,0 +1,3 @@
+<resources>
+    <string name="site_request_denied">The site declined this request. Refresh to check the current state.</string>
+</resources>

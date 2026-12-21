@@ -6,7 +6,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Brush
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -138,46 +137,23 @@ internal fun VideoArtists(
 private fun DiscoveryItem?.voteSuffix() = if (this == null || (upScore == 0 && downScore == 0)) ""
     else " · ↑$upScore ↓$downScore"
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun VideoMetadata(
     data: Detail,
     openCollection: (DiscoveryItem) -> Unit = { },
-    collectionAction: @Composable (DiscoveryItem, () -> Unit) -> Unit = { _, _ -> },
-    marks: CollectionMarks? = null,
     search: (String, String) -> Unit,
 ) {
-    var collection by remember(data.video.site, data.video.id) { mutableStateOf<DiscoveryItem?>(null) }
-    fun choose(kind: String, name: String) {
-        val item = data.collections.singleOrNull { it.kind == kind && it.title == name }
-        when {
-            data.video.site == Site.R34 && item != null -> collection = item
-            else -> search(kind, name)
-        }
-    }
     // A staggered-grid item places siblings at the same origin. Give the groups one layout root.
     Column(Modifier.fillMaxWidth()) {
-        MetadataGroup(data, data.categories, R.string.feed_category, Icons.Outlined.Category, "category", marks, ::choose)
-        MetadataGroup(data, data.tags, R.string.feed_tag, Icons.Default.Tag, "tag", marks, ::choose)
-    }
-    collection?.let { item ->
-        val kindLabel = when (item.kind) {
-            "category" -> R.string.feed_category
-            else -> R.string.feed_tag
-        }
-        ModalBottomSheet(onDismissRequest = { collection = null }) {
-            ListItem(headlineContent = { Text(stringResource(R.string.vdetail_open_collection, stringResource(kindLabel))) },
-                leadingContent = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null) },
-                modifier = Modifier.clickable { collection = null; openCollection(item) })
-            collectionAction(item) { collection = null }
-        }
+        MetadataGroup(data, data.categories, R.string.feed_category, Icons.Outlined.Category, "category", openCollection, search)
+        MetadataGroup(data, data.tags, R.string.feed_tag, Icons.Default.Tag, "tag", openCollection, search)
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MetadataGroup(data: Detail, values: List<String>, title: Int, icon: ImageVector,
-                          kind: String, marks: CollectionMarks?, search: (String, String) -> Unit) {
+                          kind: String, openCollection: (DiscoveryItem) -> Unit, search: (String, String) -> Unit) {
     val video = data.video
     val tags = remember(values) { values.map { it.trim() }.filter(String::isNotEmpty).distinct() }
     if (tags.isEmpty()) return
@@ -191,33 +167,25 @@ private fun MetadataGroup(data: Detail, values: List<String>, title: Int, icon: 
     FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         (if (expanded) tags else tags.take(5)).forEach { tag ->
-            val item = data.collections.singleOrNull { it.kind == kind && it.title == tag }
+            val item = data.collections.singleOrNull { it.kind == kind && it.title.trim() == tag }
             val suffix = item.voteSuffix()
             val count = if (kind == "tag") data.tagCounts[tag] else null
-            val busy = item != null && marks?.updating == item.path
-            val followed = item != null && marks?.subscribed(item.path) == true
-            Surface(onClick = { search(kind, tag) }, enabled = !busy, modifier = Modifier.widthIn(max = 560.dp),
+            Surface(onClick = {
+                if (video.site == Site.R34 && item != null) openCollection(item) else search(kind, tag)
+            }, modifier = Modifier.widthIn(max = 560.dp),
                 shape = RoundedCornerShape(16.dp), color = background, contentColor = colors.onSurface,
                 border = BorderStroke(1.dp, outline)) {
                 Row(Modifier.wrapContentHeight().padding(horizontal = 10.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else {
-                            val thumbnail = item?.thumbnail.orEmpty().trim()
-                            val size = if (followed) 20.dp else 18.dp
-                            if (thumbnail.isEmpty()) Icon(icon, null, Modifier.size(size))
-                            else SubcomposeAsyncImage(model = thumbnail, contentDescription = null,
-                                modifier = Modifier.size(size).clip(androidx.compose.foundation.shape.CircleShape)
-                                    .testTag("metadata-avatar-$kind"),
-                                contentScale = ContentScale.Crop,
-                                loading = { Icon(icon, null, Modifier.fillMaxSize()) },
-                                error = { Icon(icon, null, Modifier.fillMaxSize()) })
-                            if (followed) Icon(Icons.Default.Notifications, stringResource(R.string.uploader_subscribed),
-                                Modifier.align(Alignment.BottomEnd).offset(1.dp, 1.dp).size(12.dp)
-                                    .background(colors.primary, androidx.compose.foundation.shape.CircleShape).padding(2.dp),
-                                tint = colors.onPrimary)
-                        }
+                        val thumbnail = item?.thumbnail.orEmpty().trim()
+                        if (thumbnail.isEmpty()) Icon(icon, null, Modifier.size(18.dp))
+                        else SubcomposeAsyncImage(model = thumbnail, contentDescription = null,
+                            modifier = Modifier.size(18.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                                .testTag("metadata-avatar-$kind"),
+                            contentScale = ContentScale.Crop,
+                            loading = { Icon(icon, null, Modifier.fillMaxSize()) },
+                            error = { Icon(icon, null, Modifier.fillMaxSize()) })
                     }
                     Spacer(Modifier.width(6.dp))
                     ProvideTextStyle(MaterialTheme.typography.bodyMedium) {

@@ -12,13 +12,11 @@
     </plurals>
     <string name="vdetail_related">관련 동영상</string>
     <string name="vdetail_uploader">업로더</string>
-    <string name="vdetail_open_collection">%1$s 컬렉션 열기</string>
     <string name="vdetail_uploader_name">업로더: %1$s</string>
     <string name="vdetail_views">조회수 %1$s회</string>
     <plurals name="vdetail_votes">
         <item quantity="other">%1$d표</item>
     </plurals>
     <string name="uploader_verified">인증됨</string>
-    <string name="uploader_subscribed">구독 중</string>
     <string name="uploader_empty">이 업로더의 공개 동영상이 아직 없습니다.</string>
 </resources>

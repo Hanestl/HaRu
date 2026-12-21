@@ -405,12 +405,12 @@ internal fun SubscriptionGrid(
                 "playlists" -> R.string.account_lists to Icons.AutoMirrored.Filled.PlaylistPlay
                 else -> R.string.feed_channel to Icons.Outlined.LiveTv
             }
-            val canUnfollow = kind == "members" || kind == "models" || kind == "categories"
+            val canUnfollow = kind == "members" || kind == "models"
             val cell = if (compact) Modifier.padding(5.dp) else Modifier.padding(bottom = 8.dp)
             Card(onClick = { open(item) }, modifier = cell.fillMaxWidth()) {
                 Row(Modifier.subscriptionRow(compact), verticalAlignment = Alignment.CenterVertically) {
                     val diameter = subscriptionAvatarDp(compact)
-                    if ((kind == "models" || kind == "members") && avatars != null) {
+                    if (canUnfollow && avatars != null) {
                         SubscriptionAvatar(item, avatars, state, active, diameter, icon)
                     } else SiteAvatar(Site.R34, item.image, diameter, icon)
                     Spacer(Modifier.width(if (compact) 6.dp else 12.dp))

@@ -3,7 +3,6 @@ package com.hanestl.flule34.account
 import androidx.compose.runtime.mutableStateOf
 import com.hanestl.flule34.*
 import com.hanestl.flule34.network.PageResponse
-import com.hanestl.flule34.network.isChallenge
 import com.hanestl.flule34.network.readPage
 import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
@@ -221,7 +220,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
         referrer: String = site.base + "/", photo: MultipartBody? = null,
         clearUserOnExpiry: Boolean = true, token: AccountSession.Token = capture(),
         transport: OkHttpClient = client,
-        verifyCreation: (suspend () -> Boolean)? = null,
+        verifyMutation: (suspend () -> Boolean)? = null,
     ): String = withContext(Dispatchers.IO) {
         fun expired(): Nothing {
             // A stale background read must not sign out a newer session.
@@ -253,8 +252,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
                 val body = response.body
                 ensureActive()
                 checkSession(token)
-                if (response.code == 429) throw AccountError(R.string.site_rate_limited)
-                if (response.code == 403 || isChallenge(body)) throw AccountError(R.string.account_verify)
+                accountResponseGuard(response.code, response.headers["cf-mitigated"], body)
                 if (response.isRedirect) {
                     url = url.resolve(response.headers["Location"] ?: rejected()) ?: rejected()
                     if (url.encodedPath.trimEnd('/') == "/login") {
@@ -284,8 +282,8 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
                         val result = if (data == null && response.code == 204) WriteResult.UNKNOWN
                             else writeResult(kind, response.code, body)
                         confirmWrite(result) {
-                            kind == WriteKind.STANDARD && (verifyCreation?.invoke()
-                                ?: verifyWrite(token, path, fields, referrer))
+                            verifyMutation?.invoke() ?: (kind == WriteKind.STANDARD &&
+                                verifyWrite(token, path, fields, referrer))
                         }
                         checkSession(token)
                     }
@@ -523,11 +521,24 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
     private suspend fun rPlaylist(path: String, data: Map<String, String>, owner: String = user) {
         val session = capture()
         if (session.owner != owner) requireLogin()
+        ruleMutation(path, data, session)
+        app.api.clearCache(site)
+    }
+
+    // Subscriptions and playlists share the same official protected JSON flow.
+    // A new request carries the original session through preparation, write and reconciliation.
+    private suspend fun ruleMutation(path: String, data: Map<String, String>, session: AccountSession.Token,
+                                     verify: (suspend () -> Boolean)? = null) {
+        check(site == Site.R34)
+        if (session.owner == null) requireLogin()
         val json = request("/playlist_security.php?_=${System.currentTimeMillis()}", token = session)
         val token = JSONObject(json).optString("csrf_token")
         if (!token.matches(Regex("[a-f0-9]{64}"))) rejected()
-        if (user != owner) requireLogin()
-        post(path, data + mapOf("mode" to "async", "format" to "json"), true, token, path, session = session)
+        checkSession(session)
+        request(path, data + mapOf("mode" to "async", "format" to "json"), ajax = true,
+            playlistToken = token, referrer = origin.resolve(path)?.toString() ?: rejected(),
+            token = session, verifyMutation = verify)
+        checkSession(session)
     }
 
     private fun csrf(doc: Document, error: Int = R.string.account_failure) =
@@ -648,14 +659,31 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
                 hanimeInteractions.follow(session, target.id, enable)
             }
         } else {
-            val path = if (target.type == "user") target.path else video?.url ?: rejected()
-            val action = if (enable) "subscribe" else "unsubscribe"
-            post("$path?mode=async", mapOf("action" to action, "${action}_${target.type}_id" to target.id),
-                ajax = true, source = path)
+            followRule(target, enable, capture())
+            return
         }
+        invalidateSubscriptions()
+    }
+
+    private fun invalidateSubscriptions() {
         invalidateShelfCache(site, Shelf.FOLLOWING)
         FollowingUpdates.invalidate(site)
         activityCache.invalidate()
+    }
+
+    private suspend fun followRule(target: FollowTarget, enable: Boolean, token: AccountSession.Token) {
+        val data = target.ruleFields(enable)
+        checkSession(token)
+        ruleMutation(target.path, data, token) {
+            // Unclear success: never resubmit. Only a fresh, complete membership read counts.
+            val state = collectionFollowed(target.path) { number ->
+                checkSession(token)
+                page(Shelf.FOLLOWING, number).items.also { checkSession(token) }
+            }
+            state == enable
+        }
+        checkSession(token)
+        invalidateSubscriptions()
     }
 
     internal companion object {
@@ -697,24 +725,16 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
                     "subscribe-status" to "1", "_token" to csrf(doc)), source = video.url,
                     videoInteraction = true, session = token)
                 hanimeInteractions.follow(session, artist, false)
-                invalidateShelfCache(site, Shelf.FOLLOWING)
-                FollowingUpdates.invalidate(site)
-                activityCache.invalidate()
+                invalidateSubscriptions()
                 return
             }
             throw AccountError(R.string.subscription_identity_unavailable)
         }
-        if (item.path.startsWith("/members/")) {
-            val id = item.path.removePrefix("/members/").substringBefore('/')
-            follow(null, FollowTarget("user", id, item.name, item.path), false)
-            return
-        }
-        for (video in page(Shelf.FOLLOWING, 1, item).videos.take(3)) {
-            val target = actions(video).targets.find { it.path == item.path } ?: continue
-            follow(video, target, false)
-            return
-        }
-        rejected()
+        val token = capture()
+        if (token.owner == null) requireLogin()
+        val doc = if (isRuleModelPath(item.path)) document(item.path, token) else null
+        checkSession(token)
+        followRule(item.ruleUnfollowTarget(doc), false, token)
     }
 
     suspend fun editData(item: CollectionItem): PlaylistForm {
@@ -729,7 +749,7 @@ internal class AccountApi(private val app: HaruApp, val site: Site, private val 
             suspend fun directory() = r34PlaylistIds(request("/my/playlists/", token = token), owner)
             val before = directory()
             val path = "/create-playlist/"
-            request(path, data, referrer = site.base + path, token = token, verifyCreation = {
+            request(path, data, referrer = site.base + path, token = token, verifyMutation = {
                 matchesR34Creation(before, directory(), data) { id ->
                     PlaylistEditParser.parse(site, id, document("/edit-playlist/$id/", token))
                 }
